@@ -103,9 +103,11 @@ public:
     bool loadFile(const QString& path, QString* error = nullptr);
     bool saveFile(const QString& path, QString* error = nullptr) const;
     /// One dictionary entry: a word and how often it is used.
+    /// `proper` capitalizes a dictionary name that the sentence file never saw.
     struct UsageCount {
         QString word;
         int count = 0;
+        bool proper = false;
     };
 
     /// Train from one sentence per line (also splits on . ? !). Replaces the lexicon.

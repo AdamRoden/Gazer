@@ -107,6 +107,7 @@ private slots:
     void dictionaryCompletesUnknownPrefix();
     void finishedWordIsNotExtended();
     void dictionaryOnlyWordIsNotANextWord();
+    void dictionaryNameStaysProper();
 };
 
 void PredictTest::editsSurfaceIntendedWord()
@@ -278,6 +279,23 @@ void PredictTest::starterModelOffersWant()
     typed.typed = QStringLiteral("keyb");
     const auto keys = p.suggest(typed, 8);
     QVERIFY2(indexOf(keys, QStringLiteral("keyboard")) >= 0, qPrintable(joinHits(keys)));
+
+    const auto properOf = [&](const char* word) {
+        WordPredictor::Query query;
+        query.typed = QString::fromLatin1(word);
+        const auto rows = p.suggest(query, 8);
+        const int at = indexOf(rows, query.typed);
+        return at < 0 ? -1 : (rows.at(at).proper ? 1 : 0);
+    };
+    QVERIFY2(properOf("john") == 1, "john");
+    QVERIFY2(properOf("smith") == 1, "smith");
+    QVERIFY2(properOf("london") == 1, "london");
+    QVERIFY2(properOf("june") == 1, "june");
+    QVERIFY2(properOf("may") == 0, "may");
+    QVERIFY2(properOf("mark") == 0, "mark");
+    QVERIFY2(properOf("nice") == 0, "nice");
+    QVERIFY2(properOf("hurt") == 0, "hurt");
+    QVERIFY2(properOf("the") == 0, "the");
 }
 
 void PredictTest::dictionaryCompletesUnknownPrefix()
@@ -356,6 +374,33 @@ void PredictTest::dictionaryOnlyWordIsNotANextWord()
     typed.typed = QStringLiteral("an");
     const auto comp = loaded.suggest(typed, 8);
     QVERIFY2(indexOf(comp, QStringLiteral("and")) >= 0, qPrintable(joinHits(comp)));
+}
+
+void PredictTest::dictionaryNameStaysProper()
+{
+    WordPredictor p;
+    QString err;
+    const QStringList lines{QStringLiteral("I want water.")};
+    WordPredictor::UsageCount name;
+    name.word = QStringLiteral("daria");
+    name.count = 40;
+    name.proper = true;
+    const QVector<WordPredictor::UsageCount> usage{name, {QStringLiteral("water"), 10}};
+    QVERIFY2(p.buildFromSentences(lines, usage, &err), qPrintable(err));
+    WordPredictor::Query q;
+    q.typed = QStringLiteral("dar");
+    const auto hits = p.suggest(q, 8);
+    const int at = indexOf(hits, QStringLiteral("daria"));
+    QVERIFY2(at >= 0 && hits.at(at).proper, qPrintable(joinHits(hits)));
+
+    const QString path = QDir::temp().filePath(QStringLiteral("gazer-predict-proper.bin"));
+    QFile::remove(path);
+    QVERIFY2(p.saveFile(path, &err), qPrintable(err));
+    WordPredictor loaded;
+    QVERIFY2(loaded.loadFile(path, &err), qPrintable(err));
+    const auto again = loaded.suggest(q, 8);
+    const int againAt = indexOf(again, QStringLiteral("daria"));
+    QVERIFY2(againAt >= 0 && again.at(againAt).proper, qPrintable(joinHits(again)));
 }
 
 QObject* createPredictTest()

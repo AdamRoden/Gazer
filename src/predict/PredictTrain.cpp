@@ -179,6 +179,7 @@ bool WordPredictor::buildFromSentences(const QStringList& lines, const QVector<U
         return fail(QStringLiteral("No words in the training text"));
     }
     QHash<QString, int> dict;
+    QHash<QString, bool> dictProper;
     long long dictTotal = 0;
     for (const UsageCount& row : usage) {
         const QString w = predict_detail::normWord(row.word);
@@ -198,6 +199,9 @@ bool WordPredictor::buildFromSentences(const QStringList& lines, const QVector<U
             continue;
         }
         dict[w] += row.count;
+        if (row.proper && !predict_detail::isClosedClass(w)) {
+            dictProper.insert(w, true);
+        }
     }
     for (auto it = dict.cbegin(); it != dict.cend(); ++it) {
         dictTotal += it.value();
@@ -237,12 +241,14 @@ bool WordPredictor::buildFromSentences(const QStringList& lines, const QVector<U
         w.uni = blended(ranked[i].text, ranked[i].count);
         const int caps = midCap.value(w.text);
         const int lows = midLow.value(w.text);
-        w.proper = caps >= 2 && caps > lows && !predict_detail::isClosedClass(w.text);
+        w.proper = (caps >= 2 && caps > lows && !predict_detail::isClosedClass(w.text))
+                   || dictProper.value(w.text, false);
         w.inSentences = true;
         idOf.insert(w.text, i);
         next.words.push_back(std::move(w));
     }
-    constexpr int kMaxLexicon = 50000;
+    // Sentence words are kept first. Remaining room is the usage list, highest count first.
+    constexpr int kMaxLexicon = 100000;
     QVector<Counted> extra;
     extra.reserve(dict.size());
     for (auto it = dict.cbegin(); it != dict.cend(); ++it) {
@@ -264,6 +270,7 @@ bool WordPredictor::buildFromSentences(const QStringList& lines, const QVector<U
         LexWord w;
         w.text = row.text;
         w.uni = blended(row.text, 0);
+        w.proper = dictProper.value(row.text, false);
         if (!(w.uni > 0.f)) {
             continue;
         }

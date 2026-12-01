@@ -50,14 +50,20 @@ int main(int argc, char** argv)
         if (tab <= 0) {
             continue;
         }
+        const QString rest = line.mid(tab + 1).trimmed();
+        const int tab2 = rest.indexOf(QLatin1Char('\t'));
+        const QString countText = tab2 < 0 ? rest : rest.left(tab2).trimmed();
         bool ok = false;
-        const int count = line.mid(tab + 1).trimmed().toInt(&ok);
+        const int count = countText.toInt(&ok);
         if (!ok || count <= 0) {
             continue;
         }
         gazer::WordPredictor::UsageCount row;
         row.word = line.left(tab).trimmed();
         row.count = count;
+        if (tab2 >= 0) {
+            row.proper = rest.mid(tab2 + 1).trimmed() == QLatin1String("1");
+        }
         usage.push_back(row);
     }
     gazer::WordPredictor model;
