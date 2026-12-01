@@ -300,6 +300,22 @@ PageSession::GazeHit PageSession::classifyGaze(const GazePoint& point) const
         out.overBoard =
             !PageHit::coveringPageId(m_gridPaints, g, m_drawerScale, m_targets, &xf).isEmpty();
     }
+    if (!m_gazeCover.isEmpty()) {
+        const bool pointInside = m_gazeCover.contains(g);
+        bool coversTarget = false;
+        if (out.target != nullptr) {
+            const QRectF cell = PageHit::mapDrawer(*out.target, out.target->geom.contentOnScreen(), xf,
+                                                   m_drawerScale);
+            coversTarget = m_gazeCover.intersects(cell);
+        }
+        if (pointInside || coversTarget) {
+            out.target = nullptr;
+            out.occluded = true;
+            if (pointInside) {
+                out.overBoard = true;
+            }
+        }
+    }
     return out;
 }
 
@@ -320,6 +336,10 @@ bool PageSession::feedGaze(const GazePoint& point, const GazeHit& classified, Ga
         invalid.valid = false;
         m_dwell.onGazeSample(invalid, {});
         return !m_hoverId.isEmpty();
+    }
+    if (classified.occluded) {
+        leaveGaze();
+        return classified.overBoard;
     }
     m_lastGaze = point;
     const PageTarget* hit = classified.target;

@@ -1,5 +1,7 @@
 #include "app/ComposeUi.h"
 
+#include "assist/HarperClient.h"
+
 #include "app/AppSettings.h"
 #include "app/ComposeUiInternal.h"
 #include "app/IconCatalog.h"
@@ -46,7 +48,11 @@ ComposeUi::ComposeUi(PageSession& pages, SpeechEngine& speech, AppSettings& sett
     , m_board(board)
     , m_history(history)
     , m_iconCatalog(std::make_unique<IconCatalog>())
+    , m_harper(std::make_unique<HarperClient>())
 {
+    QObject::connect(m_harper.get(), &HarperClient::ready, &m_pages, [this]() {
+        applyHarperResult(m_harper->resultPhrase(), m_harper->resultLints());
+    });
     QObject::connect(m_iconCatalog.get(), &IconCatalog::catalogChanged, m_iconCatalog.get(),
                      [this]() { onIconCatalogChanged(); });
     QObject::connect(m_iconCatalog.get(), &IconCatalog::iconsReady, m_iconCatalog.get(),
@@ -161,6 +167,7 @@ void ComposeUi::refresh()
     m_pages.refreshDecorated();
     m_pages.refreshActive();
     rebuildFiles();
+    publishPhraseProof();
     if (m_typing && !capturingPhrase() && !editingFileName()) {
         m_typing->syncPhrase(m_buffer.text(), m_buffer.caret());
     }
@@ -180,6 +187,7 @@ void ComposeUi::refreshLiveBoards()
 
 void ComposeUi::syncFromSettings()
 {
+    noteHarper();
     if (isOpen()) {
         refresh();
     }
@@ -196,6 +204,10 @@ void ComposeUi::insertText(QStringView chars)
         return;
     }
     if (nameEditing() && !borrowingPhrase()) {
+        return;
+    }
+    if (!capturingPhrase() && tryHarperAutoReplace(chars)) {
+        commitEdit();
         return;
     }
     if (m_settings.composePredictions && !capturingPhrase() && chars == QLatin1String(" ")) {
@@ -797,9 +809,20 @@ void ComposeUi::loadPredictor()
 void ComposeUi::updatePredictions()
 {
     m_shown.clear();
-    if (capturingPhrase() || !m_settings.composePredictions || !m_predictor.isLoaded()) {
+    if (capturingPhrase()) {
         return;
     }
+    if (fillHarperChips()) {
+        return;
+    }
+    if (!m_settings.composePredictions || !m_predictor.isLoaded()) {
+        return;
+    }
+    appendWordPredictions();
+}
+
+void ComposeUi::appendWordPredictions()
+{
     const QString text = m_buffer.text();
     const int caret = m_buffer.hasSelection() ? m_buffer.selectionEnd() : m_buffer.caret();
     const WordPredictor::Query q = WordPredictor::fromPhrase(text, caret);
@@ -853,13 +876,14 @@ void ComposeUi::acceptPrediction(int slot)
     const ShownPrediction shown = m_shown[slot];
     dismissPhraseChooser();
     m_buffer.replaceRange(shown.start, shown.end, shown.insertText);
-    if (m_settings.composePredictions) {
+    if (m_settings.composePredictions && !shown.learnWord.isEmpty()) {
         if (m_typing) {
             m_typing->noteAcceptedWord(shown.learnLeft, shown.learnWord);
         } else {
             m_predictor.observe(shown.learnLeft, shown.learnWord);
         }
     }
+    noteHarper();
     refresh();
 }
 

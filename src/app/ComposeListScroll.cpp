@@ -37,6 +37,7 @@ void ComposeUi::onGaze(const GazePoint& point)
 {
     feedCaret(point);
     feedStyleChip(point);
+    m_pages.setGazeCover(harperBubbleCard());
     if (!hasLive(kHistoryLiveId) && !hasLive(kVoicesLiveId) && !hasLive(kFilesLiveId)
         && !hasLive(kItemEditLiveId) && !hasLive(kStylesLiveId) && !hasLive(kTagsLiveId)
         && !hasLive(kRailLiveId)) {

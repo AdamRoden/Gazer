@@ -244,6 +244,7 @@ Patterns — boards generate many concrete names from these:
 | `settings.tracker.auto` / `.mouse` | Tracker pref (restart). |
 | `settings.capture.all` / `.pages` / `.none` | Screen capture. All includes overlays (for documentation). Pages keeps boards and hides look-to, the reticle, and the lens. None hides boards and those overlays. |
 | `settings.vigem.install` / `.refresh` | Download/launch official ViGEmBus setup; re-read bus + client status. |
+| `settings.harper.download` / `.refresh` | Download and unpack the official Windows Harper checker; re-read whether it is linked. Harper is not bundled. |
 | `settings.mousePickStyle.*.toggle` | Move-to markers (cursor, dot, crosshair). Any subset, including none. The zoom region uses the same set. |
 | `settings.pickWindow.round` / `.square` | Zoom window shape. |
 | `settings.pickCenter.gaze` / `.screen` | Zoom window at gaze or screen center. |
@@ -257,7 +258,7 @@ Patterns — boards generate many concrete names from these:
 | `settings.reset` | Factory defaults. Copies `settings.json` to `settings.json.bak` first. |
 | `settings.defaults.search` | Open the Speak keyboard for the View defaults search. Edit is Esc and Actions is Ctrl. Enter or Escape closes it and keeps the query. |
 | `settings.defaults.filterMenu` | Open or close the View defaults page filter. |
-| `settings.defaults.filter.<page>` | Filter View defaults and close the menu. Pages: `All`, `Dwell`, `Pointer`, `Gaze`, `Head`, `Speak`, `Theme`, `Setup`. |
+| `settings.defaults.filter.<page>` | Filter View defaults and close the menu. Pages: `All`, `Dwell`, `Pointer`, `Gaze`, `Head`, `Speak`, `Language`, `Theme`, `Setup`. |
 | `settings.defaults.pick.<id>` | Toggle that setting in the reset selection. |
 | `settings.defaults.edit.<id>` | Open the editor for that View defaults row (numpad, color picker, on/off switch, choice pad, look-to map, or the settings board). The same id again closes the switch or the pad. |
 | `settings.defaults.value.<id>.<token>` | Choose a draft value. `flip` toggles an on/off draft. `commit` saves. `cancel` closes. The switch uses activeState `settings.defaults.draft.<id>`. |

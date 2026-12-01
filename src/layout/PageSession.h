@@ -134,6 +134,8 @@ public:
         bool overBoard = false;
         bool overMaster = false;
         bool overActivator = false;
+        /// A front overlay covers this hit, so the cell underneath must not dwell.
+        bool occluded = false;
     };
 
     [[nodiscard]] GazeHit classifyGaze(const GazePoint& point) const;
@@ -153,6 +155,8 @@ public:
     void setAimActivator(const QString& pageId, const QString& targetId);
     void clearAimActivator();
     void leaveGaze();
+    /// Screen rect of a front overlay. Cells that meet it, and the point inside it, do not dwell.
+    void setGazeCover(const QRectF& screenRect) { m_gazeCover = screenRect; }
     /// Do not activate the cell under gaze on @p pageId until gaze leaves it.
     void gateHover(const QString& pageId);
     void raise();
@@ -288,6 +292,7 @@ private:
     QString m_leaveGatePage;
     QString m_leaveGateKey;
     QString m_aimActivator;
+    QRectF m_gazeCover;
     StartHold m_dwellStartHold;
     static constexpr int kDwellStartHoldMs = 500;
 

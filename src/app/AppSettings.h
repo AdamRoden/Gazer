@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assist/ComboMouseHit.h"
+#include "assist/HarperRules.h"
 #include "assist/GazeFollowProfile.h"
 #include "assist/LookToMap.h"
 #include "assist/LtsIndicator.h"
@@ -149,6 +150,18 @@ struct AppSettings {
     QString speechOutputName;
     /// Word suggestions above the Speak phrase.
     bool composePredictions = true;
+
+    /// Harper grammar checker. The program is downloaded, not bundled.
+    bool harperEnabled = true;
+    QString harperDialect = QStringLiteral("American");
+    bool harperSpelling = true;
+    bool harperGrammar = true;
+    bool harperCapitalization = true;
+    bool harperPunctuation = true;
+    /// Style lints stay off until the user asks for them.
+    bool harperStyle = false;
+    QStringList harperDictionary;
+    QVector<HarperReplacement> harperReplacements;
     QString speechLangFilter;
     QStringList elevenFavoriteVoiceIds;
     /// Runtime mirror of SpeechSecrets::hasKey(); not persisted.

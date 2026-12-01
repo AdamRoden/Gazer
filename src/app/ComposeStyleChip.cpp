@@ -219,7 +219,8 @@ void ComposeUi::feedStyleChip(const GazePoint& point)
     const double advance = QFontMetricsF(font).horizontalAdvance(m_styleChipLabel);
     layoutPhraseStyleChip(cell, screenAround(cell.center()), advance, m_styleChip);
     m_styleChipShown = !m_styleChip.rect.isEmpty();
-    const bool onChip = point.valid && m_styleChipShown && phraseStyleChipAt(m_styleChip, point.toPointF());
+    const bool onChip = point.valid && m_styleChipShown && !harperCovers(m_styleChip.rect)
+                        && phraseStyleChipAt(m_styleChip, point.toPointF());
     const bool suspended = m_pages.isDwellSuspended();
     const StyleChipTick tick =
         stepStyleChip(m_styleChipShown, onChip, suspended, m_styleChipLook, dt);

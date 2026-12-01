@@ -49,6 +49,7 @@ void ComposeUi::rebuildBoard()
     QString err;
     (void)m_pages.attachDocument(std::move(doc), &err, false, false);
     prefetchBoardIcons();
+    noteHarper();
     refresh();
     m_pages.gateHover(QString(kPageId));
     rebuildForm();
@@ -506,6 +507,7 @@ void ComposeUi::commitEdit()
 {
     dismissPhraseChooser();
     dismissBoardNote();
+    noteHarper();
     refresh();
     if (fieldEditing()) {
         rebuildFieldEditor();

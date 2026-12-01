@@ -121,6 +121,7 @@ void SettingsLayoutTest::pagesAnchorTop()
                              QStringLiteral("main_settings_pointer"),
                              QStringLiteral("main_settings_gaze"),
                              QStringLiteral("main_settings_speak"),
+                             QStringLiteral("main_settings_language"),
                              QStringLiteral("main_settings_theme"),
                              QStringLiteral("main_settings_head_pose"),
                              QStringLiteral("main_settings_setup"),
@@ -174,8 +175,8 @@ void SettingsLayoutTest::settingsHostUsesSidebar()
     QVERIFY(!doc.findCell(QStringLiteral("tab_done")));
     QVERIFY(tabs);
     QCOMPARE(tabs->columns, 1);
-    QCOMPARE(tabs->rows, 8);
-    QCOMPARE(tabs->cells.size(), 7);
+    QCOMPARE(tabs->rows, 9);
+    QCOMPARE(tabs->cells.size(), 8);
     QCOMPARE(PageDimParse::token(doc.grids[0].columnTracks[0]), QStringLiteral("248"));
     int tabRoles = 0;
     for (const PageCell& c : tabs->cells) {
@@ -183,7 +184,7 @@ void SettingsLayoutTest::settingsHostUsesSidebar()
         QCOMPARE(c.col, 0);
         ++tabRoles;
     }
-    QCOMPARE(tabRoles, 7);
+    QCOMPARE(tabRoles, 8);
     QCOMPARE(doc.findCell(QStringLiteral("host_title"))->label, QStringLiteral("Settings"));
     QCOMPARE(doc.findCell(QStringLiteral("tab_dwell"))->actions[0].targetId,
              QStringLiteral("main_settings_dwell"));
@@ -196,6 +197,8 @@ void SettingsLayoutTest::settingsHostUsesSidebar()
              QStringLiteral("main_settings_head_pose"));
     QCOMPARE(doc.findCell(QStringLiteral("tab_speak"))->actions[0].targetId,
              QStringLiteral("main_settings_speak"));
+    QCOMPARE(doc.findCell(QStringLiteral("tab_language"))->actions[0].targetId,
+             QStringLiteral("main_settings_language"));
     QCOMPARE(doc.findCell(QStringLiteral("tab_theme"))->actions[0].targetId,
              QStringLiteral("main_settings_theme"));
     QCOMPARE(doc.findCell(QStringLiteral("tab_setup"))->actions[0].targetId,
@@ -944,6 +947,7 @@ void SettingsLayoutTest::buttonCornersMatch()
                              QStringLiteral("main_settings_gaze"),
                              QStringLiteral("main_settings_head_pose"),
                              QStringLiteral("main_settings_speak"),
+                             QStringLiteral("main_settings_language"),
                              QStringLiteral("main_settings_theme"),
                              QStringLiteral("main_settings_setup"),
                              QStringLiteral("main_settings_defaults")};

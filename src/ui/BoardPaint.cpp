@@ -46,18 +46,19 @@ void paintLabelText(QPainter& p, const QRectF& box, const QFont& font, int flags
                     const QString& text, const QColor& color, int caretIndex,
                     int selectionStart = -1, int selectionEnd = -1, int caretLine = -1,
                     bool forceLayout = false, int growStart = -1, int growEnd = -1,
-                    double growScale = 1.0, const QColor& growCover = {})
+                    double growScale = 1.0, const QColor& growCover = {},
+                    const QVector<PhraseProofSpan>& proof = {}, const QColor& proofColor = {})
 {
     if (box.isEmpty() || !color.isValid()) {
         return;
     }
     const bool phraseInk = forceLayout || caretIndex >= 0
                            || (selectionStart >= 0 && selectionEnd > selectionStart)
-                           || growEnd > growStart;
+                           || growEnd > growStart || !proof.isEmpty();
     if (phraseInk) {
         paintPhraseLayout(p, box, text, font, flags, color, caretIndex, selectionStart,
                           selectionEnd, PhraseWrap::Words, caretLine, growStart, growEnd,
-                          growScale, growCover);
+                          growScale, growCover, proof, proofColor);
         return;
     }
     p.setPen(color);
@@ -283,10 +284,12 @@ void paintLabel(QPainter& p, const PageTarget& t, const QRectF& r, const ThemeCo
     if (!frame.valid) {
         return;
     }
+    const QVector<PhraseProofSpan> proof = phraseCell ? t.proofSpans : QVector<PhraseProofSpan>{};
+    QColor proofColor = theme.danger.isValid() ? theme.danger : QColor(198, 40, 40);
     if (t.caption.isEmpty()) {
         paintLabelText(p, frame.textRect, frame.font, frame.flags, t.label, titleFg, t.caretIndex,
                        t.selectionStart, t.selectionEnd, t.caretLine, phraseCell, t.gazeWordStart,
-                       t.gazeWordEnd, t.gazeWordScale, fill);
+                       t.gazeWordEnd, t.gazeWordScale, fill, proof, proofColor);
         return;
     }
 
@@ -297,7 +300,7 @@ void paintLabel(QPainter& p, const PageTarget& t, const QRectF& r, const ThemeCo
     const int capPx = fontPxToFit(family, QFont::Normal, 12, 9, t.caption, capR, capFlags);
     paintLabelText(p, frame.textRect, frame.font, frame.flags, t.label, titleFg, t.caretIndex,
                    t.selectionStart, t.selectionEnd, t.caretLine, phraseCell, t.gazeWordStart,
-                   t.gazeWordEnd, t.gazeWordScale, fill);
+                   t.gazeWordEnd, t.gazeWordScale, fill, proof, proofColor);
     p.setPen(theme.textSecondary);
     p.setFont(QFont(family, capPx));
     p.drawText(capR, capFlags, t.caption);

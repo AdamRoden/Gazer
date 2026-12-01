@@ -293,6 +293,21 @@ WordPredictor::Query WordPredictor::fromPhrase(const QString& text, int caret)
     return q;
 }
 
+QStringList WordPredictor::userWords() const
+{
+    QStringList out;
+    if (!d) {
+        return out;
+    }
+    out.reserve(d->userUni.size());
+    for (auto it = d->userUni.cbegin(); it != d->userUni.cend(); ++it) {
+        if (!it.key().isEmpty()) {
+            out.push_back(it.key());
+        }
+    }
+    return out;
+}
+
 void WordPredictor::observe(const QStringList& left, const QString& word)
 {
     if (!d) {

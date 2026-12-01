@@ -21,8 +21,8 @@ void SettingsCatalogTest::entriesAreUniqueAndNamed()
     QSet<QString> ids;
     const QStringList pages = {QStringLiteral("Dwell"), QStringLiteral("Pointer"),
                                QStringLiteral("Gaze"),  QStringLiteral("Head"),
-                               QStringLiteral("Speak"), QStringLiteral("Theme"),
-                               QStringLiteral("Setup")};
+                               QStringLiteral("Speak"), QStringLiteral("Language"),
+                               QStringLiteral("Theme"), QStringLiteral("Setup")};
     const SettingsCatalogEntry* entries = settingsCatalogEntries();
     QVERIFY(settingsCatalogCount() > 20);
     for (int i = 0; i < settingsCatalogCount(); ++i) {
@@ -49,6 +49,14 @@ void SettingsCatalogTest::roundTripKeepsAFullSnapshot()
     edited.headPoseEnabled = true;
     edited.speechVolume = 2.0;
     edited.startDocked = true;
+    edited.harperEnabled = false;
+    edited.harperDialect = QStringLiteral("British");
+    edited.harperStyle = true;
+    edited.harperDictionary = {QStringLiteral("gazer")};
+    HarperReplacement rule;
+    rule.from = QStringLiteral("btw");
+    rule.to = QStringLiteral("by the way");
+    edited.harperReplacements = {rule};
 
     AppSettings loaded = AppSettings::defaults();
     QVERIFY(loaded.applyJsonObject(edited.toJsonObject()));

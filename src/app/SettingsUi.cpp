@@ -1,8 +1,11 @@
 #include "app/SettingsUi.h"
 
+#include "app/ComposeUi.h"
 #include "app/CommandRegistry.h"
 #include "assist/LookToMaps.h"
 #include "assist/SpeechSecrets.h"
+#include "assist/HarperDiscovery.h"
+#include "assist/HarperInstaller.h"
 #include "input/VigemDiscovery.h"
 #include "input/VigemInstaller.h"
 #include "layout/PageCompose.h"
@@ -32,6 +35,7 @@ SettingsUi::SettingsUi(AppSettings& settings, CommandRegistry& commands, PageSes
     , m_secrets(secrets)
     , m_eleven(eleven)
     , m_vigem(std::make_unique<VigemInstaller>())
+    , m_harperInstall(std::make_unique<HarperInstaller>())
 {
     QObject::connect(m_vigem.get(), &VigemInstaller::statusChanged, &m_pages, [this]() {
         m_pages.refreshDecorated();
@@ -40,6 +44,17 @@ SettingsUi::SettingsUi(AppSettings& settings, CommandRegistry& commands, PageSes
                      [this](bool, const QString& msg) {
                          notifyStatus(msg);
                          m_pages.refreshDecorated();
+                     });
+    QObject::connect(m_harperInstall.get(), &HarperInstaller::statusChanged, &m_pages, [this]() {
+        m_pages.refreshDecorated();
+    });
+    QObject::connect(m_harperInstall.get(), &HarperInstaller::finished, &m_pages,
+                     [this](bool ok, const QString& msg) {
+                         notifyStatus(msg);
+                         m_pages.refreshDecorated();
+                         if (ok && m_compose) {
+                             m_compose->syncFromSettings();
+                         }
                      });
     m_audioWatch = std::make_unique<QObject>();
     auto* devices = new QMediaDevices(m_audioWatch.get());
@@ -437,6 +452,9 @@ void SettingsUi::decoratePage(PageDocument& doc)
                 }
             }
         });
+    }
+    if (doc.id == QLatin1String("main_settings_language")) {
+        decorateLanguage(doc);
     }
     if (doc.id == QLatin1String("main_settings_head_pose")) {
         decorateHeadPosePage(doc);

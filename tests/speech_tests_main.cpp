@@ -21,6 +21,7 @@ QObject* createAudioOutputTest();
 QObject* createSystemVolumeTest();
 QObject* createSpeechStreamTest();
 QObject* createPcmFxTest();
+QObject* createHarperLintTest();
 
 namespace {
 
@@ -78,5 +79,7 @@ int main(int argc, char** argv)
     runSuite("SpeechStreamTest", stream.get(), false);
     std::unique_ptr<QObject> fx(createPcmFxTest());
     runSuite("PcmFxTest", fx.get(), false);
+    std::unique_ptr<QObject> harper(createHarperLintTest());
+    runSuite("HarperLintTest", harper.get(), false);
     return status;
 }

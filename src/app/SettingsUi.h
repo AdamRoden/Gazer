@@ -30,6 +30,7 @@ class LookToMaps;
 class MouseDwellMove;
 class PageSession;
 class SpeechSecrets;
+class HarperInstaller;
 class VigemInstaller;
 
 /// Settings boards: live value decoration, numeric editor, color picker, settings commands.
@@ -310,6 +311,23 @@ private:
     void speechKeyCancel();
     [[nodiscard]] bool clearSpeechKey(QString* error = nullptr);
 
+    void registerHarperCommands();
+    void decorateLanguage(PageDocument& doc);
+    void fillHarperReplaceList(PageGrid& host);
+    void fillHarperDictList(PageGrid& host);
+    void setHarperDialect(const QString& name);
+    void beginHarperReplace();
+    void beginHarperWord();
+    void refreshHarperKeys();
+    [[nodiscard]] PageDocument buildHarperKeysDocument() const;
+    void harperType(const QString& text);
+    void harperBackspace();
+    void harperToggleShift();
+    [[nodiscard]] bool harperSave();
+    void harperCancel();
+    [[nodiscard]] bool removeHarperReplace(int index);
+    [[nodiscard]] bool removeHarperWord(int index);
+
     void applyPreviewColor();
 
     struct LiveBoard {
@@ -338,6 +356,13 @@ private:
     SpeechSecrets& m_secrets;
     ElevenClient& m_eleven;
     std::unique_ptr<VigemInstaller> m_vigem;
+    std::unique_ptr<HarperInstaller> m_harperInstall;
+    enum class HarperEntry { None, Short, Expansion, Word };
+    HarperEntry m_harperEntry = HarperEntry::None;
+    QString m_harperDraft;
+    QString m_harperShort;
+    bool m_harperShift = false;
+    LiveBoard m_harperKeys;
     ApplyFn m_apply;
     NotifyFn m_notify;
     MutateFn m_mutate;

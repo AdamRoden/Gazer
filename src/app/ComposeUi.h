@@ -3,6 +3,7 @@
 #include "app/AppSettings.h"
 #include "app/ComposeFilesDetail.h"
 #include "assist/ComposeBuffer.h"
+#include "assist/HarperLint.h"
 #include "assist/GazeTrack.h"
 #include "ui/PhraseCaretChoose.h"
 #include "assist/SoundboardStore.h"
@@ -26,8 +27,10 @@
 namespace gazer {
 
 class ElevenClient;
+class HarperClient;
 class KeyStateManager;
 class PageSession;
+class HarperBubbleOverlay;
 class PhraseCaretOverlay;
 class PhraseStyleChipOverlay;
 struct PageTarget;
@@ -400,6 +403,7 @@ private:
     bool importPending(bool replace, QString* error);
     void applyImportedSpeech(const SoundboardStore::WorkspaceImportedSettings& imported);
     void updatePredictions();
+    void appendWordPredictions();
     void layoutPredictRow(PageDocument& doc) const;
     void layoutPhraseBox(PageDocument& doc) const;
     void loadPredictor();
@@ -617,6 +621,35 @@ private:
         }
     };
     QVector<ShownPrediction> m_shown;
+    void noteHarper();
+    void updateHarperBubble(const QPointF& gaze, bool gazeValid, double dt, const QRectF& wordRect);
+    void hideHarperBubble();
+    void destroyHarperBubble();
+    [[nodiscard]] bool harperBubbleContains(const QPointF& gaze) const;
+    [[nodiscard]] QRectF harperBubbleCard() const;
+    [[nodiscard]] bool harperCovers(const QRectF& rect) const;
+    /// Individual replacements for the focused lint. True only when a chip was added.
+    bool fillHarperChips();
+    void publishPhraseProof();
+    [[nodiscard]] bool tryHarperAutoReplace(QStringView chars);
+    void applyHarperResult(const QString& phrase, QVector<HarperLint> lints);
+    struct HarperSnap {
+        QVector<HarperLint> visible;
+        int focus = -1;
+    };
+    [[nodiscard]] HarperSnap harperSnap() const;
+    /// Point the grammar row at the lint under this gaze word. A negative start clears it.
+    bool focusHarperOn(int wordStart, int wordEnd);
+    [[nodiscard]] QStringList harperDictionaryWords() const;
+    std::unique_ptr<HarperClient> m_harper;
+    QVector<HarperLint> m_harperRaw;
+    QString m_harperPhrase;
+    QString m_harperSubmitKey;
+    int m_harperFocusStart = -1;
+    int m_harperFocusEnd = -1;
+    HarperBubbleOverlay* m_harperBubble = nullptr;
+    QRectF m_bubbleAnchor;
+    PhraseLook m_harperLook;
     WordPredictor m_predictor;
     TypingContext* m_typing = nullptr;
     bool m_predictWarned = false;

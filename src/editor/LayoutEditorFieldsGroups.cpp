@@ -466,6 +466,8 @@ QString friendlyCommandLabel(const QString& commandId)
         {QStringLiteral("settings.vigem.install"), QStringLiteral("Install ViGEmBus")},
         {QStringLiteral("settings.vigem.launchSetup"), QStringLiteral("Launch ViGEm setup (UAC)")},
         {QStringLiteral("settings.vigem.refresh"), QStringLiteral("Recheck ViGEm")},
+        {QStringLiteral("settings.harper.download"), QStringLiteral("Download Harper")},
+        {QStringLiteral("settings.harper.refresh"), QStringLiteral("Recheck Harper")},
         {QStringLiteral("settings.import"), QStringLiteral("Import settings")},
         {QStringLiteral("settings.export"), QStringLiteral("Export settings")},
         {QStringLiteral("settings.defaults.search"), QStringLiteral("Search defaults")},

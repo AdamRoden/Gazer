@@ -61,6 +61,8 @@ public:
                         int selectionEnd);
     /// Bold, growing phrase word. A negative start clears it. Does not rebuild the page.
     void setPhraseWordGrow(const QString& targetKey, int start, int end, double scale);
+    /// Underlines on the phrase. Kept across `commit` so a rebuild does not drop them.
+    void setPhraseProof(const QString& targetKey, QVector<PhraseProofSpan> spans);
     void setInputFocusEnabled(bool on);
     void showHost();
     void raiseHost();
@@ -95,6 +97,7 @@ private:
     void applyChrome();
     void applyInputFocusChrome();
     void cacheDrawerXf();
+    void applyPhraseProof();
     void syncFrost(bool grabNow);
     [[nodiscard]] QPoint paintOrigin() const;
     enum class ChromePass { Live, Underlay };
@@ -106,6 +109,7 @@ private:
     ThemeColors m_theme;
     ProgressVisuals m_progress;
     QVector<PageTarget> m_targets;
+    QHash<QString, QVector<PhraseProofSpan>> m_phraseProof;
     QVector<PageGridPaint> m_gridPaints;
     QHash<QString, QString> m_pageBgTokens;
     QRectF m_reserved;

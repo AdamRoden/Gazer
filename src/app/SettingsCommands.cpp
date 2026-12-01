@@ -116,6 +116,13 @@ void SettingsUi::registerCommands()
         {"settings.session.showSplash.toggle", &AppSettings::showSplash, "Startup splash"},
         {"settings.speech.predictions.toggle", &AppSettings::composePredictions,
          "Word predictions"},
+        {"settings.harper.enabled.toggle", &AppSettings::harperEnabled, "Grammar checker"},
+        {"settings.harper.spelling.toggle", &AppSettings::harperSpelling, "Spelling"},
+        {"settings.harper.grammar.toggle", &AppSettings::harperGrammar, "Grammar"},
+        {"settings.harper.capitalization.toggle", &AppSettings::harperCapitalization,
+         "Capitalization"},
+        {"settings.harper.punctuation.toggle", &AppSettings::harperPunctuation, "Punctuation"},
+        {"settings.harper.style.toggle", &AppSettings::harperStyle, "Style"},
         {"settings.session.layoutAutoClose.toggle", &AppSettings::layoutAutoClose,
          "Auto-close boards"},
         {"settings.hover.custom.toggle", &AppSettings::hoverCustom, "Hover custom"},
@@ -549,6 +556,7 @@ void SettingsUi::registerCommands()
             return true;
         });
     }
+    registerHarperCommands();
     registerDefaultsCommands();
     registerUpdateCommands();
 }

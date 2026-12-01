@@ -484,6 +484,7 @@ void PageHostWindow::commit(QVector<PageTarget> targets, QVector<PageGridPaint> 
                             double drawerScale, QRectF reserved, QHash<QString, QString> pageBgTokens)
 {
     m_targets = std::move(targets);
+    applyPhraseProof();
     m_gridPaints = std::move(grids);
     m_pageBgTokens = std::move(pageBgTokens);
     m_reserved = reserved;
@@ -687,6 +688,60 @@ void PageHostWindow::setCurve(QVector<HeadPoseCurvePoint> points, int selected, 
     m_live.curveLiveIn = liveIn;
     m_live.curveLiveOn = liveOn;
     if (m_board) {
+        m_board->update();
+    }
+}
+
+void PageHostWindow::applyPhraseProof()
+{
+    if (m_phraseProof.isEmpty()) {
+        return;
+    }
+    for (PageTarget& t : m_targets) {
+        const auto it = m_phraseProof.constFind(sessionKey(t));
+        if (it == m_phraseProof.cend()) {
+            continue;
+        }
+        t.proofSpans = it.value();
+    }
+}
+
+void PageHostWindow::setPhraseProof(const QString& targetKey, QVector<PhraseProofSpan> spans)
+{
+    if (targetKey.isEmpty()) {
+        return;
+    }
+    QVector<PhraseProofSpan> clean;
+    clean.reserve(spans.size());
+    for (const PhraseProofSpan& span : spans) {
+        if (span.start >= 0 && span.end > span.start) {
+            clean.push_back(span);
+        }
+    }
+    const auto prev = m_phraseProof.constFind(targetKey);
+    bool sameOnTarget = prev != m_phraseProof.cend() && prev.value() == clean;
+    if (sameOnTarget) {
+        for (const PageTarget& t : m_targets) {
+            if (sessionKey(t) == targetKey) {
+                sameOnTarget = t.proofSpans == clean;
+                break;
+            }
+        }
+    }
+    if (sameOnTarget) {
+        return;
+    }
+    m_phraseProof.insert(targetKey, clean);
+    bool painted = false;
+    for (PageTarget& t : m_targets) {
+        if (sessionKey(t) != targetKey) {
+            continue;
+        }
+        t.proofSpans = clean;
+        painted = true;
+        break;
+    }
+    if (painted && m_board) {
         m_board->update();
     }
 }

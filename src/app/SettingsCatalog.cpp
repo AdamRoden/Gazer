@@ -104,6 +104,24 @@ constexpr SettingsCatalogEntry kEntries[] = {
      "Playback device. Empty follows the Windows default.", "speechOutputId,speechOutputName"},
     {"composePredictions", "Speak", "Word suggestions",
      "Show next-word chips on the Speak page.", "composePredictions"},
+    {"harperEnabled", "Language", "Grammar checker",
+     "Underline completed words when Harper is installed.", "harperEnabled"},
+    {"harperDialect", "Language", "English dialect",
+     "American, British, Canadian, Australian, or Indian.", "harperDialect"},
+    {"harperSpelling", "Language", "Spelling",
+     "Harper spelling and typo checks.", "harperSpelling"},
+    {"harperGrammar", "Language", "Grammar",
+     "Harper grammar, agreement, and usage checks.", "harperGrammar"},
+    {"harperCapitalization", "Language", "Capitalization",
+     "Harper capitalization checks.", "harperCapitalization"},
+    {"harperPunctuation", "Language", "Punctuation",
+     "Harper punctuation checks.", "harperPunctuation"},
+    {"harperStyle", "Language", "Style",
+     "Harper style suggestions. Off until you turn them on.", "harperStyle"},
+    {"harperReplacements", "Language", "Abbreviations",
+     "Short forms that expand when you type a space or . ? !.", "harperReplacements"},
+    {"harperDictionary", "Language", "Ignored spellings",
+     "Words Harper should treat as spelled correctly.", "harperDictionary"},
     {"speechLangFilter", "Speak", "Voice language",
      "Limit the voice list to this language. Empty shows every language.", "speechLangFilter"},
     {"elevenFavoriteVoiceIds", "Speak", "Favorite voices",
@@ -309,6 +327,17 @@ QString settingValueText(const AppSettings& settings, const QString& id)
         return countText(settings.savedSpeechVoices.size(), QStringLiteral("preset"),
                           QStringLiteral("presets"));
     }
+    if (id == QLatin1String("harperDialect")) {
+        return settings.harperDialect.isEmpty() ? QStringLiteral("American") : settings.harperDialect;
+    }
+    if (id == QLatin1String("harperReplacements")) {
+        return countText(settings.harperReplacements.size(), QStringLiteral("abbreviation"),
+                          QStringLiteral("abbreviations"));
+    }
+    if (id == QLatin1String("harperDictionary")) {
+        return countText(settings.harperDictionary.size(), QStringLiteral("word"),
+                          QStringLiteral("words"));
+    }
     if (id == QLatin1String("themeAppearance")) {
         return themeAppearanceToString(settings.themeAppearance);
     }
@@ -373,6 +402,12 @@ const CatalogBool* catalogBool(const QString& id)
         {"startDocked", &AppSettings::startDocked},
         {"showSplash", &AppSettings::showSplash},
         {"composePredictions", &AppSettings::composePredictions},
+        {"harperEnabled", &AppSettings::harperEnabled},
+        {"harperSpelling", &AppSettings::harperSpelling},
+        {"harperGrammar", &AppSettings::harperGrammar},
+        {"harperCapitalization", &AppSettings::harperCapitalization},
+        {"harperPunctuation", &AppSettings::harperPunctuation},
+        {"harperStyle", &AppSettings::harperStyle},
         {"layoutAutoClose", &AppSettings::layoutAutoClose},
         {"flashCustom", &AppSettings::flashCustom},
         {"hoverCustom", &AppSettings::hoverCustom},

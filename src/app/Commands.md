@@ -218,6 +218,12 @@ Patterns, not every generated name:
 | `settings.tracker.auto` / `.mouse` | Tracker pref (restart). A running tracker with no gaze for 60 seconds shows "No gaze detected" for 10 seconds, then closes open pages if gaze is still missing. A valid sample dismisses the notice. A disconnect releases outputs and does not show it. It does not switch to the mouse by itself after gaze was live. |
 | `settings.capture.all` / `.pages` / `.none` | Screen capture: all (documentation), boards only, or boards and overlays omitted |
 | `settings.vigem.install` / `.refresh` | Download/launch official ViGEmBus setup; re-read bus + client status |
+| `settings.harper.download` / `.refresh` | Download and unpack the official Windows harper-cli; re-read whether it is linked |
+| `settings.harper.enabled.toggle` | Grammar checker on Speak. Speak still works when this is off or Harper is missing |
+| `settings.harper.dialect.American` / `.British` / `.Canadian` / `.Australian` / `.Indian` | English dialect Harper checks against |
+| `settings.harper.spelling.toggle` / `.grammar.toggle` / `.capitalization.toggle` / `.punctuation.toggle` / `.style.toggle` | Which Harper problem groups are underlined. Style is off until turned on |
+| `settings.harper.replace.add` / `.replace.remove.<n>` | Add or remove an abbreviation. Add types the short form, then the expansion, on a gaze keyboard |
+| `settings.harper.dict.add` / `.dict.remove.<n>` | Add or remove an ignored spelling |
 | `settings.mousePickStyle.*.toggle` | Move-to markers (cursor, dot, crosshair). Any subset, including none. Zoom region uses the same set |
 | `settings.pickWindow.round` / `.square` | Zoom window shape |
 | `settings.pickCenter.gaze` / `.screen` | Zoom window at gaze point or screen center |
@@ -231,7 +237,7 @@ Patterns, not every generated name:
 | `settings.reset` | Factory defaults. Copies `settings.json` to `settings.json.bak` first |
 | `settings.defaults.search` | Open the Speak keyboard for the View defaults search. Edit is Esc and Actions is Ctrl. Enter or Escape closes it and keeps the query |
 | `settings.defaults.filterMenu` | Open or close the View defaults page filter |
-| `settings.defaults.filter.<page>` | Filter View defaults and close the menu (`All`, `Dwell`, `Pointer`, `Gaze`, `Head`, `Speak`, `Theme`, `Setup`) |
+| `settings.defaults.filter.<page>` | Filter View defaults and close the menu (`All`, `Dwell`, `Pointer`, `Gaze`, `Head`, `Speak`, `Language`, `Theme`, `Setup`) |
 | `settings.defaults.pick.<id>` | Toggle that catalog row for reset |
 | `settings.defaults.edit.<id>` | Open the editor for that View defaults row (numpad, color picker, on/off switch, choice pad, look-to map, or the settings board). The same id again closes the switch or the pad |
 | `settings.defaults.value.<id>.<token>` | Choose a draft value. `flip` toggles an on/off draft. `commit` saves. `cancel` closes. The switch uses activeState `settings.defaults.draft.<id>` |

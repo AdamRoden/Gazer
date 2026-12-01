@@ -276,6 +276,12 @@ constexpr BoolSpec kBoolSpecs[] = {
     {"startDocked", &AppSettings::startDocked},
     {"showSplash", &AppSettings::showSplash},
     {"composePredictions", &AppSettings::composePredictions},
+    {"harperEnabled", &AppSettings::harperEnabled},
+    {"harperSpelling", &AppSettings::harperSpelling},
+    {"harperGrammar", &AppSettings::harperGrammar},
+    {"harperCapitalization", &AppSettings::harperCapitalization},
+    {"harperPunctuation", &AppSettings::harperPunctuation},
+    {"harperStyle", &AppSettings::harperStyle},
     {"layoutAutoClose", &AppSettings::layoutAutoClose},
     {"flashCustom", &AppSettings::flashCustom},
     {"hoverCustom", &AppSettings::hoverCustom},
@@ -388,6 +394,9 @@ void AppSettings::clamp()
         return out;
     };
     elevenFavoriteVoiceIds = clampList(elevenFavoriteVoiceIds, 24);
+    harperDialect = canonicalHarperDialect(harperDialect);
+    harperDictionary = normalizeHarperDictionary(harperDictionary);
+    harperReplacements = normalizeHarperReplacements(harperReplacements);
     {
         QVector<SavedSpeechTag> tags;
         for (SavedSpeechTag t : savedSpeechTags) {

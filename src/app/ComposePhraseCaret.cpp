@@ -187,6 +187,7 @@ void ComposeUi::destroyPhraseChooser()
 {
     delete m_caretUi;
     m_caretUi = nullptr;
+    destroyHarperBubble();
     destroyStyleChip();
 }
 
@@ -307,6 +308,7 @@ void ComposeUi::idleCaret(const PageTarget* target)
     m_caret.gazeLive = false;
     publishCaretGrow(target, -1, -1, 1.0);
     hideCaretCopy();
+    hideHarperBubble();
 }
 
 void ComposeUi::updateCaretChooser(const QPointF& gaze, bool gazeValid)
@@ -379,6 +381,8 @@ void ComposeUi::publishCaret(int caretBefore, int selStartBefore, int selEndBefo
         updatePredictions();
         if (before != m_shown) {
             refresh();
+        } else {
+            publishPhraseProof();
         }
     }
     PageHostWindow* window = m_pages.window();
@@ -414,7 +418,7 @@ bool ComposeUi::claimsCaretGaze(const GazePoint& point) const
         return false;
     }
     const QPointF g = point.toPointF();
-    if (m_styleChipShown && phraseStyleChipAt(m_styleChip, g)) {
+    if (m_styleChipShown && !harperCovers(m_styleChip.rect) && phraseStyleChipAt(m_styleChip, g)) {
         return true;
     }
     if (!m_caret.gazeLive) {
@@ -426,7 +430,10 @@ bool ComposeUi::claimsCaretGaze(const GazePoint& point) const
         >= 0) {
         return true;
     }
-    return m_caret.shown && phraseCaretButtonAt(m_caret.button, g);
+    const QRectF copyDisc(m_caret.button.center.x() - kPhraseCaretButtonHit,
+                          m_caret.button.center.y() - kPhraseCaretButtonHit, kPhraseCaretButtonHit * 2.0,
+                          kPhraseCaretButtonHit * 2.0);
+    return m_caret.shown && !harperCovers(copyDisc) && phraseCaretButtonAt(m_caret.button, g);
 }
 
 void ComposeUi::applyCaretChoice(PhraseCaretChoice choice)
@@ -444,6 +451,9 @@ void ComposeUi::applyCaretChoice(PhraseCaretChoice choice)
                                caretShift(), buffer.text().size());
     if (!edit.changed) {
         return;
+    }
+    if (m_caret.host == CaretLook::Host::Phrase) {
+        focusHarperOn(-1, -1);
     }
     if (edit.selStart < 0) {
         buffer.setCaret(edit.caret);
@@ -474,11 +484,20 @@ void ComposeUi::selectCaretWord(int index)
     const int selEndBefore = buffer.selectionEnd();
     const PhraseCaretEdit edit =
         selectPhraseWordRange(before, selBefore, selEndBefore, word.start, word.end, caretShift());
+    const bool focusChanged = m_caret.host == CaretLook::Host::Phrase && !capturingPhrase()
+                              && focusHarperOn(word.start, word.end);
     if (!edit.changed) {
+        if (focusChanged) {
+            refresh();
+        }
         return;
     }
     buffer.setSelectionRange(edit.selStart, edit.selEnd, edit.caret);
     syncCaretTyping();
+    if (focusChanged) {
+        refresh();
+        return;
+    }
     publishCaret(before, selBefore, selEndBefore);
 }
 
@@ -563,6 +582,7 @@ void ComposeUi::runCaret(const GazePoint& point, const QRectF& anchor)
     const QPointF gaze = point.toPointF();
     const bool gazeValid = point.valid;
     const double dt = gazeValid ? caretLookDt(point) : 0.0;
+    const bool onBubble = gazeValid && harperBubbleContains(gaze);
     if (!gazeValid) {
         m_caret.wordLook = {};
         m_caret.buttonLook = {};
@@ -572,7 +592,7 @@ void ComposeUi::runCaret(const GazePoint& point, const QRectF& anchor)
     int growEnd = -1;
     double growScale = 1.0;
     int word = -1;
-    if (gazeValid) {
+    if (gazeValid && !onBubble) {
         word = selectablePhraseWord(m_caret.words, gaze, caretBoldWord(), buffer.selectionStart(),
                                     buffer.selectionEnd());
         const PhraseWordStep step =
@@ -603,7 +623,11 @@ void ComposeUi::runCaret(const GazePoint& point, const QRectF& anchor)
         hideCaretCopy();
     } else {
         showCaretCopy(anchor);
-        const int button = gazeValid && !ack && word < 0 && phraseCaretButtonAt(m_caret.button, gaze)
+        const QRectF copyDisc(m_caret.button.center.x() - kPhraseCaretButtonHit,
+                              m_caret.button.center.y() - kPhraseCaretButtonHit,
+                              kPhraseCaretButtonHit * 2.0, kPhraseCaretButtonHit * 2.0);
+        const int button = gazeValid && !ack && !onBubble && !harperCovers(copyDisc) && word < 0
+                                   && phraseCaretButtonAt(m_caret.button, gaze)
                                ? 0
                                : -1;
         const PhraseLookStep step = stepPhraseLook(m_caret.buttonLook, button, dt, kPhraseWordDwellMs);
@@ -633,6 +657,21 @@ void ComposeUi::runCaret(const GazePoint& point, const QRectF& anchor)
 
     publishCaretGrow(caretTarget(), growStart, growEnd, growScale);
     updateCaretChooser(gaze, gazeValid);
+    if (m_caret.host == CaretLook::Host::Phrase) {
+        QRectF wordRect;
+        if (buffer.hasSelection()) {
+            for (const PhraseWordSpan& span : m_caret.words) {
+                if (span.start < buffer.selectionEnd() && buffer.selectionStart() < span.end
+                    && !span.rects.isEmpty()) {
+                    wordRect = span.rects.first();
+                    break;
+                }
+            }
+        }
+        updateHarperBubble(gaze, gazeValid, dt, wordRect);
+    } else {
+        hideHarperBubble();
+    }
 }
 
 void ComposeUi::feedCaret(const GazePoint& point)

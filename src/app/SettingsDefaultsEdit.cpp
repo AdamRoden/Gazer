@@ -63,6 +63,9 @@ QString defaultsBoardFor(const SettingsCatalogEntry& entry)
     if (page == QLatin1String("Speak")) {
         return QStringLiteral("main_settings_speak");
     }
+    if (page == QLatin1String("Language")) {
+        return QStringLiteral("main_settings_language");
+    }
     if (page == QLatin1String("Theme")) {
         return QStringLiteral("main_settings_theme");
     }

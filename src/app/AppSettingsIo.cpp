@@ -398,6 +398,34 @@ bool AppSettings::applyJsonObject(const QJsonObject& o)
     startDocked = o.value(QStringLiteral("startDocked")).toBool(startDocked);
     showSplash = o.value(QStringLiteral("showSplash")).toBool(showSplash);
     composePredictions = o.value(QStringLiteral("composePredictions")).toBool(composePredictions);
+    harperEnabled = o.value(QStringLiteral("harperEnabled")).toBool(harperEnabled);
+    harperDialect = o.value(QStringLiteral("harperDialect")).toString(harperDialect);
+    harperSpelling = o.value(QStringLiteral("harperSpelling")).toBool(harperSpelling);
+    harperGrammar = o.value(QStringLiteral("harperGrammar")).toBool(harperGrammar);
+    harperCapitalization = o.value(QStringLiteral("harperCapitalization")).toBool(harperCapitalization);
+    harperPunctuation = o.value(QStringLiteral("harperPunctuation")).toBool(harperPunctuation);
+    harperStyle = o.value(QStringLiteral("harperStyle")).toBool(harperStyle);
+    if (o.contains(QStringLiteral("harperDictionary"))) {
+        harperDictionary.clear();
+        for (const QJsonValue& v : o.value(QStringLiteral("harperDictionary")).toArray()) {
+            if (v.isString()) {
+                harperDictionary.push_back(v.toString());
+            }
+        }
+    }
+    if (o.contains(QStringLiteral("harperReplacements"))) {
+        harperReplacements.clear();
+        for (const QJsonValue& v : o.value(QStringLiteral("harperReplacements")).toArray()) {
+            if (!v.isObject()) {
+                continue;
+            }
+            const QJsonObject one = v.toObject();
+            HarperReplacement rule;
+            rule.from = one.value(QStringLiteral("from")).toString();
+            rule.to = one.value(QStringLiteral("to")).toString();
+            harperReplacements.push_back(rule);
+        }
+    }
     layoutAutoClose = o.value(QStringLiteral("layoutAutoClose")).toBool(layoutAutoClose);
     layoutAutoCloseIdleMs =
         o.value(QStringLiteral("layoutAutoCloseIdleMs")).toInt(layoutAutoCloseIdleMs);
@@ -692,6 +720,28 @@ QJsonObject AppSettings::toJsonObject() const
     o.insert(QStringLiteral("startDocked"), copy.startDocked);
     o.insert(QStringLiteral("showSplash"), copy.showSplash);
     o.insert(QStringLiteral("composePredictions"), copy.composePredictions);
+    o.insert(QStringLiteral("harperEnabled"), copy.harperEnabled);
+    o.insert(QStringLiteral("harperDialect"), copy.harperDialect);
+    o.insert(QStringLiteral("harperSpelling"), copy.harperSpelling);
+    o.insert(QStringLiteral("harperGrammar"), copy.harperGrammar);
+    o.insert(QStringLiteral("harperCapitalization"), copy.harperCapitalization);
+    o.insert(QStringLiteral("harperPunctuation"), copy.harperPunctuation);
+    o.insert(QStringLiteral("harperStyle"), copy.harperStyle);
+    {
+        QJsonArray words;
+        for (const QString& word : copy.harperDictionary) {
+            words.append(word);
+        }
+        o.insert(QStringLiteral("harperDictionary"), words);
+        QJsonArray rules;
+        for (const HarperReplacement& rule : copy.harperReplacements) {
+            QJsonObject one;
+            one.insert(QStringLiteral("from"), rule.from);
+            one.insert(QStringLiteral("to"), rule.to);
+            rules.append(one);
+        }
+        o.insert(QStringLiteral("harperReplacements"), rules);
+    }
     o.insert(QStringLiteral("layoutAutoClose"), copy.layoutAutoClose);
     o.insert(QStringLiteral("layoutAutoCloseIdleMs"), copy.layoutAutoCloseIdleMs);
     o.insert(QStringLiteral("layoutAutoCloseFadeMs"), copy.layoutAutoCloseFadeMs);

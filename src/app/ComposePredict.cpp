@@ -35,7 +35,6 @@ void ComposeUi::layoutPredictRow(PageDocument& doc) const
     const int pRow = authPredict->row;
     const int phRow = authPhrase->row;
     const int phSpan = std::max(1, authPhrase->rowSpan);
-    const bool suggestions = !capturingPhrase() && m_settings.composePredictions;
     predict->row = pRow;
     predict->rowSpan = std::max(1, authPredict->rowSpan);
     predict->col = authPredict->col;
@@ -64,7 +63,7 @@ void ComposeUi::layoutPredictRow(PageDocument& doc) const
     addButton(QStringLiteral("pred_redo"), QStringLiteral("redo"), QString(),
               QStringLiteral("compose.redo"));
     predict->columnTracks.push_back(PageTrackSize::starWeight(1));
-    if (suggestions) {
+    if (!m_shown.isEmpty()) {
         const int wordCol = predict->columnTracks.size();
         for (int i = 0; i < m_shown.size(); ++i) {
             PageCell cell;

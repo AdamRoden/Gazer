@@ -63,6 +63,7 @@ set(GAZER_SOURCES
     src/app/SettingsCommands.cpp
     src/app/SettingsHeadPose.cpp
     src/app/SettingsLookTo.cpp
+    src/app/SettingsHarper.cpp
     src/app/CommandRegistry.cpp
     src/app/InboundActions.cpp
     src/app/ActionChannel.cpp
@@ -87,6 +88,7 @@ set(GAZER_SOURCES
     src/app/ComposePhraseCaret.cpp
     src/app/ComposeStyleChip.cpp
     src/app/ComposePredict.cpp
+    src/app/ComposeHarper.cpp
     src/assist/ComposeCommands.cpp
     src/core/TrackerMouse.cpp
     src/core/TrackerTobii.cpp
@@ -145,6 +147,11 @@ set(GAZER_SOURCES
     src/assist/SystemVolume.cpp
     src/assist/VolumeBoard.cpp
     src/assist/ComposeBuffer.cpp
+    src/assist/HarperLint.cpp
+    src/assist/HarperDiscovery.cpp
+    src/assist/HarperRelease.cpp
+    src/assist/HarperInstaller.cpp
+    src/assist/HarperClient.cpp
     src/assist/SpeechSecrets.cpp
     src/assist/ElevenClient.cpp
     src/assist/ElevenHttp.cpp
@@ -651,6 +658,7 @@ add_executable(GazerSpeechTests
     tests/SystemVolumeTest.cpp
     tests/SpeechStreamTest.cpp
     tests/PcmFxTest.cpp
+    tests/HarperLintTest.cpp
     src/assist/AudioOutput.cpp
     src/assist/SystemVolume.cpp
     src/assist/ElevenRequest.cpp
@@ -658,6 +666,9 @@ add_executable(GazerSpeechTests
     src/assist/WsFrame.cpp
     src/assist/DialogueSocket.cpp
     src/assist/ComposeBuffer.cpp
+    src/assist/HarperLint.cpp
+    src/assist/HarperDiscovery.cpp
+    src/assist/HarperRelease.cpp
     src/assist/VoiceCatalog.cpp
     src/assist/SoundboardStore.cpp
     src/assist/SoundboardWorkspace.cpp

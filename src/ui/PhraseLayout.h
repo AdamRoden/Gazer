@@ -1,8 +1,11 @@
 #pragma once
 
+#include "layout/PhraseProof.h"
+
 #include <QFont>
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPointF>
 #include <QRectF>
 #include <QString>
@@ -347,12 +350,67 @@ inline void paintPhraseCaret(QPainter& p, const QTextLayout& layout, const QPoin
                              const QRectF& box, const QFont& font, const QColor& color,
                              int caretIndex, int caretLine);
 
+inline void paintPhraseProof(QPainter& p, const QTextLayout& layout, const QPointF& origin,
+                             const QVector<PhraseProofSpan>& spans, const QColor& color)
+{
+    if (spans.isEmpty() || !color.isValid() || layout.lineCount() <= 0) {
+        return;
+    }
+    QPen pen(color, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    p.setPen(pen);
+    p.setBrush(Qt::NoBrush);
+    const int n = layout.text().size();
+    for (const PhraseProofSpan& span : spans) {
+        const int fromSel = qBound(0, span.start, n);
+        const int toSel = qBound(0, span.end, n);
+        if (fromSel >= toSel) {
+            continue;
+        }
+        for (int lineIndex = 0; lineIndex < layout.lineCount(); ++lineIndex) {
+            const QTextLine line = layout.lineAt(lineIndex);
+            if (!line.isValid()) {
+                continue;
+            }
+            const int lineStart = line.textStart();
+            const int lineEnd = lineStart + line.textLength();
+            const int from = qMax(fromSel, lineStart);
+            const int to = qMin(toSel, lineEnd);
+            if (from >= to) {
+                continue;
+            }
+            const qreal x1 = origin.x() + line.cursorToX(from);
+            const qreal x2 = origin.x() + line.cursorToX(to);
+            const qreal left = qMin(x1, x2);
+            const qreal right = qMax(x1, x2);
+            const qreal base = origin.y() + line.y() + line.ascent() + 1.5;
+            QPainterPath wave;
+            bool moved = false;
+            constexpr qreal step = 3.0;
+            for (qreal x = left; x <= right; x += step) {
+                const qreal amp = (int((x - left) / step) & 1) ? 1.15 : -1.15;
+                const QPointF pt(x, base + amp);
+                if (!moved) {
+                    wave.moveTo(pt);
+                    moved = true;
+                } else {
+                    wave.lineTo(pt);
+                }
+            }
+            if (moved) {
+                p.drawPath(wave);
+            }
+        }
+    }
+}
+
 inline void paintPhraseLayout(QPainter& p, const QRectF& pad, const QString& text, const QFont& font,
                               int flags, const QColor& color, int caretIndex,
                               int selectionStart = -1, int selectionEnd = -1,
                               PhraseWrap wrap = PhraseWrap::Words, int caretLine = -1,
                               int growStart = -1, int growEnd = -1, double growScale = 1.0,
-                              const QColor& growCover = {})
+                              const QColor& growCover = {},
+                              const QVector<PhraseProofSpan>& proof = {},
+                              const QColor& proofColor = {})
 {
     withPhraseLayout(pad, text, font, flags, wrap, [&](QTextLayout& layout, const QPointF& origin,
                                                  const QRectF& box) {
@@ -390,6 +448,7 @@ inline void paintPhraseLayout(QPainter& p, const QRectF& pad, const QString& tex
         }
         paintGrowingPhraseWord(p, layout, origin, font, color, growStart, growEnd, growScale,
                                growCover);
+        paintPhraseProof(p, layout, origin, proof, proofColor);
     });
 }
 

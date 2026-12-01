@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Page id="main_settings_language" name="Language" radius="16">
+  <Style id="row" background="transparent" thickness="0" radius="0"/>
+  <Style id="join" background="transparent" thickness="0" radius="0"/>
+  <Style id="plain" background="transparent" thickness="0" radius="0"/>
+  <Style id="button" background="transparent" thickness="0" radius="10"/>
+  <Style id="joinLeft" background="transparent" thickness="0" radius="10,0,0,10"/>
+  <Style id="group" background="bg95" thickness="0" radius="16"/>
+  <Style id="joinRight" background="transparent" thickness="0" radius="0,10,10,0"/>
+  <Grid id="board" rows="2" columns="2" desktopMode="true" anchor="Top" offset="0,0" size="clamp(1.8*A_ScreenHeight, 1080, A_ScreenWidth),A_ScreenHeight" gap="12" rowHeights="96,*" columnWidths="*,72" radius="16">
+    <Row id="titlebar" columns="2" span="2" gap="8" columnWidths="*,160" style="plain">
+      <Label id="page_title" style="plain" label="Language" caption="Grammar and abbreviations" textStyle="title"/>
+      <Button id="tab_done" style="button" label="Close" icon="keyboardHide" textStyle="row" closeAllPages="true"/>
+    </Row>
+    <Column id="scroller" rows="4" row="1" gap="12" rowHeights="360,480,280,280" scroll="true">
+      <Card id="sec_harper" rows="4" gap="8" padding="8" rowHeights="48,96,96,96" style="group">
+        <Label id="h_harper" style="plain" label="Harper" textStyle="section"/>
+        <Row id="row_status" columns="2" gap="6" style="row">
+          <Label id="harper_status" style="plain" label="Grammar checker" caption="Not installed. Dwell Download to get the official Harper checker."/>
+          <Row columns="2" gap="6" columnWidths="*,*" style="row">
+            <Button id="harper_refresh" style="button" label="Recheck" icon="restart" command="settings.harper.refresh"/>
+            <Button id="harper_download" style="button" label="Download" icon="download" command="settings.harper.download"/>
+          </Row>
+        </Row>
+        <Row id="row_enabled" columns="2" gap="6" style="row">
+          <Label style="plain" label="Checker" caption="Underline completed words on Speak. Speak still works when this is off or Harper is missing."/>
+          <Switch id="harper_on" style="button" label="On" bind="settings.harper.enabled.toggle" command="settings.harper.enabled.toggle"/>
+        </Row>
+        <Row id="row_dialect" columns="2" gap="6" style="row">
+          <Label style="plain" label="Dialect" caption="English Harper checks against."/>
+          <Row columns="5" gap="6" style="row">
+            <Choice id="d_us" style="button" label="US" bind="settings.harper.dialect.American" command="settings.harper.dialect.American"/>
+            <Choice id="d_uk" style="button" label="UK" bind="settings.harper.dialect.British" command="settings.harper.dialect.British"/>
+            <Choice id="d_ca" style="button" label="CA" bind="settings.harper.dialect.Canadian" command="settings.harper.dialect.Canadian"/>
+            <Choice id="d_au" style="button" label="AU" bind="settings.harper.dialect.Australian" command="settings.harper.dialect.Australian"/>
+            <Choice id="d_in" style="button" label="IN" bind="settings.harper.dialect.Indian" command="settings.harper.dialect.Indian"/>
+          </Row>
+        </Row>
+      </Card>
+      <Card id="sec_groups" rows="6" gap="8" padding="8" rowHeights="48,72,72,72,72,72" style="group">
+        <Label id="h_groups" style="plain" label="Checks" textStyle="section"/>
+        <Row id="row_spell" columns="2" gap="6" style="row">
+          <Label style="plain" label="Spelling" caption="Misspellings and typos."/>
+          <Switch id="harper_spelling" style="button" label="On" bind="settings.harper.spelling.toggle" command="settings.harper.spelling.toggle"/>
+        </Row>
+        <Row id="row_grammar" columns="2" gap="6" style="row">
+          <Label style="plain" label="Grammar" caption="Agreement, usage, and grammar."/>
+          <Switch id="harper_grammar" style="button" label="On" bind="settings.harper.grammar.toggle" command="settings.harper.grammar.toggle"/>
+        </Row>
+        <Row id="row_caps" columns="2" gap="6" style="row">
+          <Label style="plain" label="Capitalization" caption="Sentence and name capitals."/>
+          <Switch id="harper_caps" style="button" label="On" bind="settings.harper.capitalization.toggle" command="settings.harper.capitalization.toggle"/>
+        </Row>
+        <Row id="row_punct" columns="2" gap="6" style="row">
+          <Label style="plain" label="Punctuation" caption="Missing or extra punctuation."/>
+          <Switch id="harper_punct" style="button" label="On" bind="settings.harper.punctuation.toggle" command="settings.harper.punctuation.toggle"/>
+        </Row>
+        <Row id="row_style" columns="2" gap="6" style="row">
+          <Label style="plain" label="Style" caption="Optional style notes. Off by default."/>
+          <Switch id="harper_style" style="button" label="On" bind="settings.harper.style.toggle" command="settings.harper.style.toggle"/>
+        </Row>
+      </Card>
+      <Card id="sec_abbr" rows="2" gap="8" padding="8" rowHeights="96,*" style="group">
+        <Row columns="2" gap="6" columnWidths="*,160" style="row">
+          <Label id="h_abbr" style="plain" label="Abbreviations" caption="A space or . ? ! expands the short form. One undo step." textStyle="section"/>
+          <Button id="abbr_add" style="button" label="Add" icon="add" command="settings.harper.replace.add"/>
+        </Row>
+        <Grid id="harper_repl" gap="6" style="row"/>
+      </Card>
+      <Card id="sec_dict" rows="2" gap="8" padding="8" rowHeights="96,*" style="group">
+        <Row columns="2" gap="6" columnWidths="*,160" style="row">
+          <Label id="h_dict" style="plain" label="Ignored words" caption="Words listed here are treated as spelled correctly." textStyle="section"/>
+          <Button id="dict_add" style="button" label="Add" icon="add" command="settings.harper.dict.add"/>
+        </Row>
+        <Grid id="harper_dict" gap="6" style="row"/>
+      </Card>
+    </Column>
+    <Card id="page_scroll" rows="3" row="1" col="1" gap="6" rowHeights="72,*,72" style="group">
+      <Button id="set_scroll_up" style="button" icon="ArrowUp" role="scrollUp" command="settings.scroll.up"/>
+      <Button caption="0,1,1" role="scrollbar" scanGrace="400"/>
+      <Button id="set_scroll_down" style="button" icon="ArrowDown" role="scrollDown" command="settings.scroll.down"/>
+    </Card>
+  </Grid>
+</Page>

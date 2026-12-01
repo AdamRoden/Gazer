@@ -131,6 +131,8 @@ public:
 
     /// Count an accepted or exactly typed word. `left` is the sentence context before it.
     void observe(const QStringList& left, const QString& word);
+    /// Personal accepts. Not the shipped lexicon.
+    [[nodiscard]] QStringList userWords() const;
     bool loadUser(const QString& path);
     bool saveUser(const QString& path) const;
 

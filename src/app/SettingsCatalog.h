@@ -37,7 +37,7 @@ bool assignSettingsBool(AppSettings& settings, const QString& id, bool value);
 
 /// View-defaults filter menu, in toolbar order. `All` is the first entry.
 inline constexpr const char* kSettingsDefaultsPages[] = {
-    "All", "Dwell", "Pointer", "Gaze", "Head", "Speak", "Theme", "Setup"};
+    "All", "Dwell", "Pointer", "Gaze", "Head", "Speak", "Language", "Theme", "Setup"};
 
 [[nodiscard]] inline bool settingsEntryVisible(const SettingsCatalogEntry& entry,
                                               const QString& filter, const QString& query)

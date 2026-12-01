@@ -2,6 +2,7 @@
 
 #include "layout/PageDetector.h"
 #include "layout/PageTypes.h"
+#include "layout/PhraseProof.h"
 
 #include <QHash>
 #include <QPoint>
@@ -40,6 +41,8 @@ struct PageTarget {
     int gazeWordStart = -1;
     int gazeWordEnd = -1;
     double gazeWordScale = 1.0;
+    /// Harper problem ranges on the phrase. Live window state, not page XML.
+    QVector<PhraseProofSpan> proofSpans;
     QString settingKey;
     bool suspendExempt = false;
     bool interactive = true;
