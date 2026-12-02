@@ -3,15 +3,22 @@
 #include "assist/HarperDiscovery.h"
 #include "utils/Log.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QTimer>
+#include <QUrl>
 
 namespace gazer {
 
 namespace {
+
+constexpr int kInitId = 1;
 
 bool writeDictionary(const QString& path, const QStringList& lines)
 {
@@ -25,6 +32,55 @@ bool writeDictionary(const QString& path, const QStringList& lines)
         file.write("\n", 1);
     }
     return true;
+}
+
+/// Harper's code-action title is the display string (`Replace with: "the"`).
+/// The edit range says which lint it belongs to.
+struct HarperAction {
+    QString title;
+    int start = -1;
+    int end = -1;
+};
+
+int phraseOffset(const QString& text, int line, int character)
+{
+    int at = 0;
+    int lineNo = 0;
+    while (at < text.size() && lineNo < line) {
+        if (text.at(at) == QLatin1Char('\n')) {
+            ++lineNo;
+        }
+        ++at;
+    }
+    return qBound(0, at + qMax(0, character), text.size());
+}
+
+HarperAction actionForLint(const QJsonObject& action, const QString& phrase)
+{
+    HarperAction out;
+    const QString title = action.value(QStringLiteral("title")).toString();
+    if (title.isEmpty() || title.startsWith(QLatin1String("Ignore"))
+        || title.startsWith(QLatin1String("Add "))) {
+        return out;
+    }
+    const QJsonObject changes =
+        action.value(QStringLiteral("edit")).toObject().value(QStringLiteral("changes")).toObject();
+    for (auto it = changes.begin(); it != changes.end(); ++it) {
+        const QJsonArray edits = it.value().toArray();
+        if (edits.isEmpty() || !edits.at(0).isObject()) {
+            continue;
+        }
+        const QJsonObject range = edits.at(0).toObject().value(QStringLiteral("range")).toObject();
+        const QJsonObject start = range.value(QStringLiteral("start")).toObject();
+        const QJsonObject end = range.value(QStringLiteral("end")).toObject();
+        out.title = title;
+        out.start = phraseOffset(phrase, start.value(QStringLiteral("line")).toInt(),
+                                  start.value(QStringLiteral("character")).toInt());
+        out.end = phraseOffset(phrase, end.value(QStringLiteral("line")).toInt(),
+                                end.value(QStringLiteral("character")).toInt());
+        return out;
+    }
+    return out;
 }
 
 } // namespace
@@ -49,7 +105,10 @@ void HarperClient::cancel()
 {
     ++m_gen;
     m_timer->stop();
-    m_restart = false;
+    m_relaunch = false;
+    m_ready = false;
+    m_opened = false;
+    m_phase = Phase::Idle;
     if (m_proc && m_proc->state() != QProcess::NotRunning) {
         m_proc->kill();
     }
@@ -70,19 +129,53 @@ void HarperClient::publish(const QString& phrase, QVector<HarperLint> lints)
     emit ready();
 }
 
+QString HarperClient::sessionStamp() const
+{
+    return m_pending.dialect + QLatin1Char('\n') + m_pending.words.join(QLatin1Char('\n'));
+}
+
+int HarperClient::offsetAt(const QString& text, int line, int character)
+{
+    return phraseOffset(text, line, character);
+}
+
+void HarperClient::send(const QJsonObject& msg)
+{
+    if (!m_proc || m_proc->state() == QProcess::NotRunning) {
+        return;
+    }
+    const QByteArray body = QJsonDocument(msg).toJson(QJsonDocument::Compact);
+    QByteArray frame = "Content-Length: " + QByteArray::number(body.size()) + "\r\n\r\n";
+    frame += body;
+    m_proc->write(frame);
+}
+
 void HarperClient::onDebounce()
 {
-    if (m_proc && m_proc->state() != QProcess::NotRunning) {
-        m_restart = true;
+    const QString stamp = sessionStamp();
+    if (m_proc && m_proc->state() != QProcess::NotRunning && m_ready && stamp != m_stamp) {
+        m_relaunch = true;
         m_proc->kill();
         return;
     }
-    startPending();
+    if (!m_proc || m_proc->state() == QProcess::NotRunning) {
+        startProcess();
+        return;
+    }
+    if (!m_ready || m_phase != Phase::Idle) {
+        return;
+    }
+    beginRound();
 }
 
-void HarperClient::startPending()
+void HarperClient::startProcess()
 {
-    m_restart = false;
+    m_relaunch = false;
+    m_ready = false;
+    m_opened = false;
+    m_phase = Phase::Idle;
+    m_buf.clear();
+    m_actionId = -1;
     const quint64 gen = m_gen;
     const HarperRequest req = m_pending;
     const QString exe = HarperDiscovery::findExe();
@@ -93,60 +186,297 @@ void HarperClient::startPending()
         return;
     }
     const QString dictPath = HarperDiscovery::dictionaryPath();
-    const QStringList lines = harperDictionaryLines(req.words);
-    if (!writeDictionary(dictPath, lines)) {
+    if (!writeDictionary(dictPath, harperDictionaryLines(req.words))) {
         GAZER_WARN << "Could not write Harper dictionary" << dictPath;
     }
+    m_stamp = sessionStamp();
+    m_uri = QUrl::fromLocalFile(QDir(HarperDiscovery::rootDir()).filePath(QStringLiteral("speak-phrase.txt")))
+                .toString(QUrl::FullyEncoded);
     if (!m_proc) {
         m_proc = new QProcess(this);
         m_proc->setProcessChannelMode(QProcess::SeparateChannels);
-        connect(m_proc, &QProcess::started, this, [this]() {
-            if (!m_proc || m_runningGen != m_gen) {
-                return;
-            }
-            m_proc->write(m_runningPhrase.toUtf8());
-            m_proc->closeWriteChannel();
-        });
+        connect(m_proc, &QProcess::readyReadStandardOutput, this, &HarperClient::onStdout);
         connect(m_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
-            if (error != QProcess::FailedToStart || m_runningGen != m_gen) {
+            if (error != QProcess::FailedToStart) {
                 return;
             }
-            m_runningGen = 0;
+            m_ready = false;
             GAZER_WARN << "Harper did not start";
-            publish(m_runningPhrase, {});
+            publish(m_pending.phrase, {});
         });
-        connect(m_proc, &QProcess::finished, this,
-                [this](int exitCode, QProcess::ExitStatus status) { onFinished(exitCode, int(status)); });
+        connect(m_proc, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
+            const bool inRound = m_phase != Phase::Idle;
+            const quint64 epoch = m_roundEpoch;
+            const QString phrase = m_runningPhrase;
+            m_ready = false;
+            m_opened = false;
+            m_phase = Phase::Idle;
+            m_actionId = -1;
+            if (m_relaunch) {
+                m_relaunch = false;
+                startProcess();
+                return;
+            }
+            if (inRound && epoch == m_gen) {
+                publish(phrase, {});
+            }
+        });
     }
-    m_runningGen = gen;
-    m_runningPhrase = req.phrase;
     m_proc->setProgram(exe);
-    m_proc->setArguments({QStringLiteral("lint"), QStringLiteral("--format"), QStringLiteral("json"),
-                          QStringLiteral("--dialect"), req.dialect, QStringLiteral("--user-dict-path"),
-                          dictPath, QStringLiteral("--quiet")});
+    m_proc->setArguments({QStringLiteral("--stdio")});
     m_proc->start();
+    QJsonObject init;
+    init.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+    init.insert(QStringLiteral("id"), kInitId);
+    init.insert(QStringLiteral("method"), QStringLiteral("initialize"));
+    QJsonObject params;
+    params.insert(QStringLiteral("processId"), int(QCoreApplication::applicationPid()));
+    params.insert(QStringLiteral("rootUri"),
+                  QUrl::fromLocalFile(HarperDiscovery::rootDir()).toString(QUrl::FullyEncoded));
+    QJsonObject caps;
+    QJsonObject textDocument;
+    textDocument.insert(QStringLiteral("publishDiagnostics"), QJsonObject{});
+    caps.insert(QStringLiteral("textDocument"), textDocument);
+    params.insert(QStringLiteral("capabilities"), caps);
+    QJsonObject harper;
+    harper.insert(QStringLiteral("userDictPath"), QStringLiteral("dictionary.txt"));
+    harper.insert(QStringLiteral("dialect"), req.dialect);
+    harper.insert(QStringLiteral("diagnosticSeverity"), QStringLiteral("information"));
+    harper.insert(QStringLiteral("diagnosticDelayMs"), 0);
+    QJsonObject options;
+    options.insert(QStringLiteral("harper-ls"), harper);
+    params.insert(QStringLiteral("initializationOptions"), options);
+    init.insert(QStringLiteral("params"), params);
+    send(init);
 }
 
-void HarperClient::onFinished(int exitCode, int status)
+void HarperClient::beginRound()
 {
-    Q_UNUSED(exitCode);
-    Q_UNUSED(status);
-    if (m_restart) {
-        m_restart = false;
-        startPending();
+    if (!m_ready || !m_proc || m_proc->state() == QProcess::NotRunning) {
         return;
     }
-    if (m_runningGen != m_gen) {
+    const HarperRequest req = m_pending;
+    if (req.phrase.isEmpty()) {
+        publish(req.phrase, {});
         return;
     }
-    const QByteArray out = m_proc ? m_proc->readAllStandardOutput() : QByteArray();
-    QString err;
-    QVector<HarperLint> lints = parseHarperLints(out, &err);
-    if (!err.isEmpty() && out.trimmed().isEmpty()) {
-        GAZER_WARN << "Harper lint failed:" << err;
-        lints.clear();
+    m_roundEpoch = m_gen;
+    m_runningPhrase = req.phrase;
+    m_building.clear();
+    m_actionId = -1;
+    ++m_docVersion;
+    QJsonObject doc;
+    doc.insert(QStringLiteral("uri"), m_uri);
+    doc.insert(QStringLiteral("version"), m_docVersion);
+    QJsonObject msg;
+    msg.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+    if (!m_opened) {
+        doc.insert(QStringLiteral("languageId"), QStringLiteral("plaintext"));
+        doc.insert(QStringLiteral("text"), req.phrase);
+        QJsonObject params;
+        params.insert(QStringLiteral("textDocument"), doc);
+        msg.insert(QStringLiteral("method"), QStringLiteral("textDocument/didOpen"));
+        msg.insert(QStringLiteral("params"), params);
+        m_opened = true;
+    } else {
+        QJsonArray changes;
+        QJsonObject change;
+        change.insert(QStringLiteral("text"), req.phrase);
+        changes.append(change);
+        QJsonObject id;
+        id.insert(QStringLiteral("uri"), m_uri);
+        id.insert(QStringLiteral("version"), m_docVersion);
+        QJsonObject params;
+        params.insert(QStringLiteral("textDocument"), id);
+        params.insert(QStringLiteral("contentChanges"), changes);
+        msg.insert(QStringLiteral("method"), QStringLiteral("textDocument/didChange"));
+        msg.insert(QStringLiteral("params"), params);
     }
-    publish(m_runningPhrase, std::move(lints));
+    m_phase = Phase::WaitDiag;
+    send(msg);
+}
+
+void HarperClient::finishRound()
+{
+    const quint64 epoch = m_roundEpoch;
+    const QString phrase = m_runningPhrase;
+    QVector<HarperLint> lints = m_building;
+    m_building.clear();
+    m_phase = Phase::Idle;
+    m_actionId = -1;
+    if (epoch != m_gen) {
+        beginRound();
+        return;
+    }
+    publish(phrase, std::move(lints));
+}
+
+void HarperClient::onStdout()
+{
+    if (!m_proc) {
+        return;
+    }
+    m_buf += m_proc->readAllStandardOutput();
+    while (true) {
+        const int headerEnd = m_buf.indexOf("\r\n\r\n");
+        if (headerEnd < 0) {
+            return;
+        }
+        const QByteArray header = m_buf.left(headerEnd);
+        int length = -1;
+        for (const QByteArray& line : header.split('\n')) {
+            const QByteArray trimmed = line.trimmed();
+            if (trimmed.startsWith("Content-Length:")) {
+                length = trimmed.mid(15).trimmed().toInt();
+            }
+        }
+        const int bodyAt = headerEnd + 4;
+        if (length < 0 || m_buf.size() < bodyAt + length) {
+            return;
+        }
+        const QByteArray body = m_buf.mid(bodyAt, length);
+        m_buf.remove(0, bodyAt + length);
+        const QJsonDocument doc = QJsonDocument::fromJson(body);
+        if (doc.isObject()) {
+            onMessage(doc.object());
+        }
+    }
+}
+
+void HarperClient::onMessage(const QJsonObject& msg)
+{
+    const QString method = msg.value(QStringLiteral("method")).toString();
+    if (!method.isEmpty() && msg.contains(QStringLiteral("id"))) {
+        QJsonObject reply;
+        reply.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+        reply.insert(QStringLiteral("id"), msg.value(QStringLiteral("id")));
+        reply.insert(QStringLiteral("result"), QJsonValue::Null);
+        send(reply);
+        return;
+    }
+    if (method == QLatin1String("textDocument/publishDiagnostics")) {
+        if (m_phase != Phase::WaitDiag || m_roundEpoch != m_gen) {
+            if (m_phase == Phase::WaitDiag && m_roundEpoch != m_gen) {
+                beginRound();
+            }
+            return;
+        }
+        const QJsonArray diagnostics =
+            msg.value(QStringLiteral("params")).toObject().value(QStringLiteral("diagnostics")).toArray();
+        m_building.clear();
+        m_building.reserve(diagnostics.size());
+        QJsonArray kept;
+        for (const QJsonValue& value : diagnostics) {
+            if (!value.isObject()) {
+                continue;
+            }
+            const QJsonObject diagnostic = value.toObject();
+            const QJsonObject range = diagnostic.value(QStringLiteral("range")).toObject();
+            const QJsonObject start = range.value(QStringLiteral("start")).toObject();
+            const QJsonObject end = range.value(QStringLiteral("end")).toObject();
+            HarperLint lint;
+            lint.span.start = offsetAt(m_runningPhrase, start.value(QStringLiteral("line")).toInt(),
+                                       start.value(QStringLiteral("character")).toInt());
+            lint.span.end = offsetAt(m_runningPhrase, end.value(QStringLiteral("line")).toInt(),
+                                     end.value(QStringLiteral("character")).toInt());
+            lint.message = diagnostic.value(QStringLiteral("message")).toString();
+            const QJsonValue code = diagnostic.value(QStringLiteral("code"));
+            lint.kind = code.isString() ? code.toString() : QString::number(code.toInt());
+            if (lint.span.end > lint.span.start) {
+                lint.matched = m_runningPhrase.mid(lint.span.start, lint.span.end - lint.span.start);
+            }
+            m_building.push_back(lint);
+            kept.append(diagnostic);
+        }
+        if (kept.isEmpty()) {
+            finishRound();
+            return;
+        }
+        int lastLine = 0;
+        int lastChar = 0;
+        for (const QChar ch : m_runningPhrase) {
+            if (ch == QLatin1Char('\n')) {
+                ++lastLine;
+                lastChar = 0;
+            } else {
+                ++lastChar;
+            }
+        }
+        QJsonObject range;
+        QJsonObject rangeStart;
+        rangeStart.insert(QStringLiteral("line"), 0);
+        rangeStart.insert(QStringLiteral("character"), 0);
+        QJsonObject rangeEnd;
+        rangeEnd.insert(QStringLiteral("line"), lastLine);
+        rangeEnd.insert(QStringLiteral("character"), lastChar);
+        range.insert(QStringLiteral("start"), rangeStart);
+        range.insert(QStringLiteral("end"), rangeEnd);
+        QJsonObject textDocument;
+        textDocument.insert(QStringLiteral("uri"), m_uri);
+        QJsonObject context;
+        context.insert(QStringLiteral("diagnostics"), kept);
+        QJsonObject params;
+        params.insert(QStringLiteral("textDocument"), textDocument);
+        params.insert(QStringLiteral("range"), range);
+        params.insert(QStringLiteral("context"), context);
+        const int id = m_nextId++;
+        m_actionId = id;
+        m_phase = Phase::WaitActions;
+        QJsonObject request;
+        request.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+        request.insert(QStringLiteral("id"), id);
+        request.insert(QStringLiteral("method"), QStringLiteral("textDocument/codeAction"));
+        request.insert(QStringLiteral("params"), params);
+        send(request);
+        return;
+    }
+    if (msg.contains(QStringLiteral("id")) && !msg.contains(QStringLiteral("method"))) {
+        onResponse(msg);
+    }
+}
+
+void HarperClient::onResponse(const QJsonObject& msg)
+{
+    const int id = msg.value(QStringLiteral("id")).toInt();
+    if (id == kInitId) {
+        if (msg.contains(QStringLiteral("error"))) {
+            GAZER_WARN << "Harper refused to start"
+                       << msg.value(QStringLiteral("error")).toObject().value(QStringLiteral("message")).toString();
+            publish(m_pending.phrase, {});
+            return;
+        }
+        m_ready = true;
+        QJsonObject initialized;
+        initialized.insert(QStringLiteral("jsonrpc"), QStringLiteral("2.0"));
+        initialized.insert(QStringLiteral("method"), QStringLiteral("initialized"));
+        initialized.insert(QStringLiteral("params"), QJsonObject{});
+        send(initialized);
+        beginRound();
+        return;
+    }
+    if (m_phase != Phase::WaitActions || id != m_actionId) {
+        return;
+    }
+    m_actionId = -1;
+    if (!msg.contains(QStringLiteral("error"))) {
+        const QJsonArray actions = msg.value(QStringLiteral("result")).toArray();
+        for (const QJsonValue& value : actions) {
+            if (!value.isObject()) {
+                continue;
+            }
+            const HarperAction action = actionForLint(value.toObject(), m_runningPhrase);
+            if (action.title.isEmpty()) {
+                continue;
+            }
+            for (HarperLint& lint : m_building) {
+                if (lint.span.start == action.start && lint.span.end == action.end) {
+                    lint.suggestions.push_back(action.title);
+                    break;
+                }
+            }
+        }
+    }
+    finishRound();
 }
 
 } // namespace gazer

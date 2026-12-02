@@ -2,10 +2,13 @@
 
 #include "assist/HarperLint.h"
 
+#include <QByteArray>
 #include <QObject>
 #include <QString>
 #include <QStringList>
 #include <QVector>
+
+class QJsonObject;
 
 class QProcess;
 class QTimer;
@@ -18,8 +21,8 @@ struct HarperRequest {
     QStringList words;
 };
 
-/// One harper-cli process at a time. Debounced. Stale replies are dropped.
-/// Call it when the phrase changes, not from a gaze sample.
+/// One resident harper-ls process. The checkers stay loaded between phrases.
+/// Debounced. Stale replies are dropped. Call it when the phrase changes, not from a gaze sample.
 class HarperClient final : public QObject {
     Q_OBJECT
 
@@ -38,19 +41,38 @@ signals:
 
 private:
     void onDebounce();
-    void startPending();
-    void onFinished(int exitCode, int status);
+    void startProcess();
+    void beginRound();
+    void finishRound();
+    void onStdout();
+    void onMessage(const QJsonObject& msg);
+    void onResponse(const QJsonObject& msg);
+    void send(const QJsonObject& msg);
     void publish(const QString& phrase, QVector<HarperLint> lints);
+    [[nodiscard]] QString sessionStamp() const;
+    [[nodiscard]] static int offsetAt(const QString& text, int line, int character);
+
+    enum class Phase { Idle, WaitDiag, WaitActions };
 
     QTimer* m_timer = nullptr;
     QProcess* m_proc = nullptr;
     HarperRequest m_pending;
     quint64 m_gen = 0;
-    quint64 m_runningGen = 0;
-    bool m_restart = false;
+    quint64 m_roundEpoch = 0;
+    bool m_ready = false;
+    bool m_opened = false;
+    bool m_relaunch = false;
+    int m_nextId = 2;
+    int m_docVersion = 0;
+    int m_actionId = -1;
+    Phase m_phase = Phase::Idle;
+    QByteArray m_buf;
+    QString m_stamp;
+    QString m_uri;
     QString m_runningPhrase;
     QString m_resultPhrase;
     QVector<HarperLint> m_resultLints;
+    QVector<HarperLint> m_building;
 };
 
 } // namespace gazer

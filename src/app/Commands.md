@@ -218,7 +218,7 @@ Patterns, not every generated name:
 | `settings.tracker.auto` / `.mouse` | Tracker pref (restart). A running tracker with no gaze for 60 seconds shows "No gaze detected" for 10 seconds, then closes open pages if gaze is still missing. A valid sample dismisses the notice. A disconnect releases outputs and does not show it. It does not switch to the mouse by itself after gaze was live. |
 | `settings.capture.all` / `.pages` / `.none` | Screen capture: all (documentation), boards only, or boards and overlays omitted |
 | `settings.vigem.install` / `.refresh` | Download/launch official ViGEmBus setup; re-read bus + client status |
-| `settings.harper.download` / `.refresh` | Download and unpack the official Windows harper-cli; re-read whether it is linked |
+| `settings.harper.download` / `.refresh` | Download and unpack the official Windows harper-ls; re-read whether it is linked |
 | `settings.harper.enabled.toggle` | Grammar checker on Speak. Speak still works when this is off or Harper is missing |
 | `settings.harper.dialect.American` / `.British` / `.Canadian` / `.Australian` / `.Indian` | English dialect Harper checks against |
 | `settings.harper.spelling.toggle` / `.grammar.toggle` / `.capitalization.toggle` / `.punctuation.toggle` / `.style.toggle` | Which Harper problem groups are underlined. Style is off until turned on |

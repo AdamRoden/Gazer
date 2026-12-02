@@ -35,17 +35,15 @@ QString findUnderRoot(const QString& root)
     if (root.isEmpty() || !QDir(root).exists()) {
         return {};
     }
-    const QString direct = firstExisting({exeUnder(root, QStringLiteral("harper-cli.exe")),
-                                          exeUnder(root, QStringLiteral("harper.exe"))});
+    const QString direct = firstExisting({exeUnder(root, QStringLiteral("harper-ls.exe"))});
     if (!direct.isEmpty()) {
         return direct;
     }
     QString fallback;
-    QDirIterator it(root, {QStringLiteral("harper-cli.exe"), QStringLiteral("harper.exe")},
-                    QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator it(root, {QStringLiteral("harper-ls.exe")}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString path = it.next();
-        if (path.endsWith(QStringLiteral("harper-cli.exe"), Qt::CaseInsensitive)) {
+        if (path.endsWith(QStringLiteral("harper-ls.exe"), Qt::CaseInsensitive)) {
             return QDir::cleanPath(path);
         }
         if (fallback.isEmpty()) {
@@ -94,8 +92,7 @@ QString HarperDiscovery::findExe()
         return installed;
     }
     const QString appDir = QCoreApplication::applicationDirPath();
-    return firstExisting({exeUnder(appDir, QStringLiteral("harper-cli.exe")),
-                          exeUnder(appDir, QStringLiteral("harper.exe"))});
+    return firstExisting({exeUnder(appDir, QStringLiteral("harper-ls.exe"))});
 }
 
 QString HarperDiscovery::describeInstall()

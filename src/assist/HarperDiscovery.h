@@ -6,7 +6,7 @@
 
 namespace gazer {
 
-/// Find the official harper-cli the user downloaded. Nothing is bundled.
+/// Find the official harper-ls the user downloaded. Nothing is bundled.
 struct HarperDiscovery {
     /// Tests. An engaged empty path pretends the checker is missing.
     static void setExeOverride(std::optional<QString> path);

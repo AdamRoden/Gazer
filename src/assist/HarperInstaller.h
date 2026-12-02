@@ -11,7 +11,7 @@ class QUrl;
 
 namespace gazer {
 
-/// Downloads the official Windows harper-cli zip and unpacks it under AppData.
+/// Downloads the official Windows harper-ls zip and unpacks it under AppData.
 /// No UAC. The checker is not bundled with Gazer.
 class HarperInstaller final : public QObject {
     Q_OBJECT

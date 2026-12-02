@@ -42,6 +42,24 @@ Group lintGroup(const QString& kind)
                    "Nonstandard", "Miscellaneous"})) {
         return Group::Style;
     }
+    // harper-ls labels a diagnostic with the rule name, not the lint kind.
+    if (k.compare(QLatin1String("SpellCheck"), Qt::CaseInsensitive) == 0) {
+        return Group::Spelling;
+    }
+    if (k.contains(QLatin1String("Capital"), Qt::CaseInsensitive)) {
+        return Group::Capitalization;
+    }
+    if (k.contains(QLatin1String("Punct"), Qt::CaseInsensitive)
+        || k.compare(QLatin1String("UnclosedQuotes"), Qt::CaseInsensitive) == 0
+        || k.compare(QLatin1String("Spaces"), Qt::CaseInsensitive) == 0) {
+        return Group::Punctuation;
+    }
+    if (k.contains(QLatin1String("Style"), Qt::CaseInsensitive)
+        || k.compare(QLatin1String("LongSentences"), Qt::CaseInsensitive) == 0
+        || k.compare(QLatin1String("RepeatedWords"), Qt::CaseInsensitive) == 0) {
+        return Group::Style;
+    }
+    // A harper-ls rule name we do not recognize is dropped. It is not grammar.
     return Group::None;
 }
 

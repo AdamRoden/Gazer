@@ -37,7 +37,7 @@ QString harperCliZipUrlFromReleaseJson(const QByteArray& json, QString* error)
         if (!lower.endsWith(QLatin1String(".zip"))) {
             continue;
         }
-        if (!lower.contains(QLatin1String("harper-cli"))) {
+        if (!lower.contains(QLatin1String("harper-ls"))) {
             continue;
         }
         if (lower.contains(QLatin1String("windows"))
@@ -47,7 +47,7 @@ QString harperCliZipUrlFromReleaseJson(const QByteArray& json, QString* error)
     }
     const QString url = exact.isEmpty() ? fallback : exact;
     if (url.isEmpty() && error) {
-        *error = QStringLiteral("Harper release has no Windows harper-cli zip");
+        *error = QStringLiteral("Harper release has no Windows harper-ls zip");
     }
     return url;
 }

@@ -22,20 +22,15 @@ namespace {
 
 QString findStagedExe(const QString& root)
 {
-    const QString directCli = QDir(root).filePath(QStringLiteral("harper-cli.exe"));
-    if (QFileInfo::exists(directCli)) {
-        return directCli;
-    }
-    const QString direct = QDir(root).filePath(QStringLiteral("harper.exe"));
+    const QString direct = QDir(root).filePath(QStringLiteral("harper-ls.exe"));
     if (QFileInfo::exists(direct)) {
         return direct;
     }
     QString fallback;
-    QDirIterator it(root, {QStringLiteral("harper-cli.exe"), QStringLiteral("harper.exe")},
-                    QDir::Files, QDirIterator::Subdirectories);
+    QDirIterator it(root, {QStringLiteral("harper-ls.exe")}, QDir::Files, QDirIterator::Subdirectories);
     while (it.hasNext()) {
         const QString path = it.next();
-        if (path.endsWith(QStringLiteral("harper-cli.exe"), Qt::CaseInsensitive)) {
+        if (path.endsWith(QStringLiteral("harper-ls.exe"), Qt::CaseInsensitive)) {
             return path;
         }
         if (fallback.isEmpty()) {
@@ -252,10 +247,10 @@ void HarperInstaller::onUnpackFinished(int exitCode, int status)
     }
     const QString found = findStagedExe(m_stageDir);
     if (found.isEmpty()) {
-        fail(QStringLiteral("The Harper download did not contain harper-cli.exe"));
+        fail(QStringLiteral("The Harper download did not contain harper-ls.exe"));
         return;
     }
-    const QString dest = QDir(HarperDiscovery::rootDir()).filePath(QStringLiteral("harper-cli.exe"));
+    const QString dest = QDir(HarperDiscovery::rootDir()).filePath(QStringLiteral("harper-ls.exe"));
     if (QFileInfo(found).absoluteFilePath().compare(QFileInfo(dest).absoluteFilePath(),
                                                     Qt::CaseInsensitive)
         != 0) {

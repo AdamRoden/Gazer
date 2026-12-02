@@ -247,7 +247,7 @@ void HarperLintTest::releaseJsonPicksCliZip()
     const QString url =
         harperCliZipUrlFromReleaseJson(QJsonDocument(release).toJson(QJsonDocument::Compact), &err);
     QVERIFY(err.isEmpty());
-    QVERIFY(url.endsWith(QStringLiteral("harper-cli-x86_64-pc-windows-msvc.zip")));
+    QVERIFY(url.endsWith(QStringLiteral("harper-ls-x86_64-pc-windows-msvc.zip")));
     QVERIFY(harperCliZipUrlFromReleaseJson(QByteArrayLiteral("{}"), &err).isEmpty());
     QVERIFY(!err.isEmpty());
 }
