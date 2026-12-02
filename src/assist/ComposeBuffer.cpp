@@ -25,15 +25,20 @@ qint64 ComposeBuffer::nowMs() const
     return m_nowOverride ? *m_nowOverride : QDateTime::currentMSecsSinceEpoch();
 }
 
+void ComposeBuffer::setPunctUndo(bool on)
+{
+    m_punctUndo = on;
+}
+
 void ComposeBuffer::pushUndo()
 {
     if (!m_undo.isEmpty()) {
         const Snapshot& last = m_undo.last();
-        if (last.text == m_text && last.caret == m_caret) {
+        if (last.text == m_text && last.caret == m_caret && last.punctUndo == m_punctUndo) {
             return;
         }
     }
-    m_undo.push_back(Snapshot{m_text, m_caret});
+    m_undo.push_back(Snapshot{m_text, m_caret, m_punctUndo});
     if (m_undo.size() > kUndoLimit) {
         m_undo.removeFirst();
     }
@@ -47,6 +52,7 @@ void ComposeBuffer::apply(const QString& text, int caret, Kind kind, bool coales
     }
     m_text = text;
     m_caret = clampCaret(caret, m_text.size());
+    m_punctUndo = false;
     collapseSelection();
     m_followTail = true;
     m_lastKind = kind;
@@ -201,6 +207,7 @@ void ComposeBuffer::removeVisibleWord(int slot)
 void ComposeBuffer::clear()
 {
     if (m_text.isEmpty() && m_caret == 0) {
+        m_punctUndo = false;
         return;
     }
     apply(QString(), 0, Kind::Other, false);
@@ -277,11 +284,12 @@ bool ComposeBuffer::undo()
     if (m_undo.isEmpty()) {
         return false;
     }
-    const Snapshot cur{m_text, m_caret};
+    const Snapshot cur{m_text, m_caret, m_punctUndo};
     const Snapshot prev = m_undo.takeLast();
     m_redo.push_back(cur);
     m_text = prev.text;
     m_caret = clampCaret(prev.caret, m_text.size());
+    m_punctUndo = prev.punctUndo;
     collapseSelection();
     m_lastKind = Kind::None;
     return true;
@@ -292,7 +300,7 @@ bool ComposeBuffer::redo()
     if (m_redo.isEmpty()) {
         return false;
     }
-    const Snapshot cur{m_text, m_caret};
+    const Snapshot cur{m_text, m_caret, m_punctUndo};
     const Snapshot next = m_redo.takeLast();
     m_undo.push_back(cur);
     if (m_undo.size() > kUndoLimit) {
@@ -300,6 +308,7 @@ bool ComposeBuffer::redo()
     }
     m_text = next.text;
     m_caret = clampCaret(next.caret, m_text.size());
+    m_punctUndo = next.punctUndo;
     collapseSelection();
     m_lastKind = Kind::None;
     return true;
@@ -310,6 +319,7 @@ void ComposeBuffer::resetHistory()
     m_undo.clear();
     m_redo.clear();
     m_lastKind = Kind::None;
+    m_punctUndo = false;
 }
 
 QVector<ComposeBuffer::Token> ComposeBuffer::tokens() const

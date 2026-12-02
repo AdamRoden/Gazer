@@ -36,6 +36,8 @@ private slots:
     void openTokenHidesTheWordBeingTyped();
     void completedWordStays();
     void groupsDropStyleByDefault();
+    void ruleNamesFollowTheSwitches();
+    void ruleNamesAreExact();
     void dictionaryDropsSpellingOnly();
     void chipsCapAtFive();
     void fixAllAppliesFromTheEnd();
@@ -105,6 +107,75 @@ void HarperLintTest::groupsDropStyleByDefault()
     filter.style = true;
     QCOMPARE(visibleHarperLints(parseHarperLints(sampleJson()), phrase, phrase.size(), filter, {}).size(),
              3);
+}
+
+void HarperLintTest::ruleNamesFollowTheSwitches()
+{
+    auto lint = [](const char* kind, int start, int end) {
+        HarperLint row;
+        row.kind = QString::fromLatin1(kind);
+        row.span = {start, end};
+        row.matched = QStringLiteral("x");
+        row.suggestions = {QStringLiteral("y")};
+        return row;
+    };
+    const QString phrase = QStringLiteral("teh a an i.");
+    const QVector<HarperLint> raw = {
+        lint("SpellCheck", 0, 3),
+        lint("The", 0, 3),
+        lint("AnA", 4, 5),
+        lint("CapitalizePersonalPronouns", 9, 10),
+        lint("RepeatedWords", 0, 3),
+        lint("UnclosedQuotes", 0, 1),
+    };
+    const QVector<HarperLint> shown = visibleHarperLints(raw, phrase, phrase.size(), {}, {});
+    QStringList kinds;
+    for (const HarperLint& row : shown) {
+        kinds.push_back(row.kind);
+    }
+    QCOMPARE(kinds, QStringList({QStringLiteral("SpellCheck"), QStringLiteral("The"), QStringLiteral("AnA"),
+                                 QStringLiteral("CapitalizePersonalPronouns"),
+                                 QStringLiteral("UnclosedQuotes")}));
+    HarperLintFilter off;
+    off.spelling = false;
+    off.grammar = false;
+    off.capitalization = false;
+    off.punctuation = false;
+    QCOMPARE(visibleHarperLints(raw, phrase, phrase.size(), off, {}).size(), 0);
+    HarperLintFilter style;
+    style.style = true;
+    QCOMPARE(visibleHarperLints(raw, phrase, phrase.size(), style, {}).size(), shown.size() + 1);
+}
+
+void HarperLintTest::ruleNamesAreExact()
+{
+    auto lint = [](const char* kind, int start, int end) {
+        HarperLint row;
+        row.kind = QString::fromLatin1(kind);
+        row.span = {start, end};
+        row.matched = QStringLiteral("x");
+        row.suggestions = {QStringLiteral("y")};
+        return row;
+    };
+    const QString phrase = QStringLiteral("teh a an i.");
+    const QVector<HarperLint> raw = {
+        lint("CapitalCity", 0, 3),
+        lint("MyStyle", 4, 5),
+        lint("OxfordComma", 6, 7),
+        lint("UseGenitive", 9, 10),
+    };
+    HarperLintFilter capsOnly;
+    capsOnly.spelling = false;
+    capsOnly.grammar = false;
+    capsOnly.punctuation = false;
+    capsOnly.style = false;
+    QCOMPARE(visibleHarperLints(raw, phrase, phrase.size(), capsOnly, {}).size(), 0);
+    HarperLintFilter styleOnly = capsOnly;
+    styleOnly.style = true;
+    QCOMPARE(visibleHarperLints(raw, phrase, phrase.size(), styleOnly, {}).size(), 0);
+    HarperLintFilter grammarOnly = capsOnly;
+    grammarOnly.grammar = true;
+    QCOMPARE(visibleHarperLints(raw, phrase, phrase.size(), grammarOnly, {}).size(), 4);
 }
 
 void HarperLintTest::dictionaryDropsSpellingOnly()

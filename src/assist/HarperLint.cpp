@@ -6,6 +6,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <string_view>
 
 namespace gazer {
 
@@ -13,54 +14,75 @@ namespace {
 
 enum class Group { None, Spelling, Grammar, Capitalization, Punctuation, Style };
 
-bool kindIs(const QString& kind, std::initializer_list<const char*> names)
+struct RuleGroup {
+    const char* name;
+    Group group;
+};
+
+// Exact lint-kind and rule names. ASCII sorted. A name that is not here is grammar:
+// harper-ls `code` is the rule name (`The`, `AnA`), and dropping unknowns hid those underlines.
+// A partial `linters` map cannot express the five switches. harper-ls replaces its curated
+// set with that map, and a missing key is off.
+constexpr RuleGroup kRuleGroups[] = {
+    {"AvoidCurses", Group::Style},
+    {"BoringWords", Group::Style},
+    {"BoundaryError", Group::Punctuation},
+    {"Capitalization", Group::Capitalization},
+    {"CapitalizePersonalPronouns", Group::Capitalization},
+    {"Eggcorn", Group::Spelling},
+    {"EllipsisLength", Group::Punctuation},
+    {"Enhancement", Group::Style},
+    {"Formatting", Group::Punctuation},
+    {"LongSentences", Group::Style},
+    {"Malapropism", Group::Spelling},
+    {"Miscellaneous", Group::Style},
+    {"Nonstandard", Group::Style},
+    {"NumberSuffixCapitalization", Group::Capitalization},
+    {"Punctuation", Group::Punctuation},
+    {"QuoteSpacing", Group::Punctuation},
+    {"Readability", Group::Style},
+    {"Redundancy", Group::Style},
+    {"Regionalism", Group::Style},
+    {"RepeatedWords", Group::Style},
+    {"Repetition", Group::Style},
+    {"SentenceCapitalization", Group::Capitalization},
+    {"Spaces", Group::Punctuation},
+    {"SpellCheck", Group::Spelling},
+    {"SpelledNumbers", Group::Style},
+    {"Spelling", Group::Spelling},
+    {"Style", Group::Style},
+    {"Typo", Group::Spelling},
+    {"UnclosedQuotes", Group::Punctuation},
+    {"WrongApostrophe", Group::Punctuation},
+};
+
+constexpr bool ruleGroupsSorted()
 {
-    for (const char* name : names) {
-        if (kind.compare(QLatin1String(name), Qt::CaseInsensitive) == 0) {
-            return true;
+    for (std::size_t i = 1; i < std::size(kRuleGroups); ++i) {
+        const std::string_view prev(kRuleGroups[i - 1].name);
+        const std::string_view next(kRuleGroups[i].name);
+        if (prev >= next) {
+            return false;
         }
     }
-    return false;
+    return true;
 }
+
+static_assert(ruleGroupsSorted());
 
 Group lintGroup(const QString& kind)
 {
-    const QString k = kind.trimmed();
-    if (kindIs(k, {"Spelling", "Typo", "Eggcorn", "Malapropism"})) {
-        return Group::Spelling;
+    const QString key = kind.trimmed();
+    const auto found = std::lower_bound(
+        std::begin(kRuleGroups), std::end(kRuleGroups), key,
+        [](const RuleGroup& row, const QString& name) {
+            return name.compare(QLatin1String(row.name), Qt::CaseInsensitive) > 0;
+        });
+    if (found != std::end(kRuleGroups)
+        && key.compare(QLatin1String(found->name), Qt::CaseInsensitive) == 0) {
+        return found->group;
     }
-    if (kindIs(k, {"Grammar", "Agreement", "Usage", "WordChoice"})) {
-        return Group::Grammar;
-    }
-    if (kindIs(k, {"Capitalization"})) {
-        return Group::Capitalization;
-    }
-    if (kindIs(k, {"Punctuation", "Formatting", "BoundaryError"})) {
-        return Group::Punctuation;
-    }
-    if (kindIs(k, {"Style", "Readability", "Redundancy", "Repetition", "Enhancement", "Regionalism",
-                   "Nonstandard", "Miscellaneous"})) {
-        return Group::Style;
-    }
-    // harper-ls labels a diagnostic with the rule name, not the lint kind.
-    if (k.compare(QLatin1String("SpellCheck"), Qt::CaseInsensitive) == 0) {
-        return Group::Spelling;
-    }
-    if (k.contains(QLatin1String("Capital"), Qt::CaseInsensitive)) {
-        return Group::Capitalization;
-    }
-    if (k.contains(QLatin1String("Punct"), Qt::CaseInsensitive)
-        || k.compare(QLatin1String("UnclosedQuotes"), Qt::CaseInsensitive) == 0
-        || k.compare(QLatin1String("Spaces"), Qt::CaseInsensitive) == 0) {
-        return Group::Punctuation;
-    }
-    if (k.contains(QLatin1String("Style"), Qt::CaseInsensitive)
-        || k.compare(QLatin1String("LongSentences"), Qt::CaseInsensitive) == 0
-        || k.compare(QLatin1String("RepeatedWords"), Qt::CaseInsensitive) == 0) {
-        return Group::Style;
-    }
-    // A harper-ls rule name we do not recognize is dropped. It is not grammar.
-    return Group::None;
+    return Group::Grammar;
 }
 
 bool groupEnabled(Group group, const HarperLintFilter& filter)

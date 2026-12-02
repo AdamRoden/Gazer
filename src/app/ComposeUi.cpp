@@ -1,5 +1,6 @@
 #include "app/ComposeUi.h"
 
+#include "app/ComposeAutoType.h"
 #include "assist/HarperClient.h"
 
 #include "app/AppSettings.h"
@@ -168,6 +169,8 @@ void ComposeUi::refresh()
     m_pages.refreshActive();
     rebuildFiles();
     publishPhraseProof();
+    rebuildHarperBubble();
+    updateHarperBubble({}, false, 0.0);
     if (m_typing && !capturingPhrase() && !editingFileName()) {
         m_typing->syncPhrase(m_buffer.text(), m_buffer.caret());
     }
@@ -232,8 +235,45 @@ void ComposeUi::insertText(QStringView chars)
             text = capped;
         }
     }
+    if (livePhraseTyping() && !m_buffer.hasSelection() && text.size() == 1) {
+        const AutoTypeEdit planned = planPhraseInsert(
+            m_buffer.text(), m_buffer.caret(), text.at(0),
+            [this](QStringView word) { return m_predictor.isProperName(word.toString()); });
+        if (planned.apply) {
+            applyAutoType(planned);
+            commitEdit();
+            return;
+        }
+    }
     m_buffer.insert(text);
     commitEdit();
+}
+
+bool ComposeUi::livePhraseTyping() const
+{
+    return !capturingPhrase() && !textFieldOpen() && !editingFileName();
+}
+
+void ComposeUi::applyAutoType(const AutoTypeEdit& edit)
+{
+    m_buffer.replaceRange(edit.start, edit.end, edit.text);
+    m_buffer.setCaret(edit.caret);
+    m_buffer.setPunctUndo(edit.punctUndo);
+}
+
+void ComposeUi::syncPunctUndo()
+{
+    if (!m_buffer.punctUndo() || !livePhraseTyping() || !isOpen()) {
+        return;
+    }
+    const QString text = m_buffer.text();
+    const int caret = m_buffer.caret();
+    const bool onMark = caret >= 2 && caret <= text.size() && text.at(caret - 1).isSpace()
+                        && autoTypeStuckPunct(text.at(caret - 2))
+                        && (caret < 3 || autoTypeWordChar(text.at(caret - 3)));
+    if (!onMark) {
+        m_buffer.setPunctUndo(false);
+    }
 }
 
 void ComposeUi::handleSend(const PageAction& a)
@@ -461,6 +501,7 @@ bool ComposeUi::openCompose(QString* error)
         return false;
     }
     rebuildBoard();
+    syncPunctUndo();
     return true;
 }
 
@@ -534,6 +575,16 @@ void ComposeUi::backspace()
 {
     if (blockItemKeys()) {
         return;
+    }
+    if (livePhraseTyping() && !m_buffer.hasSelection()) {
+        const AutoTypeEdit planned = planPhraseBackspace(
+            m_buffer.text(), m_buffer.caret(), m_buffer.punctUndo(),
+            [this](QStringView word) { return m_predictor.isProperName(word.toString()); });
+        if (planned.apply) {
+            applyAutoType(planned);
+            commitEdit();
+            return;
+        }
     }
     editTarget().backspace();
     commitEdit();
@@ -812,9 +863,6 @@ void ComposeUi::updatePredictions()
     if (capturingPhrase()) {
         return;
     }
-    if (fillHarperChips()) {
-        return;
-    }
     if (!m_settings.composePredictions || !m_predictor.isLoaded()) {
         return;
     }
@@ -883,8 +931,7 @@ void ComposeUi::acceptPrediction(int slot)
             m_predictor.observe(shown.learnLeft, shown.learnWord);
         }
     }
-    noteHarper();
-    refresh();
+    commitEdit();
 }
 
 void ComposeUi::presentNamingPhrase(PageCell& cell) const

@@ -25,6 +25,7 @@ private slots:
     void moveCaretToTokenEdge();
     void selectVisibleWord();
     void replaceRangeIsOneUndoStep();
+    void punctUndoRestoresWithTheText();
 };
 
 void ComposeBufferTest::replaceRangeIsOneUndoStep()
@@ -43,6 +44,37 @@ void ComposeBufferTest::replaceRangeIsOneUndoStep()
     QVERIFY(b.undo());
     QCOMPARE(b.text(), QStringLiteral("hello wrld"));
     QCOMPARE(b.caret(), 10);
+}
+
+void ComposeBufferTest::punctUndoRestoresWithTheText()
+{
+    ComposeBuffer b;
+    b.setNowMsForTest(0);
+    b.insert(QStringLiteral("hello. "));
+    b.setPunctUndo(true);
+    QVERIFY(b.punctUndo());
+    b.setNowMsForTest(1000);
+    b.insert(QStringLiteral("x"));
+    QCOMPARE(b.text(), QStringLiteral("hello. x"));
+    QVERIFY(!b.punctUndo());
+    QVERIFY(b.undo());
+    QCOMPARE(b.text(), QStringLiteral("hello. "));
+    QCOMPARE(b.caret(), 7);
+    QVERIFY(b.punctUndo());
+    QVERIFY(b.redo());
+    QCOMPARE(b.text(), QStringLiteral("hello. x"));
+    QVERIFY(!b.punctUndo());
+
+    b.setPunctUndo(true);
+    b.clear();
+    QVERIFY(!b.punctUndo());
+    QVERIFY(b.undo());
+    QCOMPARE(b.text(), QStringLiteral("hello. x"));
+    QVERIFY(b.punctUndo());
+
+    b.load(QStringLiteral("Topic"));
+    QVERIFY(!b.punctUndo());
+    QVERIFY(!b.canUndo());
 }
 
 void ComposeBufferTest::insertAndBackspace()

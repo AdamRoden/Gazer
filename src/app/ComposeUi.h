@@ -2,6 +2,7 @@
 
 #include "app/AppSettings.h"
 #include "app/ComposeFilesDetail.h"
+#include "app/ComposeAutoType.h"
 #include "assist/ComposeBuffer.h"
 #include "assist/HarperLint.h"
 #include "assist/GazeTrack.h"
@@ -37,6 +38,12 @@ struct PageTarget;
 class TypingContext;
 class SpeechHistory;
 class SpeechEngine;
+
+struct HarperSentencePiece {
+    QString text;
+    bool marked = false;
+    bool active = false;
+};
 class SpeechSecrets;
 class TtsService;
 class IconCatalog;
@@ -446,6 +453,7 @@ private:
         enum class Host { None, Phrase, File };
         Host host = Host::None;
         QVector<PhraseWordSpan> words;
+        QVector<PhraseCaretLine> lines;
         PhraseCaretButton button;
         bool shown = false;
         bool gazeLive = false;
@@ -622,33 +630,48 @@ private:
     };
     QVector<ShownPrediction> m_shown;
     void noteHarper();
-    void updateHarperBubble(const QPointF& gaze, bool gazeValid, double dt, const QRectF& wordRect);
+    void rebuildHarperBubble();
+    void updateHarperBubble(const QPointF& gaze, bool gazeValid, double dt);
+    [[nodiscard]] QRectF harperPhraseAnchor() const;
+    [[nodiscard]] QRectF harperSpanAnchor(int start, int end) const;
     void hideHarperBubble();
     void destroyHarperBubble();
     [[nodiscard]] bool harperBubbleContains(const QPointF& gaze) const;
     [[nodiscard]] QRectF harperBubbleCard() const;
     [[nodiscard]] bool harperCovers(const QRectF& rect) const;
-    /// Individual replacements for the focused lint. True only when a chip was added.
-    bool fillHarperChips();
     void publishPhraseProof();
     [[nodiscard]] bool tryHarperAutoReplace(QStringView chars);
+    [[nodiscard]] bool livePhraseTyping() const;
+    void applyAutoType(const AutoTypeEdit& edit);
+    void syncPunctUndo();
     void applyHarperResult(const QString& phrase, QVector<HarperLint> lints);
     struct HarperSnap {
         QVector<HarperLint> visible;
-        int focus = -1;
     };
     [[nodiscard]] HarperSnap harperSnap() const;
-    /// Point the grammar row at the lint under this gaze word. A negative start clears it.
-    bool focusHarperOn(int wordStart, int wordEnd);
+    struct HarperBubbleCard {
+        bool shown = false;
+        QVector<HarperSentencePiece> pieces;
+        bool showFix = false;
+        bool showAll = false;
+        int fixStart = 0;
+        int fixEnd = 0;
+        QString fixText;
+        QString allPhrase;
+        int spanStart = -1;
+        int spanEnd = -1;
+        QString key;
+    };
     [[nodiscard]] QStringList harperDictionaryWords() const;
     std::unique_ptr<HarperClient> m_harper;
     QVector<HarperLint> m_harperRaw;
     QString m_harperPhrase;
     QString m_harperSubmitKey;
-    int m_harperFocusStart = -1;
-    int m_harperFocusEnd = -1;
+    HarperBubbleCard m_harperCard;
     HarperBubbleOverlay* m_harperBubble = nullptr;
     QRectF m_bubbleAnchor;
+    /// Phrase and lint signature hidden by the close button until the underlines change.
+    QString m_harperBubbleClosed;
     PhraseLook m_harperLook;
     WordPredictor m_predictor;
     TypingContext* m_typing = nullptr;

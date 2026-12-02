@@ -296,6 +296,12 @@ void PredictTest::starterModelOffersWant()
     QVERIFY2(properOf("nice") == 0, "nice");
     QVERIFY2(properOf("hurt") == 0, "hurt");
     QVERIFY2(properOf("the") == 0, "the");
+    QVERIFY(p.isProperName(QStringLiteral("John")));
+    QVERIFY(p.isProperName(QStringLiteral("london")));
+    QVERIFY(p.isProperName(QStringLiteral("june")));
+    QVERIFY(!p.isProperName(QStringLiteral("may")));
+    QVERIFY(!p.isProperName(QStringLiteral("mark")));
+    QVERIFY(!p.isProperName(QStringLiteral("the")));
 }
 
 void PredictTest::dictionaryCompletesUnknownPrefix()
@@ -392,6 +398,9 @@ void PredictTest::dictionaryNameStaysProper()
     const auto hits = p.suggest(q, 8);
     const int at = indexOf(hits, QStringLiteral("daria"));
     QVERIFY2(at >= 0 && hits.at(at).proper, qPrintable(joinHits(hits)));
+    QVERIFY(p.isProperName(QStringLiteral("Daria")));
+    QVERIFY(!p.isProperName(QStringLiteral("water")));
+    QVERIFY(!p.isProperName(QStringLiteral("nope")));
 
     const QString path = QDir::temp().filePath(QStringLiteral("gazer-predict-proper.bin"));
     QFile::remove(path);

@@ -118,6 +118,8 @@ public:
 
     [[nodiscard]] bool isLoaded() const;
     [[nodiscard]] bool isLexiconWord(const QString& word) const;
+    /// Lexicon proper flag. Ambiguous words and words that are not in the lexicon are false.
+    [[nodiscard]] bool isProperName(const QString& word) const;
     [[nodiscard]] QVector<Hit> suggest(const Query& query, int limit) const;
 
     /// Next-symbol mass from the lexicon and personal word counts. Not the spelling beam.

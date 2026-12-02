@@ -3,6 +3,7 @@
 #include "assist/HarperLint.h"
 
 #include <QByteArray>
+#include <QJsonArray>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -45,8 +46,10 @@ private:
     void beginRound();
     void finishRound();
     void onStdout();
+    void drain();
     void onMessage(const QJsonObject& msg);
     void onResponse(const QJsonObject& msg);
+    void requestNextAction();
     void send(const QJsonObject& msg);
     void publish(const QString& phrase, QVector<HarperLint> lints);
     [[nodiscard]] QString sessionStamp() const;
@@ -62,9 +65,12 @@ private:
     bool m_ready = false;
     bool m_opened = false;
     bool m_relaunch = false;
-    int m_nextId = 2;
+    bool m_draining = false;
+    int m_nextId = 10000;
     int m_docVersion = 0;
+    int m_actionIndex = 0;
     int m_actionId = -1;
+    QJsonArray m_keptDiagnostics;
     Phase m_phase = Phase::Idle;
     QByteArray m_buf;
     QString m_stamp;

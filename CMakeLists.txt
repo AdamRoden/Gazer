@@ -659,6 +659,7 @@ add_executable(GazerSpeechTests
     tests/SpeechStreamTest.cpp
     tests/PcmFxTest.cpp
     tests/HarperLintTest.cpp
+    tests/ComposeAutoTypeTest.cpp
     src/assist/AudioOutput.cpp
     src/assist/SystemVolume.cpp
     src/assist/ElevenRequest.cpp

@@ -6,9 +6,12 @@
 #include "layout/PageSession.h"
 #include "ui/BoardPaint.h"
 #include "ui/OverlaySurface.h"
+#include "ui/PhraseLayout.h"
 #include "ui/PageHostWindow.h"
 #include "ui/PhraseCaretChoose.h"
 #include "ui/Theme.h"
+
+#include <algorithm>
 
 #include <QFont>
 #include <QFontMetricsF>
@@ -16,17 +19,41 @@
 #include <QPainter>
 #include <QPen>
 #include <QScreen>
+#include <QTextDocument>
 
 namespace gazer {
 
-constexpr int kHarperAcceptId = 1000;
-constexpr int kHarperDismissId = 1001;
+constexpr int kHarperFixId = 1000;
+constexpr int kHarperCloseId = 1001;
+constexpr int kHarperFixAllId = 1002;
 
 struct HarperBubbleButton {
     int id = -1;
     QString label;
     QRectF local;
 };
+
+QString harperSentenceHtml(const QVector<HarperSentencePiece>& pieces, const QColor& ink, const QColor& mark)
+{
+    const QString color = ink.name(QColor::HexRgb);
+    QString html = QStringLiteral(
+                       "<div style=\"color:%1;\">Did you mean</div>"
+                       "<div style=\"color:%1; white-space: pre-wrap;\">")
+                       .arg(color);
+    const QString bg = QStringLiteral("rgba(%1,%2,%3,0.45)").arg(mark.red()).arg(mark.green()).arg(mark.blue());
+    for (const HarperSentencePiece& piece : pieces) {
+        QString bit = piece.text.toHtmlEscaped();
+        if (piece.marked || piece.active) {
+            bit = QStringLiteral("<span style=\"background-color:%1;\">%2</span>").arg(bg, bit);
+        }
+        if (piece.active) {
+            bit = QStringLiteral("<b>%1</b>").arg(bit);
+        }
+        html += bit;
+    }
+    html += QStringLiteral("</div>");
+    return html;
+}
 
 class HarperBubbleOverlay final : public OverlaySurface {
 public:
@@ -35,8 +62,9 @@ public:
         QRectF bounds;
         QRectF card;
         QVector<HarperBubbleButton> buttons;
-        QString message;
+        QVector<HarperSentencePiece> pieces;
         QRectF messageLocal;
+        QColor mark;
         QColor fill;
         QColor buttonFill;
         QColor buttonHot;
@@ -109,11 +137,15 @@ protected:
         p.setBrush(fill);
         p.setPen(QPen(border, 1.0));
         p.drawRoundedRect(card, 8, 8);
-        if (!m_view.message.isEmpty() && !m_view.messageLocal.isEmpty()) {
-            p.setPen(text);
-            p.setFont(QFont(BoardPaint::segoeFamily(), 15));
-            p.drawText(m_view.messageLocal, int(Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap),
-                       m_view.message);
+        if (!m_view.messageLocal.isEmpty()) {
+            QTextDocument doc;
+            doc.setDefaultFont(QFont(BoardPaint::segoeFamily(), 15));
+            doc.setTextWidth(m_view.messageLocal.width());
+            doc.setHtml(harperSentenceHtml(m_view.pieces, text, m_view.mark));
+            p.save();
+            p.translate(m_view.messageLocal.topLeft());
+            doc.drawContents(&p);
+            p.restore();
         }
         const QFont buttonFont(BoardPaint::segoeFamily(), 16, QFont::DemiBold);
         for (const HarperBubbleButton& button : m_view.buttons) {
@@ -122,10 +154,14 @@ protected:
             p.setBrush(hot ? hotFill : buttonFill);
             p.drawRoundedRect(button.local, 8, 8);
             if (hot && m_view.progress > 0.001) {
-                p.setPen(QPen(arc, 2.5, Qt::SolidLine, Qt::RoundCap));
-                p.setBrush(Qt::NoBrush);
-                p.drawArc(button.local.adjusted(3, 3, -3, -3), 90 * 16,
-                          int(-m_view.progress * 360.0 * 16.0));
+                const double side = qMin(button.local.width(), button.local.height()) - 8.0;
+                if (side > 4.0) {
+                    const QRectF ring(button.local.center().x() - side * 0.5,
+                                      button.local.center().y() - side * 0.5, side, side);
+                    p.setPen(QPen(arc, 2.5, Qt::SolidLine, Qt::RoundCap));
+                    p.setBrush(Qt::NoBrush);
+                    p.drawArc(ring, 90 * 16, int(-m_view.progress * 360.0 * 16.0));
+                }
             }
             p.setPen(text);
             p.setFont(buttonFont);
@@ -146,49 +182,55 @@ QRectF screenAround(const QPointF& p)
     return screen != nullptr ? QRectF(screen->geometry()) : QRectF(0, 0, 1920, 1080);
 }
 
-HarperBubbleOverlay::View layoutHarperBubble(const QRectF& anchor, const QString& message,
-                                            const ThemeColors& theme, int hotId, double progress)
+HarperBubbleOverlay::View layoutHarperBubble(const QRectF& anchor,
+                                            const QVector<HarperSentencePiece>& pieces,
+                                            bool showFix, bool showAll, const ThemeColors& theme, int hotId,
+                                            double progress)
 {
     HarperBubbleOverlay::View view;
     view.hotId = hotId;
     view.progress = progress;
-    view.message = message;
+    view.pieces = pieces;
     view.fill = theme.defaultCell();
     view.buttonFill = theme.defaultHover();
     view.buttonHot = theme.defaultActive();
     view.border = theme.border;
     view.text = theme.text;
     view.progressColor = theme.progress.isValid() ? theme.progress : ThemeColors::defaultProgressColor();
+    view.mark = view.progressColor;
     constexpr double kShadow = 10.0;
     constexpr double kPad = 16.0;
     constexpr double kGap = 8.0;
     constexpr double kBtnH = 52.0;
-    constexpr double kInner = 320.0;
-    const QFont messageFont(BoardPaint::segoeFamily(), 15);
-    const QFontMetricsF messageFm(messageFont);
-    const double messageH = view.message.isEmpty()
-                                ? 0.0
-                                : messageFm.boundingRect(QRectF(0, 0, kInner, 800), int(Qt::TextWordWrap),
-                                                         view.message)
-                                          .height()
-                                      + 4.0;
+    constexpr double kInner = 360.0;
+    QTextDocument doc;
+    doc.setDefaultFont(QFont(BoardPaint::segoeFamily(), 15));
+    doc.setTextWidth(kInner);
+    doc.setHtml(harperSentenceHtml(pieces, view.text, view.mark));
+    const double messageH = qMax(1.0, doc.size().height());
     const double cardW = kInner + kPad * 2.0;
     double y = kShadow + kPad;
-    if (!view.message.isEmpty()) {
-        view.messageLocal = QRectF(kShadow + kPad, y, kInner, messageH);
-        y += messageH + 12.0;
+    view.messageLocal = QRectF(kShadow + kPad, y, kInner, messageH);
+    y += messageH + 12.0;
+    const int textCount = (showFix ? 1 : 0) + (showAll ? 1 : 0);
+    const double gaps = kGap * textCount;
+    const double textW = textCount > 0 ? (kInner - kBtnH - gaps) / textCount : kInner;
+    double x = kShadow + kPad;
+    auto addButton = [&](int id, const QString& label, double width) {
+        HarperBubbleButton button;
+        button.id = id;
+        button.label = label;
+        button.local = QRectF(x, y, width, kBtnH);
+        view.buttons.push_back(button);
+        x += width + kGap;
+    };
+    if (showFix) {
+        addButton(kHarperFixId, QStringLiteral("Fix"), textW);
     }
-    const double buttonW = (kInner - kGap) * 0.5;
-    HarperBubbleButton accept;
-    accept.id = kHarperAcceptId;
-    accept.label = QStringLiteral("Accept");
-    accept.local = QRectF(kShadow + kPad, y, buttonW, kBtnH);
-    view.buttons.push_back(accept);
-    HarperBubbleButton dismiss;
-    dismiss.id = kHarperDismissId;
-    dismiss.label = QStringLiteral("Dismiss");
-    dismiss.local = QRectF(accept.local.right() + kGap, y, buttonW, kBtnH);
-    view.buttons.push_back(dismiss);
+    if (showAll) {
+        addButton(kHarperFixAllId, QStringLiteral("Fix all"), textW);
+    }
+    addButton(kHarperCloseId, QStringLiteral("×"), kBtnH);
     y += kBtnH;
     const double cardH = y - kShadow + kPad;
     view.card = QRectF(kShadow, kShadow, cardW, cardH);
@@ -226,17 +268,52 @@ HarperLintFilter harperFilter(const AppSettings& settings)
     return filter;
 }
 
-int lintAt(const QVector<HarperLint>& visible, int start, int end)
+int latestLintIndex(const QVector<HarperLint>& visible)
 {
-    if (start < 0 || end <= start) {
-        return -1;
-    }
+    int best = -1;
     for (int i = 0; i < visible.size(); ++i) {
-        if (harperSpansOverlap(visible.at(i).span.start, visible.at(i).span.end, start, end)) {
-            return i;
+        if (best < 0 || visible.at(i).span.end > visible.at(best).span.end) {
+            best = i;
         }
     }
-    return -1;
+    return best;
+}
+
+QString harperBubbleKey(const QVector<HarperLint>& visible)
+{
+    QString key;
+    for (const HarperLint& lint : visible) {
+        key += QLatin1Char('|');
+        key += QString::number(lint.span.start);
+        key += QLatin1Char(':');
+        key += QString::number(lint.span.end);
+        key += QLatin1Char(':');
+        key += lint.suggestions.isEmpty() ? QString() : lint.suggestions.front();
+    }
+    return key;
+}
+
+QRectF spanRect(const QVector<PhraseCaretLine>& lines, int start, int end)
+{
+    QRectF last;
+    for (const PhraseCaretLine& line : lines) {
+        const int a = qMax(start, line.start);
+        const int b = qMin(end, line.end);
+        if (a >= b) {
+            continue;
+        }
+        const int n = line.cursorX.size();
+        const int i1 = a - line.start;
+        const int i2 = b - line.start;
+        if (i1 < 0 || i2 < 0 || i1 >= n || i2 >= n) {
+            continue;
+        }
+        const double x1 = line.cursorX.at(i1);
+        const double x2 = line.cursorX.at(i2);
+        last = QRectF(qMin(x1, x2), line.rect.top(), qMax(1.0, qAbs(x2 - x1)),
+                      qMax(1.0, line.rect.height()));
+    }
+    return last;
 }
 
 } // namespace
@@ -262,27 +339,7 @@ ComposeUi::HarperSnap ComposeUi::harperSnap() const
     }
     snap.visible = visibleHarperLints(m_harperRaw, m_buffer.text(), m_buffer.caret(),
                                       harperFilter(m_settings), harperDictionaryWords());
-    snap.focus = lintAt(snap.visible, m_harperFocusStart, m_harperFocusEnd);
     return snap;
-}
-
-bool ComposeUi::focusHarperOn(int wordStart, int wordEnd)
-{
-    const int prevStart = m_harperFocusStart;
-    const int prevEnd = m_harperFocusEnd;
-    const HarperSnap snap = harperSnap();
-    const int index = lintAt(snap.visible, wordStart, wordEnd);
-    if (index < 0) {
-        m_harperFocusStart = -1;
-        m_harperFocusEnd = -1;
-        if (prevStart >= 0) {
-            hideHarperBubble();
-        }
-    } else {
-        m_harperFocusStart = snap.visible.at(index).span.start;
-        m_harperFocusEnd = snap.visible.at(index).span.end;
-    }
-    return prevStart != m_harperFocusStart || prevEnd != m_harperFocusEnd;
 }
 
 void ComposeUi::publishPhraseProof()
@@ -299,6 +356,9 @@ void ComposeUi::publishPhraseProof()
         }
     }
     if (key.isEmpty()) {
+        return;
+    }
+    if (!m_harperPhrase.isEmpty() && m_harperPhrase != m_buffer.text()) {
         return;
     }
     QVector<PhraseProofSpan> spans;
@@ -321,8 +381,7 @@ void ComposeUi::noteHarper()
         m_harperRaw.clear();
         m_harperPhrase.clear();
         m_harperSubmitKey.clear();
-        m_harperFocusStart = -1;
-        m_harperFocusEnd = -1;
+        m_harperCard = {};
         hideHarperBubble();
         return;
     }
@@ -334,8 +393,7 @@ void ComposeUi::noteHarper()
         m_harperRaw.clear();
         m_harperPhrase.clear();
         m_harperSubmitKey.clear();
-        m_harperFocusStart = -1;
-        m_harperFocusEnd = -1;
+        m_harperCard = {};
         hideHarperBubble();
         return;
     }
@@ -345,11 +403,6 @@ void ComposeUi::noteHarper()
     const QString key = text + QLatin1Char('\n') + dialect + QLatin1Char('\n') + words.join(QLatin1Char('\n'));
     if (key == m_harperSubmitKey) {
         return;
-    }
-    if (text != m_harperPhrase) {
-        m_harperFocusStart = -1;
-        m_harperFocusEnd = -1;
-        hideHarperBubble();
     }
     m_harperSubmitKey = key;
     HarperRequest req;
@@ -366,11 +419,6 @@ void ComposeUi::applyHarperResult(const QString& phrase, QVector<HarperLint> lin
     }
     m_harperRaw = std::move(lints);
     m_harperPhrase = phrase;
-    if (lintAt(harperSnap().visible, m_harperFocusStart, m_harperFocusEnd) < 0) {
-        m_harperFocusStart = -1;
-        m_harperFocusEnd = -1;
-        hideHarperBubble();
-    }
     refresh();
 }
 
@@ -384,8 +432,6 @@ bool ComposeUi::tryHarperAutoReplace(QStringView chars)
     if (!hit.matched) {
         return false;
     }
-    m_harperFocusStart = -1;
-    m_harperFocusEnd = -1;
     hideHarperBubble();
     m_buffer.replaceRange(hit.start, hit.end, hit.text);
     return true;
@@ -423,52 +469,179 @@ bool ComposeUi::harperCovers(const QRectF& rect) const
     return !card.isEmpty() && !rect.isEmpty() && card.intersects(rect);
 }
 
-bool ComposeUi::fillHarperChips()
+QRectF ComposeUi::harperPhraseAnchor() const
 {
-    const HarperSnap snap = harperSnap();
-    if (snap.focus < 0 || !harperFixAll(m_buffer.text(), snap.visible).available) {
-        return false;
-    }
-    const HarperLint& lint = snap.visible.at(snap.focus);
-    for (const HarperChip& chip : harperChipsForLint(lint)) {
-        if (chip.label.isEmpty()) {
-            continue;
+    for (const PageTarget& target : m_pages.targets()) {
+        if (target.pageId == kPageId && localIdOf(target) == QLatin1String("phrase")) {
+            const QRectF cell = target.geom.contentOnScreen();
+            if (!cell.isEmpty()) {
+                return QRectF(cell.center().x(), cell.top(), 1.0, 1.0);
+            }
         }
-        ShownPrediction shown;
-        shown.label = chip.label;
-        shown.insertText = chip.replacement;
-        shown.start = chip.spanStart;
-        shown.end = chip.spanEnd;
-        m_shown.push_back(std::move(shown));
     }
-    return !m_shown.isEmpty();
+    return {};
 }
 
-void ComposeUi::updateHarperBubble(const QPointF& gaze, bool gazeValid, double dt, const QRectF& wordRect)
+QRectF ComposeUi::harperSpanAnchor(int start, int end) const
 {
-    if (capturingPhrase() || m_caret.host != CaretLook::Host::Phrase) {
-        hideHarperBubble();
-        return;
+    const PageTarget* phrase = nullptr;
+    for (const PageTarget& target : m_pages.targets()) {
+        if (target.pageId == kPageId && localIdOf(target) == QLatin1String("phrase")) {
+            phrase = &target;
+            break;
+        }
     }
+    if (phrase == nullptr) {
+        return {};
+    }
+    const QRectF cell = phrase->geom.contentOnScreen();
+    if (cell.isEmpty()) {
+        return harperPhraseAnchor();
+    }
+    const PhraseTextFrame frame = phraseTextFrame(BoardPaint::segoeFamily(), cell, phrase->label, phrase->caption,
+                                                   phrase->textStyle, phrase->role, true, false);
+    if (!frame.valid) {
+        return harperPhraseAnchor();
+    }
+    QRectF last;
+    const QVector<PhraseLineGeom> lines = layoutPhraseLines(frame.textRect, phrase->label, frame.font, frame.flags);
+    for (const PhraseLineGeom& line : lines) {
+        const int a = qMax(start, line.start);
+        const int b = qMin(end, line.end);
+        if (a >= b) {
+            continue;
+        }
+        const int n = line.cursorX.size();
+        const int i1 = a - line.start;
+        const int i2 = b - line.start;
+        if (i1 < 0 || i2 < 0 || i1 >= n || i2 >= n) {
+            continue;
+        }
+        const double x1 = line.cursorX.at(i1);
+        const double x2 = line.cursorX.at(i2);
+        last = QRectF(qMin(x1, x2), line.rect.top(), qMax(1.0, qAbs(x2 - x1)), qMax(1.0, line.rect.height()));
+    }
+    return last.isEmpty() ? harperPhraseAnchor() : last;
+}
+
+void ComposeUi::rebuildHarperBubble()
+{
     const HarperSnap snap = harperSnap();
-    if (snap.focus < 0) {
+    const int latest = latestLintIndex(snap.visible);
+    if (!m_harperPhrase.isEmpty() && m_harperPhrase != m_buffer.text()) {
+        return;
+    }
+    const QString key = harperBubbleKey(snap.visible);
+    if (latest < 0 || key == m_harperBubbleClosed) {
+        m_harperCard = {};
         hideHarperBubble();
         return;
     }
-    if (!wordRect.isEmpty()) {
-        m_bubbleAnchor = wordRect;
+    const HarperLint& lint = snap.visible.at(latest);
+    struct Applied {
+        int start = 0;
+        int end = 0;
+        QString text;
+        bool active = false;
+    };
+    QVector<Applied> edits;
+    for (int i = 0; i < snap.visible.size(); ++i) {
+        const HarperLint& row = snap.visible.at(i);
+        if (row.suggestions.isEmpty()) {
+            continue;
+        }
+        const HarperEdit edit = harperEditForSuggestion(row.suggestions.front(), row.span.start, row.span.end);
+        if (edit.label.isEmpty()) {
+            continue;
+        }
+        edits.push_back(Applied{edit.start, edit.end, edit.text, i == latest});
+    }
+    if (edits.isEmpty()) {
+        m_harperCard = {};
+        hideHarperBubble();
+        return;
+    }
+    std::sort(edits.begin(), edits.end(), [](const Applied& a, const Applied& b) { return a.start > b.start; });
+    QString sentence = m_buffer.text();
+    struct Mark {
+        int start = 0;
+        int end = 0;
+        bool active = false;
+    };
+    QVector<Mark> marks;
+    int guard = sentence.size();
+    int applied = 0;
+    Applied activeEdit;
+    bool haveActive = false;
+    for (const Applied& edit : edits) {
+        const int start = qBound(0, edit.start, sentence.size());
+        const int end = qBound(start, edit.end, sentence.size());
+        if (end > guard) {
+            continue;
+        }
+        sentence.replace(start, end - start, edit.text);
+        marks.push_back(Mark{start, start + int(edit.text.size()), edit.active});
+        guard = start;
+        ++applied;
+        if (edit.active) {
+            activeEdit = edit;
+            haveActive = true;
+        }
+    }
+    if (sentence == m_buffer.text()) {
+        m_harperCard = {};
+        hideHarperBubble();
+        return;
+    }
+    std::sort(marks.begin(), marks.end(), [](const Mark& a, const Mark& b) { return a.start < b.start; });
+    QVector<HarperSentencePiece> pieces;
+    int cursor = 0;
+    for (const Mark& mark : marks) {
+        if (mark.start > cursor) {
+            pieces.push_back(HarperSentencePiece{sentence.mid(cursor, mark.start - cursor), false, false});
+        }
+        if (mark.end > mark.start) {
+            pieces.push_back(HarperSentencePiece{sentence.mid(mark.start, mark.end - mark.start), true, mark.active});
+        }
+        cursor = qMax(cursor, mark.end);
+    }
+    if (cursor < sentence.size()) {
+        pieces.push_back(HarperSentencePiece{sentence.mid(cursor), false, false});
+    }
+    const bool spanMoved = m_harperCard.spanStart != lint.span.start || m_harperCard.spanEnd != lint.span.end;
+    HarperBubbleCard card;
+    card.shown = true;
+    card.pieces = pieces;
+    card.showFix = haveActive;
+    card.showAll = applied > 1;
+    card.fixStart = activeEdit.start;
+    card.fixEnd = activeEdit.end;
+    card.fixText = activeEdit.text;
+    card.allPhrase = sentence;
+    card.spanStart = lint.span.start;
+    card.spanEnd = lint.span.end;
+    card.key = key;
+    m_harperCard = card;
+    if (spanMoved) {
+        m_bubbleAnchor = {};
+    }
+}
+
+void ComposeUi::updateHarperBubble(const QPointF& gaze, bool gazeValid, double dt)
+{
+    if (!isOpen() || capturingPhrase() || !m_harperCard.shown) {
+        hideHarperBubble();
+        return;
+    }
+    if (m_harperPhrase == m_buffer.text()) {
+        const QRectF anchor = harperSpanAnchor(m_harperCard.spanStart, m_harperCard.spanEnd);
+        if (!anchor.isEmpty()) {
+            m_bubbleAnchor = anchor;
+        }
     }
     if (m_bubbleAnchor.isEmpty()) {
         return;
     }
-    const QRectF anchor = m_bubbleAnchor;
-    const HarperFixAll fix = harperFixAll(m_buffer.text(), snap.visible);
-    if (!fix.available) {
-        hideHarperBubble();
-        return;
-    }
-    const QString sentence = fix.phrase;
-    const QString message = QStringLiteral("Did you mean\n%1").arg(sentence);
     if (m_harperBubble == nullptr) {
         m_harperBubble = new HarperBubbleOverlay();
     }
@@ -476,19 +649,31 @@ void ComposeUi::updateHarperBubble(const QPointF& gaze, bool gazeValid, double d
     const PhraseLookStep step = stepPhraseLook(m_harperLook, hot, dt, kPhraseWordDwellMs);
     m_harperLook = step.look;
     const double progress = hot >= 0 && !step.look.latched ? step.look.elapsedMs / kPhraseWordDwellMs : 0.0;
-    m_harperBubble->setView(layoutHarperBubble(anchor, message, m_settings.resolvedTheme(), hot, progress));
+    m_harperBubble->setView(layoutHarperBubble(m_bubbleAnchor, m_harperCard.pieces, m_harperCard.showFix,
+                                               m_harperCard.showAll, m_settings.resolvedTheme(), hot, progress));
     if (!step.fired) {
         return;
     }
-    m_harperFocusStart = -1;
-    m_harperFocusEnd = -1;
-    if (hot == kHarperDismissId) {
-        m_buffer.collapseSelection();
+    if (hot == kHarperCloseId) {
+        m_harperBubbleClosed = m_harperCard.key;
+        m_harperCard = {};
         hideHarperBubble();
+        return;
+    }
+    if (hot == kHarperFixId && m_harperCard.showFix) {
+        const int start = m_harperCard.fixStart;
+        const int end = m_harperCard.fixEnd;
+        const QString text = m_harperCard.fixText;
+        m_harperCard = {};
+        hideHarperBubble();
+        m_buffer.replaceRange(start, end, text);
+        noteHarper();
         refresh();
         return;
     }
-    if (hot == kHarperAcceptId) {
+    if (hot == kHarperFixAllId && m_harperCard.showAll) {
+        const QString sentence = m_harperCard.allPhrase;
+        m_harperCard = {};
         hideHarperBubble();
         m_buffer.replaceRange(0, m_buffer.text().size(), sentence);
         noteHarper();

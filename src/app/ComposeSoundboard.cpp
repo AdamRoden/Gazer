@@ -521,6 +521,7 @@ void ComposeUi::commitEdit()
     } else if (m_borrowed == BorrowedPhrase::Tag) {
         rebuildTags();
     }
+    syncPunctUndo();
 }
 
 bool ComposeUi::importPending(bool replace, QString* error)

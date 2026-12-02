@@ -34,6 +34,10 @@ public:
     [[nodiscard]] const QString& text() const { return m_text; }
     [[nodiscard]] int caret() const { return m_caret; }
     [[nodiscard]] bool isEmpty() const { return m_text.isEmpty(); }
+    /// True after auto-type ate a space before `. , ; : ? !`. The next backspace puts it back.
+    [[nodiscard]] bool punctUndo() const { return m_punctUndo; }
+    /// Does not push undo. Moving the caret off the mark clears it.
+    void setPunctUndo(bool on);
 
     /// Keyboard / unpadded insert at caret. Rapid inserts within 800 ms coalesce.
     void insert(QStringView chars);
@@ -100,6 +104,7 @@ private:
     struct Snapshot {
         QString text;
         int caret = 0;
+        bool punctUndo = false;
     };
 
     [[nodiscard]] qint64 nowMs() const;
@@ -110,6 +115,7 @@ private:
 
     QString m_text;
     int m_caret = 0;
+    bool m_punctUndo = false;
     int m_selA = -1;
     int m_selB = -1;
     bool m_followTail = true;

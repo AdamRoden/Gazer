@@ -308,7 +308,6 @@ void ComposeUi::idleCaret(const PageTarget* target)
     m_caret.gazeLive = false;
     publishCaretGrow(target, -1, -1, 1.0);
     hideCaretCopy();
-    hideHarperBubble();
 }
 
 void ComposeUi::updateCaretChooser(const QPointF& gaze, bool gazeValid)
@@ -383,7 +382,13 @@ void ComposeUi::publishCaret(int caretBefore, int selStartBefore, int selEndBefo
             refresh();
         } else {
             publishPhraseProof();
+            rebuildHarperBubble();
+            updateHarperBubble({}, false, 0.0);
         }
+    } else if (moved && predictions && !capturingPhrase()) {
+        publishPhraseProof();
+        rebuildHarperBubble();
+        updateHarperBubble({}, false, 0.0);
     }
     PageHostWindow* window = m_pages.window();
     const PageTarget* target = caretTarget();
@@ -452,9 +457,6 @@ void ComposeUi::applyCaretChoice(PhraseCaretChoice choice)
     if (!edit.changed) {
         return;
     }
-    if (m_caret.host == CaretLook::Host::Phrase) {
-        focusHarperOn(-1, -1);
-    }
     if (edit.selStart < 0) {
         buffer.setCaret(edit.caret);
     } else {
@@ -470,6 +472,9 @@ void ComposeUi::applyCaretChoice(PhraseCaretChoice choice)
     if (!phraseCopyAckOn(m_caret.ack) && (!buffer.hasSelection() || blockCopy)) {
         hideCaretCopy();
     }
+    if (m_caret.host == CaretLook::Host::Phrase) {
+        syncPunctUndo();
+    }
 }
 
 void ComposeUi::selectCaretWord(int index)
@@ -484,20 +489,11 @@ void ComposeUi::selectCaretWord(int index)
     const int selEndBefore = buffer.selectionEnd();
     const PhraseCaretEdit edit =
         selectPhraseWordRange(before, selBefore, selEndBefore, word.start, word.end, caretShift());
-    const bool focusChanged = m_caret.host == CaretLook::Host::Phrase && !capturingPhrase()
-                              && focusHarperOn(word.start, word.end);
     if (!edit.changed) {
-        if (focusChanged) {
-            refresh();
-        }
         return;
     }
     buffer.setSelectionRange(edit.selStart, edit.selEnd, edit.caret);
     syncCaretTyping();
-    if (focusChanged) {
-        refresh();
-        return;
-    }
     publishCaret(before, selBefore, selEndBefore);
 }
 
@@ -657,21 +653,7 @@ void ComposeUi::runCaret(const GazePoint& point, const QRectF& anchor)
 
     publishCaretGrow(caretTarget(), growStart, growEnd, growScale);
     updateCaretChooser(gaze, gazeValid);
-    if (m_caret.host == CaretLook::Host::Phrase) {
-        QRectF wordRect;
-        if (buffer.hasSelection()) {
-            for (const PhraseWordSpan& span : m_caret.words) {
-                if (span.start < buffer.selectionEnd() && buffer.selectionStart() < span.end
-                    && !span.rects.isEmpty()) {
-                    wordRect = span.rects.first();
-                    break;
-                }
-            }
-        }
-        updateHarperBubble(gaze, gazeValid, dt, wordRect);
-    } else {
-        hideHarperBubble();
-    }
+    updateHarperBubble(gaze, gazeValid, dt);
 }
 
 void ComposeUi::feedCaret(const GazePoint& point)
@@ -708,6 +690,8 @@ void ComposeUi::feedCaret(const GazePoint& point)
     const PageTarget* phrase = phraseTarget(m_pages);
     if (!isOpen()) {
         idleCaret(phrase);
+        m_harperCard = {};
+        hideHarperBubble();
         return;
     }
     const QRectF cell = phrase != nullptr ? phrase->geom.contentOnScreen() : QRectF();
@@ -715,6 +699,7 @@ void ComposeUi::feedCaret(const GazePoint& point)
                        && frontPageAt(m_pages, cell) == kPageId;
     if (!ready) {
         idleCaret(phrase);
+        updateHarperBubble(point.toPointF(), point.valid, 0.0);
         return;
     }
     const PhraseTextFrame frame =
@@ -726,7 +711,8 @@ void ComposeUi::feedCaret(const GazePoint& point)
     }
     const QVector<PhraseLineGeom> lines =
         layoutPhraseLines(frame.textRect, phrase->label, frame.font, frame.flags);
-    m_caret.words = phraseWordSpans(caretLines(lines), alphanumericCaretTokens(m_buffer.text()));
+    m_caret.lines = caretLines(lines);
+    m_caret.words = phraseWordSpans(m_caret.lines, alphanumericCaretTokens(m_buffer.text()));
     if (PageHostWindow* window = m_pages.window(); window != nullptr && phrase->caretIndex >= 0) {
         const int line = phraseBoundaryCaretLine(caretLines(lines), phrase->caretIndex);
         if (phrase->caretLine != line) {

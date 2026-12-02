@@ -117,6 +117,15 @@ bool WordPredictor::isLexiconWord(const QString& word) const
     return d && predict_detail::lexiconId(*d, predict_detail::normWord(word)) >= 0;
 }
 
+bool WordPredictor::isProperName(const QString& word) const
+{
+    if (!d) {
+        return false;
+    }
+    const int id = predict_detail::lexiconId(*d, predict_detail::normWord(word));
+    return id >= 0 && d->words[id].proper;
+}
+
 bool WordPredictor::loadFixture(const Fixture& fixture, QString* error)
 {
     auto fail = [&](const QString& msg) {
