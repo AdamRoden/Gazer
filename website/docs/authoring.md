@@ -52,12 +52,13 @@ Put that at `%AppData%\Gazer\layouts\tools.xml` (or next to other pages) and ope
 
 ## Cells and actions
 
-A cell or zone may have **one** action **attribute**. Several actions use **child elements**. Attribute names are camelCase; element names are PascalCase. They are the same action.
+A cell or zone may have **one** action **attribute** (`send` and `shiftSend` may appear together). Several actions use **child elements**. Attribute names are camelCase; element names are PascalCase. They are the same action.
 
 When dwell **ends** (look away or at another cell, after blink grace), the host flashes the cell and runs that list **in order**. Consecutive `ShowLayers` in the list are applied together. `actionLoop="true"` repeats until the cell is activated again. `<Phase>` children replace the single-shot list (first dwell enters phase 0; later dwells wrap; the current phase fires on leave).
 
 ```xml
-<Button label="q" send="q"/>
+<Button send="q"/>
+<Button send="," shiftSend="?"/>
 <Button command="toggleLookToScroll"/>
 <Button openPage="uw_qwerty, true"/>
 
@@ -71,7 +72,7 @@ When dwell **ends** (look away or at another cell, after blink grace), the host 
 
 | Name | `value` | What happens |
 |------|---------|----------------|
-| `Send` | `key[, Down\|Up[, durationMs]]` | Type a key into the focused window (`q`, `,`, `Enter`, `a,500`). A comma key is `send=","`. Named keys, Shifted punctuation, and composer capture: [Send](reference/actions.md#send). |
+| `Send` | `key[, Down\|Up[, durationMs]]` | Type a key into the focused window (`q`, `,`, `Enter`, `a,500`). A comma key is `send=","`. With no label or icon, the key is the face. `shiftSend` is the Shift-held key and face. Named keys, shifted punctuation, and composer capture: [Send](reference/actions.md#send). |
 | `Command` | builtin or mapping name | Look up `toggleLookToScroll`, `backspace`, `settings.dwell.fast`, `gamepad.a`, … Exact builtin, then prefix, then `default.json`. [Commands](reference/commands.md). |
 | `MouseLeftClick` (also Middle / Right) | `default` / `double` / `down` / `up` / `toggle` | Click or hold at the **current** cursor. Empty value is a default click. |
 | `MouseMoveToGaze` | zoom: empty / `0` / `N` | Arm dwell-move. Next desktop dwell warps the cursor. Empty follows Settings → Zoom. |

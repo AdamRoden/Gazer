@@ -841,7 +841,7 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(doc.findGrid(QStringLiteral("keys"))->cells.size(), 0);
     QCOMPARE(doc.findGrid(QStringLiteral("keys"))->subGrids.size(), 3);
     QCOMPARE(doc.findGrid(QStringLiteral("board"))->layers,
-             (QVector<int>{1, 2, 3, 4, 5}));
+             (QVector<int>{1, 2, 3}));
     QCOMPARE(doc.findGrid(QStringLiteral("compose"))->rows, 1);
     const PageGrid* keys = doc.findGrid(QStringLiteral("keys"));
     QVERIFY(keys);
@@ -851,9 +851,9 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(band->partsBefore, 8.0);
     QCOMPARE(band->topExpr, QStringLiteral("(A_ScreenHeight-40)*8/12+24"));
     QCOMPARE(doc.findGrid(QStringLiteral("keys"))->layers, (QVector<int>{1}));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_shift"))->layers, QVector<int>({2}));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_sym"))->layers, QVector<int>({3}));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_sym_shift"))->layers, QVector<int>({4}));
+    QVERIFY(!doc.findGrid(QStringLiteral("keys_shift")));
+    QCOMPARE(doc.findGrid(QStringLiteral("keys_sym"))->layers, QVector<int>({2}));
+    QVERIFY(!doc.findGrid(QStringLiteral("keys_sym_shift")));
     QVERIFY(doc.findCell(QStringLiteral("phrase")));
     QCOMPARE(doc.findCell(QStringLiteral("phrase"))->isInteractive(), false);
     QCOMPARE(doc.findCell(QStringLiteral("phrase"))->textStyle, QStringLiteral("body"));
@@ -966,7 +966,7 @@ void PageLoaderTest::loadComposePage()
     QVERIFY(!doc.findCell(QStringLiteral("voices")));
     QVERIFY(!doc.findCell(QStringLiteral("history")));
     QCOMPARE(doc.findGrid(QStringLiteral("phrase"))->col, 0);
-    const QVector<int> allLayers{1, 2, 3, 4, 5};
+    const QVector<int> allLayers{1, 2, 3};
     QCOMPARE(doc.findGrid(QStringLiteral("compose"))->layers, allLayers);
     QCOMPARE(doc.findGrid(QStringLiteral("phrase"))->layers, allLayers);
     QCOMPARE(doc.findGrid(QStringLiteral("predict"))->layers, allLayers);
@@ -1013,12 +1013,12 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(delivery->col, 0);
     QCOMPARE(delivery->colSpan, 1);
     QCOMPARE(delivery->actions[0].type, PageActionType::ShowLayers);
-    QCOMPARE(delivery->actions[0].layers, QVector<int>({5}));
-    QVERIFY(doc.findCell(QStringLiteral("delivery_s")));
+    QCOMPARE(delivery->actions[0].layers, QVector<int>({3}));
+    QVERIFY(!doc.findCell(QStringLiteral("delivery_s")));
     QVERIFY(doc.findCell(QStringLiteral("delivery_sym")));
-    QVERIFY(doc.findCell(QStringLiteral("delivery_ss")));
+    QVERIFY(!doc.findCell(QStringLiteral("delivery_ss")));
     QVERIFY(doc.findGrid(QStringLiteral("keys_cmd")));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->layers, QVector<int>({5}));
+    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->layers, QVector<int>({3}));
     QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->row, 1);
     QCOMPARE(doc.findCell(QStringLiteral("cmd_select"))->actions[0].command,
              QStringLiteral("compose.selectAll"));
@@ -1058,7 +1058,7 @@ void PageLoaderTest::loadComposePage()
         }
         return QString();
     };
-    for (const char* gid : {"keys", "keys_shift", "keys_sym", "keys_sym_shift", "keys_cmd"}) {
+    for (const char* gid : {"keys", "keys_sym", "keys_cmd"}) {
         const PageGrid* g = doc.findGrid(QLatin1String(gid));
         QVERIFY2(g, gid);
         QVERIFY2(winTab(*g).isEmpty(), qPrintable(winTab(*g)));
@@ -1066,10 +1066,8 @@ void PageLoaderTest::loadComposePage()
             QVERIFY2(winTab(sub).isEmpty(), qPrintable(winTab(sub)));
         }
     }
-    for (const char* gid : {"keys_row0", "keys_row1", "keys_row2", "keys_shift_row0",
-                            "keys_shift_row1", "keys_shift_row2", "keys_sym_row0", "keys_sym_row1",
-                            "keys_sym_row2", "keys_sym_shift_row0", "keys_sym_shift_row1",
-                            "keys_sym_shift_row2"}) {
+    for (const char* gid : {"keys_row0", "keys_row1", "keys_row2", "keys_sym_row0", "keys_sym_row1",
+                            "keys_sym_row2"}) {
         const PageGrid* row = doc.findGrid(QLatin1String(gid));
         QVERIFY2(row, gid);
         QCOMPARE(row->rows, 1);
@@ -1084,8 +1082,11 @@ void PageLoaderTest::loadComposePage()
     QVERIFY(letterRow);
     const PageCell* qKey = &letterRow->cells.at(1);
     QVERIFY(qKey);
+    QCOMPARE(qKey->label, QString());
+    QCOMPARE(qKey->icon, QString());
     QCOMPARE(qKey->actions[0].type, PageActionType::Send);
     QCOMPARE(qKey->actions[0].sendKey, QStringLiteral("q"));
+    QCOMPARE(qKey->actions[0].shiftSendKey, QString());
     QCOMPARE(qKey->col, 1);
     QCOMPARE(qKey->colSpan, 1);
     const PageCell* pKey = &letterRow->cells.at(10);
@@ -1097,7 +1098,9 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(minus->col, pKey->col + pKey->colSpan);
     QCOMPARE(bksp->col, minus->col + minus->colSpan);
     QCOMPARE(minus->colSpan, 1);
+    QCOMPARE(minus->label, QString());
     QCOMPARE(minus->actions[0].sendKey, QStringLiteral("-"));
+    QCOMPARE(minus->actions[0].shiftSendKey, QStringLiteral("_"));
     const PageGrid* homeRow = doc.findGrid(QStringLiteral("keys_row1"));
     QVERIFY(homeRow);
     const PageCell* lKey = &homeRow->cells.at(9);
@@ -1115,6 +1118,9 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(quote->colSpan, 1);
     QCOMPARE(wordBksp->colSpan, 1);
     QCOMPARE(semi->actions[0].sendKey, QStringLiteral(";"));
+    QCOMPARE(semi->actions[0].shiftSendKey, QStringLiteral(":"));
+    QCOMPARE(quote->actions[0].sendKey, QStringLiteral("'"));
+    QCOMPARE(quote->actions[0].shiftSendKey, QStringLiteral("\""));
     QCOMPARE(wordBksp->actions[0].command, QStringLiteral("compose.deleteWord"));
     const PageGrid* bottomRow = doc.findGrid(QStringLiteral("keys_row2"));
     QVERIFY(bottomRow);
@@ -1140,12 +1146,17 @@ void PageLoaderTest::loadComposePage()
     const PageCell* sym = doc.findCell(QStringLiteral("sym"));
     QVERIFY(shift);
     QVERIFY(sym);
-    QCOMPARE(shift->actions[0].type, PageActionType::ShowLayers);
-    QCOMPARE(shift->actions[0].layers, QVector<int>({2}));
+    QCOMPARE(shift->actions[0].type, PageActionType::Command);
+    QCOMPARE(shift->actions[0].command, QStringLiteral("leftShift"));
+    QCOMPARE(shift->activeState, QStringLiteral("mod.shift"));
     QCOMPARE(sym->col, 1);
     QCOMPARE(sym->colSpan, 1);
-    QCOMPARE(sym->actions[0].layers, QVector<int>({3}));
-    QVERIFY(!usesRapidDwell(shift->actions, shift->phases));
+    QCOMPARE(sym->actions[0].layers, QVector<int>({2}));
+    QVERIFY(usesRapidDwell(shift->actions, shift->phases));
+    QCOMPARE(comma->actions[0].sendKey, QStringLiteral(","));
+    QCOMPARE(comma->actions[0].shiftSendKey, QStringLiteral("!"));
+    QCOMPARE(period->actions[0].sendKey, QStringLiteral("."));
+    QCOMPARE(period->actions[0].shiftSendKey, QStringLiteral("?"));
     QVERIFY(!doc.findCell(QStringLiteral("chip_0")));
     QVERIFY(!doc.findCell(QStringLiteral("chip_11")));
 }
@@ -1176,7 +1187,7 @@ void PageLoaderTest::findCellMutateDoesNotShareCopy()
 
     QCOMPARE(doc.findCell(QStringLiteral("delivery"))->label, QStringLiteral("Actions"));
     QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].type, PageActionType::ShowLayers);
-    QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].layers, QVector<int>({5}));
+    QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].layers, QVector<int>({3}));
     QCOMPARE(doc.findCell(QStringLiteral("clear"))->label, QString());
     QCOMPARE(doc.findGrid(QStringLiteral("phrase"))->cells.size(), 3);
     QCOMPARE(doc.findGrid(QStringLiteral("phrase"))->rows, 1);

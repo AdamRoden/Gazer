@@ -290,6 +290,8 @@ struct PageAction {
     QString sendKey;
     QString sendEdge; // Down / Up / empty = tap
     int sendDurationMs = 0;
+    /// Alternate Send key while OS Shift is held. Empty = use `sendKey`.
+    QString shiftSendKey;
 
     PageVerb verb = PageVerb::Open;
     PageNavScope targetScope = PageNavScope::Id;

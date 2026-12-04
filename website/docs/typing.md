@@ -16,7 +16,7 @@ Editing keys on the shipped boards are **`Command`** mapping names, so the compo
 
 Modifier cells (`leftShift`, `leftCtrl`, `leftAlt`, `leftWin`, and the right-hand names) are **commands** that **cycle** OS hold: Up → Down → LockedDown → Up. After a standard `Send` tap, a one-shot Down modifier is released, so `leftShift` then `send="q"` types `Q`. `releaseModifiers` clears every slot. `activeState="mod.shift"` (also `.ctrl` / `.win` / `.alt`, and `.locked` variants) paints the key on.
 
-Shift and symbol layers are extra grids on the same page (`layers="2"`, `layers="3"`). A Shift cell runs `ShowLayers` instead of holding a physical shift key for the letter grid. Caps on the composer keyboard is the same pattern.
+Symbol layers are extra grids on the same page (`layers="2"`). Shift cells use `command="leftShift"` and `bind="mod.shift"`. Punctuation that should not follow US QWERTY sets `shiftSend` beside `send`. The composer keyboard uses the same Shift cycle, and captured Send and space also release a one-shot Shift.
 
 While the action’s **source page** is the composer (`compose` or a compose live board), `Send` and mapping/modifier commands are captured into the internal phrase. `qwerty_main` still types into Windows. Details: [Actions — Composer capture](reference/actions.md#composer-capture).
 

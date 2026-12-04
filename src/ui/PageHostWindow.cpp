@@ -1,7 +1,6 @@
 ﻿#include "ui/PageHostWindow.h"
 
 #include "input/KeyGlyphs.h"
-#include "input/KeyNames.h"
 
 #include "ui/BoardPaint.h"
 #include "ui/PhraseLayout.h"
@@ -234,16 +233,7 @@ void PageHostWindow::paintScene(QPainter& p, ChromePass pass)
         if (!live || !m_caretOn) {
             vis.caretIndex = -1;
         }
-        QString sendKey;
-        for (const PageAction& a : t.actions) {
-            if (a.type != PageActionType::Send || a.sendKey.isEmpty()
-                || !a.sendEdge.trimmed().isEmpty() || KeyNames::isModifier(a.sendKey)) {
-                continue;
-            }
-            sendKey = a.sendKey;
-            break;
-        }
-        vis.label = KeyGlyphs::displayLabel(t.label, sendKey, m_shiftHeld);
+        vis.label = KeyGlyphs::displayLabel(t.label, t.icon, t.actions, m_shiftHeld);
         const bool onHoverId = live && sessionKey(t) == m_hoverId;
         const bool hovered = onHoverId && m_hoverShown;
         const bool flashing = live && sessionKey(t) == m_flashId;

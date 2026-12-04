@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/SettingsPageBuild.h"
+#include "input/KeyGlyphs.h"
 #include "layout/PageDim.h"
 #include "layout/PageTypes.h"
 #include "ui/ScrollBar.h"
@@ -350,9 +351,9 @@ inline bool iconQueryChar(QChar c)
 }
 
 /// One character from a Send action. `ok` rejects characters the field cannot keep.
-inline QString queryInsertion(const PageAction& action, QueryCharOk ok)
+inline QString queryInsertion(const PageAction& action, QueryCharOk ok, bool shiftHeld)
 {
-    const QString key = action.sendKey.trimmed();
+    const QString key = KeyGlyphs::typedGlyph(action.sendKey, action.shiftSendKey, shiftHeld);
     QString add;
     if (key.size() == 1) {
         add = key;

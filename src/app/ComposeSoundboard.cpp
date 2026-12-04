@@ -94,8 +94,7 @@ void ComposeUi::stampEditKeys(PageDocument& doc) const
     }
     const ThemeColors theme = m_settings.resolvedTheme();
     const QColor accent = theme.accent.isValid() ? theme.accent : QColor(80, 160, 220);
-    const QStringList ids = {QStringLiteral("edit"), QStringLiteral("edit_s"),
-                             QStringLiteral("edit_sym"), QStringLiteral("edit_ss")};
+    const QStringList ids = {QStringLiteral("edit"), QStringLiteral("edit_sym")};
     for (const QString& id : ids) {
         PageCell* key = doc.findCell(id);
         if (!key) {
@@ -213,7 +212,7 @@ void ComposeUi::fillTopicsMode(PageDocument& doc) const
                 PageGrid slot = SettingsPageBuild::makeNested(
                     QStringLiteral("sb_slot_%1_%2").arg(r).arg(c), r, c, 1, 2, 0);
                 // The soundboard stays up on every keyboard layer. A nested slot
-                // defaults to layer 1, so Shift and symbols would drop the button.
+                // defaults to layer 1, so symbols and Actions would drop the button.
                 slot.layers = grid->layers;
                 slot.columnTracks = {PageTrackSize::starWeight(), trackPx(96)};
                 cell.label = b->label;

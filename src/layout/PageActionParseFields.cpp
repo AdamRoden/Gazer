@@ -293,6 +293,22 @@ bool parseSendValue(const QString& raw, PageAction& out, QString* error)
     return noExtra(tail, i, error);
 }
 
+bool parseShiftSendValue(const QString& raw, PageAction& out, QString* error)
+{
+    PageAction tmp;
+    if (!parseSendValue(raw, tmp, error)) {
+        return false;
+    }
+    if (!tmp.sendEdge.isEmpty() || tmp.sendDurationMs > 0) {
+        if (error) {
+            *error = QStringLiteral("shiftSend is a key");
+        }
+        return false;
+    }
+    out.shiftSendKey = tmp.sendKey;
+    return true;
+}
+
 bool parseCommandValue(const QString& value, PageAction& out, QString* error)
 {
     Q_UNUSED(error);

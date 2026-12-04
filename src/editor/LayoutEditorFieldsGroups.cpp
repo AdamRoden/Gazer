@@ -217,6 +217,12 @@ void addActionFields(PropertyBinder& b, QFormLayout* form, const PageAction& act
                       apply(QStringLiteral("Send duration"),
                             [&](PageAction& a) { a.sendDurationMs = v; });
                   });
+        b.text(form, QStringLiteral("Shift key"), action.shiftSendKey, [apply](const QString& t) {
+            apply(QStringLiteral("Shift send"), [&](PageAction& a) {
+                a.type = PageActionType::Send;
+                a.shiftSendKey = t;
+            });
+        });
     }
     if (action.type == PageActionType::Command) {
         QStringList ids = catalog.commands;

@@ -32,6 +32,7 @@ using pageaction::parseNavValue;
 using pageaction::parseHostPageValue;
 using pageaction::parseLayersValue;
 using pageaction::parseSendValue;
+using pageaction::parseShiftSendValue;
 using pageaction::parseSpeakValue;
 using pageaction::parseRunValue;
 using pageaction::parseRunKindToken;
@@ -210,6 +211,14 @@ QVector<QPair<QString, QString>> collectActionAttrs(const QXmlStreamAttributes& 
         }
     }
     return found;
+}
+
+bool applyShiftSendAttr(const QXmlStreamAttributes& attrs, PageAction& out, QString* error)
+{
+    if (out.type != PageActionType::Send || !attrs.hasAttribute(QLatin1String("shiftSend"))) {
+        return true;
+    }
+    return parseShiftSendValue(attrs.value(QLatin1String("shiftSend")).toString(), out, error);
 }
 
 } // namespace
@@ -472,6 +481,9 @@ bool takePageActionAttributes(const QXmlStreamAttributes& attrs, QVector<PageAct
     if (act.type == PageActionType::Command && attrs.hasAttribute(QStringLiteral("args"))) {
         act.args = attrs.value(QStringLiteral("args")).toString();
     }
+    if (!applyShiftSendAttr(attrs, act, error)) {
+        return false;
+    }
     actions.push_back(act);
     return true;
 }
@@ -494,7 +506,7 @@ bool parsePageAction(const QXmlStreamAttributes& a, const QString& cdata, PageAc
         if (a.hasAttribute(QStringLiteral("args"))) {
             out.args = a.value(QStringLiteral("args")).toString();
         }
-        return true;
+        return applyShiftSendAttr(a, out, error);
     }
 
     const QString id = a.value(QStringLiteral("id")).toString().trimmed();
@@ -529,7 +541,7 @@ bool parsePageAction(const QXmlStreamAttributes& a, const QString& cdata, PageAc
     if (n->type == PageActionType::Command && out.command.isEmpty()) {
         out.command = out.args.trimmed();
     }
-    return true;
+    return applyShiftSendAttr(a, out, error);
 }
 
 bool parsePageActionElement(QStringView elementName, const QXmlStreamAttributes& attrs,
@@ -554,6 +566,9 @@ bool parsePageActionElement(QStringView elementName, const QXmlStreamAttributes&
     }
     out = PageAction{};
     if (!fillFromName(*n, actionValueFrom(attrs, cdata), out, error)) {
+        return false;
+    }
+    if (!applyShiftSendAttr(attrs, out, error)) {
         return false;
     }
     if (attrs.hasAttribute(QStringLiteral("args"))) {

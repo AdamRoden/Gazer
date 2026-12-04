@@ -84,7 +84,7 @@ bool ComposeUi::handleSearchSend(const PageAction& action)
     if (!query) {
         return false;
     }
-    const QString add = compose_detail::queryInsertion(action, nullptr);
+    const QString add = compose_detail::queryInsertion(action, nullptr, shiftHeld());
     if (compose_detail::appendQuery(*query, add)) {
         onSearchEdited(sheet);
     }

@@ -218,8 +218,8 @@ The writer emits `<Button>`, `<Label>`, `<Display>`, `<Slider>`, `<Switch>`, `<C
 | `id` | Optional. Keyboard letter cells often use `ch_<codepoint>_<row>_<col>` (codepoints, not key names). |
 | `row`, `col` | 0-based mesh index |
 | `rowSpan`, `colSpan` | Default `1` |
-| `label` | Primary text (newlines allowed) |
-| `icon` | Stem of a file in `resources/icons/svg/` (`menu`, `mouseLeftClick`, `keyTab`). Case-insensitive; trailing `Icon` ignored. Unknown names fall back to the label. |
+| `label` | Primary text (newlines allowed). If `label` and `icon` are omitted, a `send` key is the face. While Shift is held, `shiftSend` is the face when set; otherwise the US QWERTY shifted glyph of `send`. |
+| `icon` | Stem of a file in `resources/icons/svg/` (`menu`, `mouseLeftClick`, `keyTab`). Case-insensitive; trailing `Icon` ignored. Unknown names fall back to the label. An icon with no label stays icon-only even when `send` is set. |
 | `caption` | Secondary line (settings descriptions; scrollbar `offset,visible,total`; volume slider) |
 | `role` | Visual / hit role (see [Roles](#roles)) |
 | `textStyle` | `caption`, `body`, `title`, `section`, `key`. `row` is an icon on the left and one elided line. An icon with no label is centered and scales with the cell |
@@ -229,7 +229,7 @@ The writer emits `<Button>`, `<Label>`, `<Display>`, `<Slider>`, `<Switch>`, `<C
 | `suspendExempt` | Still a dwell target while global dwell is paused (`dwellExempt` is a legacy alias) |
 | `actionLoop` | Repeat the action until activated again |
 | `settingKey` | Bind to a settings field (live boards) |
-| chrome / dwell / **one** action attr | Inline overrides |
+| chrome / dwell / **one** action attr | Inline overrides. `send` and `shiftSend` may appear together. |
 
 Nested `<SubGrid>` occupies a cell span.
 
@@ -339,7 +339,7 @@ Typical master page:
 | 2 | Drawer |
 | 3 | Quit confirm |
 
-Keyboard shift/symbol boards are extra layers on the **same** page (`ShowLayers` `1` ↔ `2` ↔ `3` ↔ `4`), not extra `OpenPage`s.
+Keyboard symbol boards are extra layers on the **same** page (`ShowLayers` `1` ↔ `2`), not extra `OpenPage`s. Caps uses `command="leftShift"` with `bind="mod.shift"`, not a second letter layer.
 
 A parent grid that hosts children on several layers must list all of them so the parent is not skipped:
 
@@ -358,10 +358,11 @@ When dwell **ends**, `ActionDispatcher` runs the cell’s actions **in document 
 
 Action is generic: the specific thing to do is named as an **attribute** (on `<Action>`, or on the cell/zone when there is only one) or as a **child element**.
 
-A cell or zone may have **one** action attribute. Multiple actions use child elements. User-facing write-up of every token and runtime path: [website/docs/reference/actions.md](../website/docs/reference/actions.md).
+A cell or zone may have **one** action attribute (`send` and `shiftSend` may appear together). Multiple actions use child elements. User-facing write-up of every token and runtime path: [website/docs/reference/actions.md](../website/docs/reference/actions.md).
 
 ```xml
-<Cell row="0" col="9" colSpan="10" label="1" send="1"/>
+<Cell row="0" col="9" colSpan="10" send="1"/>
+<Cell send="," shiftSend="?"/>
 <Cell command="toggleLookToScroll"/>
 <Cell openPage="uw_qwerty, true"/>
 
@@ -392,7 +393,7 @@ A cell or zone may have **one** action attribute. Multiple actions use child ele
 
 | Name | `value` |
 |------|---------|
-| `Send` | `key[, Down\|Up[, durationMs]]` — tap if edge omitted; duration (ms) is a timed hold and is used only when Edge is omitted. A comma key is `send=","` (a leading comma is the key, not a separator). Named virtual-keys (`Enter`, `Tab`, `F1`…`F12`, arrows, modifiers, OEM) and US punctuation mapping: [website Actions — Send](../website/docs/reference/actions.md#send). |
+| `Send` | `key[, Down\|Up[, durationMs]]` — tap if edge omitted; duration (ms) is a timed hold and is used only when Edge is omitted. A comma key is `send=","` (a leading comma is the key, not a separator). Named virtual-keys (`Enter`, `Tab`, `F1`…`F12`, arrows, modifiers, OEM) and US punctuation mapping: [website Actions — Send](../website/docs/reference/actions.md#send). With no `label` or `icon`, the key is the button face. `shiftSend` is a companion field on Send (`shiftSend="?"` next to `send=","`, or `shiftSend` on `<Send>`): the key and face while OS Shift is held. Letters and digits without `shiftSend` follow US QWERTY (and the live Shift slot). |
 | `MouseLeftClick` / `MouseMiddleClick` / `MouseRightClick` | type: `default` / `double` / `down` / `up` / `toggle` (omit for a default click) |
 | `MouseLeftClickAtGaze` / `MouseMiddleClickAtGaze` / `MouseRightClickAtGaze` | zoom: omit/`default` = Settings → Zoom; `0` = dwell-move, no magnify; `N` = N× zoom |
 | `MouseMoveToGaze` | same zoom tokens as click-at-gaze |
@@ -432,7 +433,7 @@ AHK should `Run` that `--action` line (the pipe is Qt duplex; `FileOpen` write-o
 
 ### Composer capture
 
-While `compose` is top, or the action’s source page is `compose` or a compose live board (`compose_voices_live`, `compose_history_live`, `compose_files_live`, `compose_item_edit_live`), `Send` and mapping/modifier commands never inject into the OS. Letters go into the internal phrase, into the file name when the file browser is on top, into the icon search while that keyboard is open, or into a guest field such as the View defaults search. `backspace` / `space` / `enter` edit the phrase, the file name, the icon search, or that guest field. Enter closes the icon search keyboard and the guest keyboard. Escape closes the guest keyboard and keeps its query. `enter` otherwise saves a name or speaks. `escape` stops speech, dismisses a file-browser Yes/No, closes the icon search keyboard, closes the icon tiles, or closes that page. `leftShift` / `tab` are no-ops. During Settings import and export, and while a search keyboard is up (View defaults search, icon search, or a Speak voice, history, style, tag, or favorites search), that keyboard’s Edit key is Escape and its Actions key is Ctrl (`leftCtrl` cycles the modifier). `leftCtrl` reaches the modifier only while that face is on. The keyboard’s top edge meets the bottom of the file browser during import and export. `arrowLeft` / `arrowRight` / `home` / `end` move the phrase caret and the export file-name caret, and repeat on the rapid dwell sequence. Shift (held or the Speak shift layer) extends the selection: arrows by one character, Home and End to that end. Without Shift, arrows move one character and clear any selection. `qwerty_main` is unchanged. `qwerty_file` is that same OS keyboard. Speak and Settings Import and Export use the in-app browser, not that page. `compose.*` and `settings.speech.*` still run as builtins.
+While `compose` is top, or the action’s source page is `compose` or a compose live board (`compose_voices_live`, `compose_history_live`, `compose_files_live`, `compose_item_edit_live`), `Send` and mapping/modifier commands never inject into the OS. Letters go into the internal phrase, into the file name when the file browser is on top, into the icon search while that keyboard is open, or into a guest field such as the View defaults search. While Shift is held, `shiftSend` is inserted when set; otherwise the US QWERTY glyph of `send` (letters uppercase). A one-shot Down Shift then releases (LockedDown stays), same as an OS Send tap, including after `command="space"`. `backspace` / `space` / `enter` edit the phrase, the file name, the icon search, or that guest field. Enter closes the icon search keyboard and the guest keyboard. Escape closes the guest keyboard and keeps its query. `enter` otherwise saves a name or speaks. `escape` stops speech, dismisses a file-browser Yes/No, closes the icon search keyboard, closes the icon tiles, or closes that page. `leftShift` / `rightShift` cycle OS Shift (`bind="mod.shift"`). `tab` is a no-op. During Settings import and export, and while a search keyboard is up (View defaults search, icon search, or a Speak voice, history, style, tag, or favorites search), that keyboard’s Edit key is Escape and its Actions key is Ctrl (`leftCtrl` cycles the modifier). `leftCtrl` reaches the modifier only while that face is on. The keyboard’s top edge meets the bottom of the file browser during import and export. `arrowLeft` / `arrowRight` / `home` / `end` move the phrase caret and the export file-name caret, and repeat on the rapid dwell sequence. Shift extends the selection: arrows by one character, Home and End to that end. Without Shift, arrows move one character and clear any selection. `qwerty_main` is unchanged. `qwerty_file` is that same OS keyboard. Speak and Settings Import and Export use the in-app browser, not that page. `compose.*` and `settings.speech.*` still run as builtins.
 
 ---
 
@@ -543,23 +544,17 @@ Python is not bundled (`python` / `python3` / `py -3` on PATH, or `GAZER_PYTHON`
 </Page>
 ```
 
-### Compact keyboard (letters + shift layer)
+### Compact keyboard (letters + Shift)
 
 ```xml
 <Page id="example_keyboard" name="Keyboard">
-  <Grid id="board" desktopMode="true" rows="1" columns="4"
+  <Grid id="board" desktopMode="true" rows="1" columns="5"
         anchor="Bottom" offset="0,0" size="640,120" gap="4" margin="4">
-    <Cell id="ch_113_0_0" row="0" col="0" label="q" send="q"/>
-    <Cell id="ch_119_0_1" row="0" col="1" label="w" send="w"/>
-    <Cell id="shift" row="0" col="2" icon="KeyShift" showLayers="2"/>
-    <Cell id="bksp" row="0" col="3" icon="keyBackspace" command="backspace"/>
-  </Grid>
-  <Grid id="board_shift" desktopMode="true" rows="1" columns="4"
-        anchor="Bottom" offset="0,0" size="640,120" gap="4" margin="4" layers="2">
-    <Cell id="ch_81_0_0" row="0" col="0" label="Q" send="Q"/>
-    <Cell id="ch_87_0_1" row="0" col="1" label="W" send="W"/>
-    <Cell id="shift_s" row="0" col="2" icon="KeyShift" showLayers="1"/>
-    <Cell id="bksp_s" row="0" col="3" icon="keyBackspace" command="backspace"/>
+    <Button send="q"/>
+    <Button send="w"/>
+    <Button send="," shiftSend="?"/>
+    <Button icon="KeyShift" bind="mod.shift" command="leftShift"/>
+    <Button icon="keyBackspace" command="backspace"/>
   </Grid>
 </Page>
 ```

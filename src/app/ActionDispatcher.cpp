@@ -10,6 +10,7 @@
 #include "assist/MouseAssistState.h"
 #include "assist/MouseDwellMove.h"
 #include "assist/SpeechEngine.h"
+#include "input/KeyGlyphs.h"
 #include "input/KeyStateManager.h"
 #include "input/MouseInjector.h"
 #include "layout/PageDim.h"
@@ -170,21 +171,23 @@ void ActionDispatcher::dispatchPage(const QVector<PageAction>& actions, const QS
             }
             break;
         case PageActionType::Send: {
-            if (a.sendKey.isEmpty()) {
+            KeyStateManager& keys = m_svc.keyState();
+            const QString key = KeyGlyphs::overrideSendKey(
+                a.sendKey, a.shiftSendKey, keys.isHeld(QStringLiteral("shift")));
+            if (key.isEmpty()) {
                 break;
             }
             const QString edge = a.sendEdge.trimmed().toLower();
             QString err;
             bool ok = true;
-            KeyStateManager& keys = m_svc.keyState();
             if (edge == QLatin1String("down")) {
-                ok = keys.down(a.sendKey, &err);
+                ok = keys.down(key, &err);
             } else if (edge == QLatin1String("up")) {
-                ok = keys.up(a.sendKey, &err);
+                ok = keys.up(key, &err);
             } else if (a.sendDurationMs > 0) {
-                ok = keys.hold(a.sendKey, a.sendDurationMs, &err);
+                ok = keys.hold(key, a.sendDurationMs, &err);
             } else {
-                ok = keys.activate(a.sendKey, &err);
+                ok = keys.activate(key, &err);
             }
             if (!committed(ok)) {
                 notify(err.isEmpty() ? QStringLiteral("Send failed") : err);

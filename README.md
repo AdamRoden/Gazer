@@ -109,7 +109,7 @@ User-facing action and command catalogs: [Actions](https://adamroden.github.io/G
 
 When dwell **ends** (look away after blink grace), `PageSession` flashes the cell and `ActionDispatcher::dispatchPage` runs its `PageAction` list in order. Consecutive `ShowLayers` are batched, then applied together. `Gazer.exe --action …` and the `Gazer` named pipe parse the **same** language (`InboundActions` → `dispatchInbound`). After `OpenPage` in one inbound payload, later `ShowLayers` apply to the opened page.
 
-A cell may have one action **attribute** (`send="q"`) or several **child elements** (`<Send value="q"/>`). `actionLoop` repeats until the cell is activated again. `<Phase>` children replace the single-shot list (first activation enters phase 0; leave commits that phase).
+A cell may have one action **attribute** (`send="q"`, and `shiftSend` may sit beside it) or several **child elements** (`<Send value="q"/>`). `actionLoop` repeats until the cell is activated again. `<Phase>` children replace the single-shot list (first activation enters phase 0; leave commits that phase).
 
 | Action | Runtime |
 |--------|---------|

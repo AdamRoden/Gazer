@@ -299,6 +299,9 @@ private:
     void onSearchEdited(SearchSheet sheet);
     void handleSend(const PageAction& a);
     void handleCapturedCommand(const QString& command);
+    [[nodiscard]] bool shiftHeld() const;
+    /// Drop one-shot Down modifiers after a captured Send or space. LockedDown stays.
+    void releaseOneShotModifiers();
     void insertText(QStringView chars);
     void apply();
     void notify(const QString& msg);

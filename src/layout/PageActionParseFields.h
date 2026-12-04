@@ -21,6 +21,7 @@ bool parseClickKindToken(const QString& tok, PageAction& out, QString* error);
 bool parseZoomSpec(const QString& tok, PageAction& out, QString* error);
 
 bool parseSendValue(const QString& value, PageAction& out, QString* error);
+bool parseShiftSendValue(const QString& value, PageAction& out, QString* error);
 bool parseCommandValue(const QString& value, PageAction& out, QString* error);
 bool parseRunKindToken(const QString& tok, PageAction& out, QString* error);
 bool parseRunValue(const QString& value, PageAction& out, QString* error);

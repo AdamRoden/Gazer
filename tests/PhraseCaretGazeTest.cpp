@@ -16,7 +16,6 @@ private slots:
     void lookAtDwellFiresAndLatches();
     void wordGrowsByHalf();
     void wordScanThenDwell();
-    void shiftLayerSelects();
     void arrowKeyRepeatsItsLastStep();
     void latchedLookDoesNotRefire();
     void leavingTheTargetResetsTheLook();
@@ -167,16 +166,6 @@ void PhraseCaretChooseTest::wordScanThenDwell()
     QCOMPARE(moved.look.id, 2);
     QCOMPARE(moved.look.elapsedMs, 40.0);
     QVERIFY(!moved.fired);
-}
-
-void PhraseCaretChooseTest::shiftLayerSelects()
-{
-    QVERIFY(phraseShiftSelects(true, {}));
-    QVERIFY(phraseShiftSelects(false, {2}));
-    QVERIFY(phraseShiftSelects(false, {1, 4}));
-    QVERIFY(!phraseShiftSelects(false, {1}));
-    QVERIFY(!phraseShiftSelects(false, {3}));
-    QVERIFY(!phraseShiftSelects(false, {5}));
 }
 
 void PhraseCaretChooseTest::arrowKeyRepeatsItsLastStep()

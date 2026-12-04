@@ -22,10 +22,11 @@ Unspecified dwell uses **rapid** timing for `Send`, modifier commands, mapping k
 
 ## How you write an action
 
-A cell or zone may have **one** action **attribute**. Several actions use **child elements**. Attribute names are camelCase; element names are PascalCase. They are the same action.
+A cell or zone may have **one** action **attribute** (`send` and `shiftSend` may appear together). Several actions use **child elements**. Attribute names are camelCase; element names are PascalCase. They are the same action.
 
 ```xml
-<Cell row="0" col="0" label="q" send="q"/>
+<Button send="q"/>
+<Button send="," shiftSend="?"/>
 <Cell command="toggleLookToScroll"/>
 <Cell openPage="uw_qwerty, true"/>
 
@@ -90,12 +91,15 @@ key, durationMs
 A comma **key** is `send=","` (a leading comma is the character, not a separator). Optional edge after that: `send=",,Down"`.
 
 ```xml
-<Cell label="q" send="q"/>
+<Button send="q"/>
+<Button send="," shiftSend="?"/>
 <Cell label="comma" send=","/>
 <Cell label="Hold A" send="a,500"/>
 <Cell label="Alt down" send="LAlt,Down"/>
 <Cell label="Alt up" send="LAlt,Up"/>
 ```
+
+With no `label` or `icon`, the `send` key is the button face. `shiftSend` is a companion field on Send: while OS Shift is held it is both the key that runs and the face. Letters and digits without `shiftSend` follow US QWERTY.
 
 ### What happens
 
@@ -425,17 +429,17 @@ While the action’s **source page** is `compose`, `compose_voices_live`, `compo
 
 | Incoming | What happens |
 |----------|----------------|
-| `Send` of a single character | Inserted into the phrase (only when `compose` is top, or while renaming an item). While the file browser is the top page, it goes into the file name. |
-| `Send` of `space` (named) | Inserts a space in those same cases. Other named Send keys are consumed and ignored. |
+| `Send` of a single character | Inserted into the phrase (only when `compose` is top, or while renaming an item). While the file browser is the top page, it goes into the file name. While Shift is held, `shiftSend` is inserted when set; otherwise the US QWERTY glyph of `send`. A one-shot Down Shift then releases (LockedDown stays), same as an OS Send tap. |
+| `Send` of `space` (named) | Inserts a space in those same cases, then releases a one-shot Shift. Other named Send keys are consumed and ignored. |
 | `command="backspace"` / `compose.backspace` | Deletes in the buffer, or in the file name while the file browser is top. |
-| `command="space"` | Inserts a space. |
+| `command="space"` | Inserts a space, then releases a one-shot Shift. |
 | `command="enter"` | Speaks (or saves, while renaming). Does not speak while the file browser is top. |
 | `command="escape"` | Stops speech if busy; otherwise cancels assign/edit, dismisses a file-browser Yes/No, closes a live overlay (including the file browser), or closes composer. |
-| `leftShift`, `tab`, other mapping keys | Consumed, no OS inject. During Settings import and export, and on a search keyboard (View defaults, icon search, or a Speak voice, history, style, tag, or favorites search), Actions is Ctrl: `leftCtrl` cycles the modifier instead of being captured, and Edit is Escape. `leftCtrl` is let through only while that face is on. The keyboard’s top edge meets the bottom of the file browser during import and export. |
-| `arrowLeft` / `arrowRight` / `home` / `end` | Move the phrase caret on Speak and the export file-name caret. Without Shift, arrows move one character and clear any selection; Home and End jump to that end. With Shift (held or the Speak shift layer), arrows extend or shrink the selection by one character, and Home and End extend it to that end. Repeat on the rapid dwell sequence. No OS inject. |
+| `leftShift` / `rightShift` | Cycle OS Shift (`bind="mod.shift"`). `tab` and other mapping keys are consumed with no OS inject. During Settings import and export, and on a search keyboard (View defaults, icon search, or a Speak voice, history, style, tag, or favorites search), Actions is Ctrl: `leftCtrl` cycles the modifier instead of being captured, and Edit is Escape. `leftCtrl` is let through only while that face is on. The keyboard’s top edge meets the bottom of the file browser during import and export. |
+| `arrowLeft` / `arrowRight` / `home` / `end` | Move the phrase caret on Speak and the export file-name caret. Without Shift, arrows move one character and clear any selection; Home and End jump to that end. With Shift held, arrows extend or shrink the selection by one character, and Home and End extend it to that end. Repeat on the rapid dwell sequence. No OS inject. |
 | `compose.*` / `speech.*` / `soundboard.*` / `history.*` / `settings.speech.*` / `volume.dec` / `volume.inc` / dwell suspend commands | Run as builtins (not captured). |
 
-`qwerty_main` (and any other non-compose page, including `qwerty_file`) still injects into Windows even if composer is open underneath. Caps on the composer keyboard is XML `ShowLayers`, not OS Shift.
+`qwerty_main` (and any other non-compose page, including `qwerty_file`) still injects into Windows even if composer is open underneath. Caps on the composer keyboard is `leftShift`, the same cycle as QWERTY.
 
 ---
 

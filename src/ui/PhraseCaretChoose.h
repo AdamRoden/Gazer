@@ -409,12 +409,6 @@ struct StyleChipTick {
     return out;
 }
 
-/// Speak shift layers are 2 and 4. Arrows, Home, and End use this to extend the selection.
-[[nodiscard]] inline bool phraseShiftSelects(bool shiftHeld, const QVector<int>& shownLayers)
-{
-    return shiftHeld || shownLayers.contains(2) || shownLayers.contains(4);
-}
-
 /// Without Shift, left and right move one character and clear any selection.
 /// With Shift, they move the caret and extend or shrink the selection.
 /// Home and End jump to that end. `length` is the buffer size.

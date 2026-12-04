@@ -48,7 +48,7 @@ bool ComposeUi::handleGuestSend(const PageAction& action)
     if (!guestCapture()) {
         return false;
     }
-    const QString add = compose_detail::queryInsertion(action, nullptr);
+    const QString add = compose_detail::queryInsertion(action, nullptr, shiftHeld());
     if (!add.isEmpty() && m_guestInsert) {
         m_guestInsert(add);
     }

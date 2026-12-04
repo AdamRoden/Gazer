@@ -1,5 +1,7 @@
 #include "input/KeyGlyphs.h"
 
+#include "input/KeyNames.h"
+
 namespace gazer {
 namespace KeyGlyphs {
 
@@ -104,6 +106,58 @@ QString displayLabel(const QString& label, const QString& sendKey, bool shiftHel
         return label;
     }
     return glyph;
+}
+
+QString overrideSendKey(const QString& sendKey, const QString& shiftSendKey, bool shiftHeld)
+{
+    const QString shift = shiftSendKey.trimmed();
+    if (shiftHeld && !shift.isEmpty()) {
+        return shift;
+    }
+    return sendKey.trimmed();
+}
+
+QString typedGlyph(const QString& sendKey, const QString& shiftSendKey, bool shiftHeld)
+{
+    const QString key = overrideSendKey(sendKey, shiftSendKey, shiftHeld);
+    if (!shiftHeld || !shiftSendKey.trimmed().isEmpty() || key.isEmpty()) {
+        return key;
+    }
+    const QString glyph = shiftedGlyph(key);
+    return glyph.isEmpty() ? key : glyph;
+}
+
+QString displayLabel(const QString& label, const QString& icon, const QString& sendKey,
+                     const QString& shiftSendKey, bool shiftHeld)
+{
+    if (shiftHeld && !shiftSendKey.trimmed().isEmpty()) {
+        if (!icon.isEmpty() && label.isEmpty()) {
+            return label;
+        }
+        return overrideSendKey(sendKey, shiftSendKey, true);
+    }
+    QString shown = label;
+    if (shown.isEmpty() && icon.isEmpty() && !sendKey.trimmed().isEmpty()) {
+        shown = sendKey.trimmed();
+    }
+    return displayLabel(shown, sendKey, shiftHeld);
+}
+
+QString displayLabel(const QString& label, const QString& icon, const QVector<PageAction>& actions,
+                     bool shiftHeld)
+{
+    QString sendKey;
+    QString shiftSendKey;
+    for (const PageAction& a : actions) {
+        if (a.type != PageActionType::Send || !a.sendEdge.trimmed().isEmpty()
+            || (!a.sendKey.isEmpty() && KeyNames::isModifier(a.sendKey))) {
+            continue;
+        }
+        sendKey = a.sendKey;
+        shiftSendKey = a.shiftSendKey;
+        break;
+    }
+    return displayLabel(label, icon, sendKey, shiftSendKey, shiftHeld);
 }
 
 } // namespace KeyGlyphs

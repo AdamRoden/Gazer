@@ -708,7 +708,7 @@ bool ComposeUi::handleIconQuerySend(const PageAction& action)
         return false;
     }
     const QString add =
-        compose_detail::queryInsertion(action, compose_detail::iconQueryChar);
+        compose_detail::queryInsertion(action, compose_detail::iconQueryChar, shiftHeld());
     if (compose_detail::appendQuery(m_iconQuery, add)) {
         m_iconRow = 0;
         rebuildItemEdit();

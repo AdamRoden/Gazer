@@ -1,5 +1,6 @@
 #include "editor/LayoutEditorCanvas.h"
 
+#include "input/KeyGlyphs.h"
 #include "layout/PageEdit.h"
 #include "layout/PageHit.h"
 #include "ui/BoardPaint.h"
@@ -191,7 +192,9 @@ void LayoutEditorCanvas::paintBoard(QPainter& p, const ScreenMap& m) const
         }
         const bool hovered = t.id == m_hoverId;
         const bool selected = m_session.isItemSelected(t.id);
-        BoardPaint::paintTarget(p, t, r, m_theme, canvas, nullptr, hovered,
+        PageTarget vis = t;
+        vis.label = KeyGlyphs::displayLabel(t.label, t.icon, t.actions, false);
+        BoardPaint::paintTarget(p, vis, r, m_theme, canvas, nullptr, hovered,
                                 hovered ? m_testProgress : 0.0, false, selected, {});
     }
     p.restore();

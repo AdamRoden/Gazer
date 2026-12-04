@@ -244,8 +244,7 @@ int ComposeUi::caretBoldWord() const
 
 bool ComposeUi::caretShift() const
 {
-    const bool held = m_keys != nullptr && m_keys->isHeld(QStringLiteral("shift"));
-    return phraseShiftSelects(held, m_pages.attachedCopy(QString(kPageId)).showLayers);
+    return shiftHeld();
 }
 
 int ComposeUi::phraseCaretLine(const QString& label, int caret) const

@@ -15,6 +15,7 @@
 #include "assist/SpeechSecrets.h"
 #include "assist/TtsService.h"
 #include "assist/VoiceStyles.h"
+#include "input/KeyStateManager.h"
 #include "layout/PageSession.h"
 #include "layout/PageTypes.h"
 #include "predict/TypingContext.h"
@@ -124,26 +125,41 @@ bool ComposeUi::isAllowThroughCommand(const QString& name)
            || name == QLatin1String("volume.inc")
            || name == QLatin1String("toggleDwellSuspend")
            || name == QLatin1String("suspendDwell")
-           || name == QLatin1String("resumeDwell");
+           || name == QLatin1String("resumeDwell")
+           || name == QLatin1String("leftShift")
+           || name == QLatin1String("rightShift");
 }
+
+namespace {
+
+bool isSpaceCommand(const QString& command)
+{
+    return command.trimmed().compare(QLatin1String("space"), Qt::CaseInsensitive) == 0;
+}
+
+} // namespace
 
 bool ComposeUi::tryHandle(const PageAction& a, const QString& sourcePageId)
 {
     if (!isCapturing(sourcePageId)) {
         return false;
     }
+    const bool typing = a.type == PageActionType::Send
+                        || (a.type == PageActionType::Command && isSpaceCommand(a.command));
     if (a.type == PageActionType::Send) {
         handleSend(a);
-        return true;
-    }
-    if (a.type == PageActionType::Command) {
+    } else if (a.type == PageActionType::Command) {
         if (captureLetsCommandThrough(a.command)) {
             return false;
         }
         handleCapturedCommand(a.command);
-        return true;
+    } else {
+        return false;
     }
-    return false;
+    if (typing) {
+        releaseOneShotModifiers();
+    }
+    return true;
 }
 
 void ComposeUi::apply()
@@ -276,6 +292,19 @@ void ComposeUi::syncPunctUndo()
     }
 }
 
+bool ComposeUi::shiftHeld() const
+{
+    return m_keys && m_keys->isHeld(QStringLiteral("shift"));
+}
+
+void ComposeUi::releaseOneShotModifiers()
+{
+    if (!m_keys) {
+        return;
+    }
+    (void)m_keys->releaseOneShot();
+}
+
 void ComposeUi::handleSend(const PageAction& a)
 {
     if (handleFileSend(a)) {
@@ -294,16 +323,9 @@ void ComposeUi::handleSend(const PageAction& a)
     if (top != kPageId && !capturingPhrase()) {
         return;
     }
-    const QString key = a.sendKey.trimmed();
-    if (key.isEmpty()) {
-        return;
-    }
-    if (key.size() == 1) {
+    const QString key = compose_detail::queryInsertion(a, nullptr, shiftHeld());
+    if (!key.isEmpty()) {
         insertText(key);
-        return;
-    }
-    if (key.compare(QLatin1String("space"), Qt::CaseInsensitive) == 0) {
-        insertText(QStringLiteral(" "));
     }
 }
 

@@ -148,6 +148,9 @@ void writeAction(QXmlStreamWriter& xml, const PageAction& a)
     if (a.type != PageActionType::GoBack || !value.isEmpty()) {
         attr(xml, QStringLiteral("value"), value);
     }
+    if (a.type == PageActionType::Send) {
+        attr(xml, QStringLiteral("shiftSend"), a.shiftSendKey);
+    }
     attr(xml, QStringLiteral("args"), a.args);
     xml.writeEndElement();
 }
@@ -167,6 +170,9 @@ bool writeInlineAction(QXmlStreamWriter& xml, const QVector<PageAction>& acts)
         value = QStringLiteral("true");
     }
     xml.writeAttribute(name, value);
+    if (a.type == PageActionType::Send && !a.shiftSendKey.isEmpty()) {
+        xml.writeAttribute(QStringLiteral("shiftSend"), a.shiftSendKey);
+    }
     return true;
 }
 

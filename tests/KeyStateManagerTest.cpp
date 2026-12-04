@@ -225,6 +225,29 @@ void KeyStateManagerTest::shiftGlyphsAndLabels()
              QStringLiteral("Esc"));
     QCOMPARE(KeyGlyphs::displayLabel(QStringLiteral("@"), QStringLiteral("@"), true),
              QStringLiteral("@"));
+    QCOMPARE(KeyGlyphs::displayLabel(QString(), QString(), QStringLiteral("q"), QString(), false),
+             QStringLiteral("q"));
+    QCOMPARE(KeyGlyphs::displayLabel(QString(), QString(), QStringLiteral("q"), QString(), true),
+             QStringLiteral("Q"));
+    QCOMPARE(KeyGlyphs::displayLabel(QString(), QStringLiteral("keySpace"), QStringLiteral("q"),
+                                    QString(), false),
+             QString());
+    QCOMPARE(KeyGlyphs::displayLabel(QString(), QString(), QStringLiteral(","),
+                                    QStringLiteral("?"), true),
+             QStringLiteral("?"));
+    QCOMPARE(KeyGlyphs::displayLabel(QStringLiteral("Dash"), QString(), QStringLiteral("-"),
+                                    QStringLiteral("_"), false),
+             QStringLiteral("Dash"));
+    QCOMPARE(KeyGlyphs::displayLabel(QStringLiteral("Dash"), QString(), QStringLiteral("-"),
+                                    QStringLiteral("_"), true),
+             QStringLiteral("_"));
+    QCOMPARE(KeyGlyphs::typedGlyph(QStringLiteral("q"), QString(), true), QStringLiteral("Q"));
+    QCOMPARE(KeyGlyphs::typedGlyph(QStringLiteral(","), QStringLiteral("?"), true),
+             QStringLiteral("?"));
+    QCOMPARE(KeyGlyphs::overrideSendKey(QStringLiteral("q"), QString(), true),
+             QStringLiteral("q"));
+    QCOMPARE(KeyGlyphs::overrideSendKey(QStringLiteral(","), QStringLiteral("?"), true),
+             QStringLiteral("?"));
 }
 
 void KeyStateManagerTest::strokeUsesOemAndExtraShift()

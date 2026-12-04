@@ -109,11 +109,9 @@ bool ComposeUi::handleFileSend(const PageAction& action)
     if (!editingFileName()) {
         return false;
     }
-    const QString key = action.sendKey.trimmed();
-    if (key.size() == 1) {
+    const QString key = compose_detail::queryInsertion(action, nullptr, shiftHeld());
+    if (!key.isEmpty()) {
         insertFileName(key);
-    } else if (key.compare(QLatin1String("space"), Qt::CaseInsensitive) == 0) {
-        insertFileName(QStringLiteral(" "));
     }
     return true;
 }

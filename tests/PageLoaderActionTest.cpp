@@ -16,6 +16,7 @@ private slots:
     void parseSendDurationWithoutEdge();
     void rejectNonIntegerClickCount();
     void cellSendAttribute();
+    void cellShiftSendAttribute();
     void rejectTwoActionAttributes();
     void parseSpecificActionElements();
     void parseMoveVariants();
@@ -215,6 +216,40 @@ void PageLoaderActionTest::cellSendAttribute()
     QCOMPARE(mac.grids[0].cells[0].actions[0].type, PageActionType::MoveAndClick);
     QCOMPARE(mac.grids[0].cells[0].actions[0].button, QStringLiteral("left"));
     QCOMPARE(mac.grids[0].cells[0].actions[0].zoomMode, PageZoomMode::Settings);
+}
+
+void PageLoaderActionTest::cellShiftSendAttribute()
+{
+    PageDocument doc;
+    QString err;
+    const QByteArray xml =
+        QByteArray("<Page id=\"p\"><Grid id=\"g\"><Button textStyle=\"key\" "
+                   "send=\",\" shiftSend=\"?\"/></Grid></Page>");
+    QVERIFY2(PageLoader::loadFromXml(xml, doc, &err), qPrintable(err));
+    QCOMPARE(doc.grids[0].cells[0].label, QString());
+    QCOMPARE(doc.grids[0].cells[0].icon, QString());
+    QCOMPARE(doc.grids[0].cells[0].actions.size(), 1);
+    QCOMPARE(doc.grids[0].cells[0].actions[0].type, PageActionType::Send);
+    QCOMPARE(doc.grids[0].cells[0].actions[0].sendKey, QStringLiteral(","));
+    QCOMPARE(doc.grids[0].cells[0].actions[0].shiftSendKey, QStringLiteral("?"));
+
+    const QByteArray written = PageWriter::toBytes(doc);
+    const QString text = QString::fromUtf8(written);
+    QVERIFY(text.contains(QStringLiteral("send=\",\"")));
+    QVERIFY(text.contains(QStringLiteral("shiftSend=\"?\"")));
+    QVERIFY(!text.contains(QStringLiteral("label=")));
+
+    PageAction a;
+    QVERIFY2(loadOneAction(QByteArray("<Send value=\"-\" shiftSend=\"_\"/>"), a, &err),
+             qPrintable(err));
+    QCOMPARE(a.sendKey, QStringLiteral("-"));
+    QCOMPARE(a.shiftSendKey, QStringLiteral("_"));
+    QVERIFY2(loadOneAction(QByteArray("<Action send=\",\" shiftSend=\"?\"/>"), a, &err),
+             qPrintable(err));
+    QCOMPARE(a.sendKey, QStringLiteral(","));
+    QCOMPARE(a.shiftSendKey, QStringLiteral("?"));
+    QVERIFY(!loadOneAction(QByteArray("<Send value=\",\" shiftSend=\"?,Down\"/>"), a, &err));
+    QVERIFY(err.contains(QStringLiteral("shiftSend is a key")));
 }
 
 void PageLoaderActionTest::rejectTwoActionAttributes()
