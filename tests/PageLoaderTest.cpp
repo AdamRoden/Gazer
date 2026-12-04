@@ -34,6 +34,58 @@ void collectGamepadCommands(const PageGrid& g, QSet<QString>* names)
     }
 }
 
+template<typename Fn>
+void forEachCellIn(const PageGrid& g, const Fn& fn)
+{
+    for (const PageCell& c : g.cells) {
+        fn(c);
+    }
+    for (const PageGrid& sg : g.subGrids) {
+        forEachCellIn(sg, fn);
+    }
+}
+
+int cellCount(const PageGrid& g)
+{
+    int n = 0;
+    forEachCellIn(g, [&](const PageCell&) { ++n; });
+    return n;
+}
+
+bool hasSendAction(const PageGrid& g)
+{
+    bool found = false;
+    forEachCellIn(g, [&](const PageCell& c) {
+        if (found) {
+            return;
+        }
+        for (const PageAction& a : c.actions) {
+            if (a.type == PageActionType::Send) {
+                found = true;
+                return;
+            }
+        }
+    });
+    return found;
+}
+
+bool hasDigitSend(const PageGrid& g)
+{
+    bool found = false;
+    forEachCellIn(g, [&](const PageCell& c) {
+        if (found) {
+            return;
+        }
+        for (const PageAction& a : c.actions) {
+            if (a.type == PageActionType::Send && a.sendKey.size() == 1 && a.sendKey[0].isDigit()) {
+                found = true;
+                return;
+            }
+        }
+    });
+    return found;
+}
+
 } // namespace
 
 class PageLoaderTest final : public QObject {
@@ -59,6 +111,7 @@ private slots:
     void loadQwertyPadXml();
     void loadFileKeysXml();
     void layersAttribute();
+    void nestedLayersInheritParent();
     void rejectInvalidLayers();
     void rejectInvalidIntAndBoolAttrs();
     void cellDropsShellAndInteractive();
@@ -461,7 +514,7 @@ void PageLoaderTest::loadConvertedBoards()
             QVERIFY(!doc.grids[0].style.background.isSet());
             QVERIFY(!doc.findGrid(QStringLiteral("tabs")));
         } else {
-            QVERIFY(!doc.grids[0].cells.isEmpty());
+            QVERIFY(cellCount(doc.grids[0]) > 0);
         }
     }
 }
@@ -533,11 +586,24 @@ void PageLoaderTest::loadQwertyXml()
     QVERIFY(fn);
     QVERIFY(vert1);
     QVERIFY(vert2);
-    QVERIFY(board->cells.size() > 40);
+    QVERIFY(cellCount(*board) > 40);
+    QCOMPARE(board->flow, PageFlow::Column);
+    QCOMPARE(board->subGrids.size(), 4);
     QCOMPARE(board->layers, (QVector<int>{1, 3}));
+    QCOMPARE(board->subGrids[0].layers, (QVector<int>{1, 3}));
+    QCOMPARE(doc.findGrid(QStringLiteral("edge"))->layers, (QVector<int>{1, 3}));
+    QCOMPARE(doc.findGrid(QStringLiteral("keyboard"))->layers, QVector<int>({2}));
     QCOMPARE(fn->layers, QVector<int>({3}));
+    QCOMPARE(fn->flow, PageFlow::Row);
     QCOMPARE(fn->rows, 1);
-    QCOMPARE(fn->columns, 150);
+    QCOMPARE(fn->columns, 17);
+    QCOMPARE(fn->columnTracks.size(), 17);
+    QCOMPARE(fn->columnTracks.at(0).star, 9.0);
+    QCOMPARE(fn->columnTracks.at(12).star, 11.0);
+    QCOMPARE(fn->columnTracks.at(13).star, 6.0);
+    QCOMPARE(fn->columnTracks.at(14).star, 4.0);
+    QCOMPARE(fn->columnTracks.at(15).star, 6.0);
+    QCOMPARE(fn->columnTracks.at(16).star, 4.0);
     QCOMPARE(vert1->layers, (QVector<int>{1, 2, 3}));
     QCOMPARE(vert2->layers, QVector<int>({2}));
     QVERIFY(!doc.findCell(QStringLiteral("comboMouse")));
@@ -551,40 +617,32 @@ void PageLoaderTest::loadQwertyXml()
     QVERIFY(grave && f1 && f12 && slash && vol && volUp && volDown);
     QCOMPARE(grave->col, 0);
     QCOMPARE(grave->actions.at(0).sendKey, QStringLiteral("`"));
-    QCOMPARE(f1->col, 9);
+    QCOMPARE(f1->col, 1);
     QCOMPARE(f1->actions.at(0).sendKey, QStringLiteral("F1"));
-    QCOMPARE(f12->col, 119);
-    QCOMPARE(f12->colSpan, 11);
-    QCOMPARE(slash->col, 130);
+    QCOMPARE(f12->col, 12);
+    QCOMPARE(f12->colSpan, 1);
+    QCOMPARE(slash->col, 13);
     QCOMPARE(slash->actions.at(0).sendKey, QStringLiteral("\\"));
-    QCOMPARE(vol->col, 140);
-    QCOMPARE(vol->colSpan, 6);
+    QCOMPARE(vol->col, 15);
+    QCOMPARE(vol->colSpan, 1);
     QCOMPARE(vol->role, QStringLiteral("slider"));
     QCOMPARE(vol->caption, QStringLiteral("volume"));
     QVERIFY(!vol->isInteractive());
     QVERIFY(!vol->dwell.scanGrace.has_value());
     QCOMPARE(volUp->actions.at(0).command, QStringLiteral("volume.inc"));
-    QCOMPARE(volDown->col, 136);
-    QCOMPARE(volDown->colSpan, 4);
+    QCOMPARE(volDown->col, 14);
+    QCOMPARE(volDown->colSpan, 1);
     QCOMPARE(volDown->icon, QStringLiteral("ArrowLeft"));
     QCOMPARE(volDown->actions.at(0).command, QStringLiteral("volume.dec"));
-    QCOMPARE(volUp->col, 146);
-    QCOMPARE(volUp->colSpan, 4);
+    QCOMPARE(volUp->col, 16);
+    QCOMPARE(volUp->colSpan, 1);
     QCOMPARE(volUp->icon, QStringLiteral("ArrowRight"));
     const PageCell* fnOff = doc.findCell(QStringLiteral("fn_off"));
     QVERIFY(fnOff);
     QCOMPARE(fnOff->actions.at(0).type, PageActionType::ShowLayers);
     QCOMPARE(fnOff->actions.at(0).layers, QVector<int>({3}));
     QVERIFY(doc.zones.isEmpty());
-    bool hasSend = false;
-    for (const PageCell& c : board->cells) {
-        for (const PageAction& a : c.actions) {
-            if (a.type == PageActionType::Send) {
-                hasSend = true;
-            }
-        }
-    }
-    QVERIFY(hasSend);
+    QVERIFY(hasSendAction(*board));
     const PageCell* kq = doc.findCell(QStringLiteral("k_q"));
     QVERIFY(kq);
     QCOMPARE(kq->textStyle, QStringLiteral("key"));
@@ -608,29 +666,32 @@ void PageLoaderTest::loadQwertyPadXml()
     const PageGrid* vert1 = doc.findGrid(QStringLiteral("vert1"));
     QVERIFY(board && numpad && nav && vert1);
     QCOMPARE(board->rows, 3);
-    QCOMPARE(board->columns, 160);
+    QCOMPARE(board->flow, PageFlow::Column);
+    QCOMPARE(board->subGrids.size(), 3);
+    QCOMPARE(board->subGrids[0].columns, 14);
+    QCOMPARE(board->subGrids[0].columnTracks.at(1).star, 12.0);
     QCOMPARE(board->size.x.value, 1600.0);
     QCOMPARE(board->size.y.value, 300.0);
     QCOMPARE(board->offset.x.value, 500.0);
     QCOMPARE(board->offset.y.value, 740.0);
     const PageCell* q = doc.findCell(QStringLiteral("k_q"));
     QVERIFY(q);
-    QCOMPARE(q->colSpan, 12);
-    bool boardHasDigit = false;
-    for (const PageCell& c : board->cells) {
-        if (c.label.size() == 1 && c.label[0].isDigit()) {
-            boardHasDigit = true;
-        }
-    }
-    QVERIFY(!boardHasDigit);
+    QCOMPARE(q->colSpan, 1);
+    QVERIFY(!hasDigitSend(*board));
+    QCOMPARE(board->subGrids[0].layers, (QVector<int>{1, 3}));
     QCOMPARE(vert1->offset.x.value, 2000.0);
     QCOMPARE(vert1->size.x.value, 100.0);
     QCOMPARE(numpad->offset.x.value, 2100.0);
     QCOMPARE(nav->offset.x.value, 2100.0);
     QVERIFY(numpad->offset.y.value + numpad->size.y.value <= nav->offset.y.value);
-    QCOMPARE(numpad->columns, 3);
-    QCOMPARE(nav->columns, 3);
+    QCOMPARE(numpad->flow, PageFlow::Column);
+    QCOMPARE(numpad->rows, 5);
+    QCOMPARE(numpad->subGrids.size(), 5);
+    QCOMPARE(numpad->subGrids[0].columns, 3);
+    QCOMPARE(nav->flow, PageFlow::Column);
     QCOMPARE(nav->rows, 4);
+    QCOMPARE(nav->subGrids.size(), 4);
+    QCOMPARE(nav->subGrids[0].columns, 3);
     const PageCell* zero = doc.findCell(QStringLiteral("n0"));
     const PageCell* esc = doc.findCell(QStringLiteral("esc"));
     QVERIFY(zero && esc);
@@ -723,6 +784,50 @@ void PageLoaderTest::layersAttribute()
     QCOMPARE(round.findGrid(QStringLiteral("shown"))->layers, QVector<int>({1}));
 }
 
+void PageLoaderTest::nestedLayersInheritParent()
+{
+    PageDocument doc;
+    QString err;
+    const QByteArray xml = R"xml(
+<Page id="p">
+  <Column id="host" layers="1,3">
+    <Row id="child"/>
+    <Row id="face" layers="1"/>
+    <Row id="other" layers="2"/>
+  </Column>
+</Page>
+)xml";
+    QVERIFY2(PageLoader::loadFromXml(xml, doc, &err), qPrintable(err));
+    QCOMPARE(doc.findGrid(QStringLiteral("host"))->layers, (QVector<int>{1, 3}));
+    QCOMPARE(doc.findGrid(QStringLiteral("child"))->layers, (QVector<int>{1, 3}));
+    QCOMPARE(doc.findGrid(QStringLiteral("face"))->layers, QVector<int>({1}));
+    QCOMPARE(doc.findGrid(QStringLiteral("other"))->layers, QVector<int>({2}));
+
+    const QString text = QString::fromUtf8(PageWriter::toBytes(doc));
+    QString childLine;
+    QString faceLine;
+    for (const QString& line : text.split(QLatin1Char('\n'))) {
+        if (line.contains(QLatin1String("id=\"child\""))) {
+            childLine = line;
+        }
+        if (line.contains(QLatin1String("id=\"face\""))) {
+            faceLine = line;
+        }
+    }
+    QVERIFY(!childLine.isEmpty());
+    QVERIFY(!faceLine.isEmpty());
+    QVERIFY(!childLine.contains(QLatin1String("layers=")));
+    QVERIFY(faceLine.contains(QLatin1String("layers=\"1\"")));
+    QVERIFY(text.contains(QStringLiteral("layers=\"1,3\"")));
+    QVERIFY(text.contains(QStringLiteral("layers=\"2\"")));
+
+    PageDocument round;
+    QVERIFY2(PageLoader::loadFromXml(PageWriter::toBytes(doc), round, &err), qPrintable(err));
+    QCOMPARE(round.findGrid(QStringLiteral("child"))->layers, (QVector<int>{1, 3}));
+    QCOMPARE(round.findGrid(QStringLiteral("face"))->layers, QVector<int>({1}));
+    QCOMPARE(round.findGrid(QStringLiteral("other"))->layers, QVector<int>({2}));
+}
+
 void PageLoaderTest::rejectInvalidLayers()
 {
     PageDocument doc;
@@ -806,6 +911,8 @@ void PageLoaderTest::keyboardMainOpensDrawer()
     QCOMPARE(doc.grids.size(), 4);
     QCOMPARE(doc.findGrid(QStringLiteral("board"))->layers, QVector<int>({1}));
     QCOMPARE(doc.findGrid(QStringLiteral("board_shift"))->layers, QVector<int>({2}));
+    QCOMPARE(doc.findGrid(QStringLiteral("board"))->subGrids[0].layers, QVector<int>({1}));
+    QCOMPARE(doc.findGrid(QStringLiteral("board_shift"))->subGrids[0].layers, QVector<int>({2}));
     QCOMPARE(doc.findGrid(QStringLiteral("board_sym"))->layers, QVector<int>({3}));
     QCOMPARE(doc.findGrid(QStringLiteral("board_sym_shift"))->layers, QVector<int>({4}));
     const PageCell* shift = doc.findCell(QStringLiteral("shift"));
@@ -851,8 +958,11 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(band->partsBefore, 8.0);
     QCOMPARE(band->topExpr, QStringLiteral("(A_ScreenHeight-40)*8/12+24"));
     QCOMPARE(doc.findGrid(QStringLiteral("keys"))->layers, (QVector<int>{1}));
+    QCOMPARE(doc.findGrid(QStringLiteral("keys_row0"))->layers, QVector<int>({1}));
     QVERIFY(!doc.findGrid(QStringLiteral("keys_shift")));
     QCOMPARE(doc.findGrid(QStringLiteral("keys_sym"))->layers, QVector<int>({2}));
+    QCOMPARE(doc.findGrid(QStringLiteral("keys_sym_row0"))->layers, QVector<int>({2}));
+    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->layers, QVector<int>({3}));
     QVERIFY(!doc.findGrid(QStringLiteral("keys_sym_shift")));
     QVERIFY(doc.findCell(QStringLiteral("phrase")));
     QCOMPARE(doc.findCell(QStringLiteral("phrase"))->isInteractive(), false);

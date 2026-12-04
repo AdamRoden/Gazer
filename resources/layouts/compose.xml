@@ -4,30 +4,30 @@
   <Style id="plain" background="transparent" thickness="0" radius="0"/>
   <Style id="group" background="bg95" thickness="0" radius="16"/>
   <Column id="board" rows="2" desktopMode="true" anchor="Top" offset="0,0" size="1.5*A_ScreenHeight,A_ScreenHeight" gap="8" padding="16" rowHeights="8*,4*" layers="1,2,3" radius="16">
-    <Row columns="2" gap="8" columnWidths="200,*" layers="1,2,3">
-      <Column rows="2" gap="8" rowHeights="*,80" layers="1,2,3">
+    <Row columns="2" gap="8" columnWidths="200,*">
+      <Column rows="2" gap="8" rowHeights="*,80">
         <Button id="rail_mode" label="Favorites" icon="star" row="1" command="compose.toggleRail"/>
-        <Column id="rail" rows="8" gap="6" layers="1,2,3">
+        <Column id="rail" rows="8" gap="6">
           <Label/>
         </Column>
       </Column>
-      <Column id="stage" rows="3" gap="8" rowHeights="*,96,72" layers="1,2,3">
-        <Grid id="soundboard" rows="7" columns="6" gap="8" padding="8" rowHeights="80,80,80,80,80,80,*" layers="1,2,3" style="group">
+      <Column id="stage" rows="3" gap="8" rowHeights="*,96,72">
+        <Grid id="soundboard" rows="7" columns="6" gap="8" padding="8" rowHeights="80,80,80,80,80,80,*" style="group">
           <Label id="sb_placeholder"/>
         </Grid>
-        <Card id="compose" padding="6" layers="1,2,3" style="group">
-          <Row id="phrase" columns="3" gap="10" padding="1" columnWidths="*,80,80" layers="1,2,3" thickness="1">
+        <Card id="compose" padding="6" style="group">
+          <Row id="phrase" columns="3" gap="10" padding="1" columnWidths="*,80,80" thickness="1">
             <Display id="phrase" textStyle="body" thickness="0"/>
             <Button id="clear" style="plain" icon="close" radius="1000" command="compose.clear"/>
             <Button id="speak" style="plain" icon="Speak" radius="1000" command="compose.speak"/>
           </Row>
         </Card>
-        <Grid id="predict" gap="6" layers="1,2,3">
+        <Grid id="predict" gap="6">
           <Label id="pred_0"/>
         </Grid>
       </Column>
     </Row>
-    <Column id="keys" rows="3" row="1" gap="4" padding="4">
+    <Column id="keys" rows="3" row="1" gap="4" padding="4" layers="1">
       <Row id="keys_row0" columns="13" gap="4" columnWidths="*,*,*,*,*,*,*,*,*,*,*,0.9*,1.1*">
         <Button id="edit" label="Edit" icon="edit" background="bg90"/>
         <Button textStyle="key" send="q"/>
@@ -75,7 +75,7 @@
       </Row>
     </Column>
     <Column id="keys_sym" rows="3" row="1" gap="4" padding="4" layers="2">
-      <Row id="keys_sym_row0" columns="13" gap="4" columnWidths="*,*,*,*,*,*,*,*,*,*,*,0.9*,1.1*" layers="2">
+      <Row id="keys_sym_row0" columns="13" gap="4" columnWidths="*,*,*,*,*,*,*,*,*,*,*,0.9*,1.1*">
         <Button id="edit_sym" label="Edit" icon="edit" background="bg90"/>
         <Button textStyle="key" send="1"/>
         <Button textStyle="key" send="2"/>
@@ -90,7 +90,7 @@
         <Button textStyle="key" send="-" shiftSend="_"/>
         <Button icon="keyBackspace" background="bg90" command="backspace"/>
       </Row>
-      <Row id="keys_sym_row1" columns="13" gap="4" columnWidths="1.4*,*,*,*,*,*,*,*,*,*,0.9*,0.9*,*" layers="2">
+      <Row id="keys_sym_row1" columns="13" gap="4" columnWidths="1.4*,*,*,*,*,*,*,*,*,*,0.9*,0.9*,*">
         <Button icon="KeyShift" background="bg90" bind="mod.shift" command="leftShift"/>
         <Button textStyle="key" send="@" shiftSend="`"/>
         <Button textStyle="key" send="#" shiftSend="~"/>
@@ -105,7 +105,7 @@
         <Button textStyle="key" send="'" shiftSend="&quot;"/>
         <Button icon="BackMany" background="bg90" command="compose.deleteWord"/>
       </Row>
-      <Row id="keys_sym_row2" columns="13" gap="4" columnWidths="*,*,0.9*,0.9*,0.9*,0.9*,1.4*,*,*,*,0.9*,0.9*,1.2*" layers="2">
+      <Row id="keys_sym_row2" columns="13" gap="4" columnWidths="*,*,0.9*,0.9*,0.9*,0.9*,1.4*,*,*,*,0.9*,0.9*,1.2*">
         <Button id="delivery_sym" label="Actions" icon="graphicEq" background="bg90" showLayers="3"/>
         <Button label="ABC" icon="keyboardKeys" background="accent" showLayers="1"/>
         <Button textStyle="key" send="{" shiftSend="¿"/>

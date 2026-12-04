@@ -9,36 +9,42 @@
   <Style id="blue" background="blue70" foreground="foreground"/>
   <Style id="teal" background="teal70" foreground="foreground"/>
   <Style id="red" background="red80" foreground="foreground"/>
-  <Grid id="board" rows="3" columns="10" desktopMode="true" anchor="Bottom" offset="0,0" size="A_ScreenHeight,0.28" gap="8" padding="8">
-    <Button style="teal" label="Step 40 px" icon="LookToScrollSpeedMedium" command="cycleMouseMoveAmount"/>
-    <Button style="teal" label="Up" icon="ArrowPointingToTop" col="1" mouseMoveByDirection="n"/>
-    <Button style="teal" label="Move to…" icon="mouseMove" bind="mouseMoveToGaze" col="2" mouseMoveToGaze=""/>
-    <Button style="green" label="L×2" icon="mouseLeftClick" col="3" mouseLeftClick="double"/>
-    <Button style="green" label="Left" icon="mouseLeftClick" col="4" mouseLeftClick=""/>
-    <Button style="green" label="Middle" icon="mouseMiddleClick" col="5" mouseMiddleClick=""/>
-    <Button style="green" label="Right" icon="mouseRightClick" col="6" mouseRightClick=""/>
-    <Button style="blue" label="Scroll ×3" icon="LookToScrollSpeedMedium" col="7" command="cycleMouseScrollAmount"/>
-    <Button style="blue" icon="ScrollUp" col="8" command="mouseScrollUp"/>
-    <Button style="blue" icon="lookToScroll" bind="lookToScroll" col="9" id="lts" command="toggleLookToScroll"/>
-    <Button style="teal" label="Left" icon="ArrowPointingToLeft" row="1" mouseMoveByDirection="w"/>
-    <Button style="teal" label="Down" icon="ArrowPointingToBottom" row="1" col="1" mouseMoveByDirection="s"/>
-    <Button style="teal" label="Right" icon="ArrowPointingToRight" row="1" col="2" mouseMoveByDirection="e"/>
-    <Button style="pink" label="Gaze click loop" icon="LoopingAction" bind="mouseMoveToGazeClickLoop" row="1" col="3" command="mouseMoveToGazeClickLoop"/>
-    <Button style="red" label="L Hold" icon="mouseLeftDrag" bind="mouse.leftHold" row="1" col="4" mouseLeftClick="toggle"/>
-    <Button style="red" label="M Hold" icon="mouseMiddleDrag" bind="mouse.middleHold" row="1" col="5" mouseMiddleClick="toggle"/>
-    <Button style="red" label="R Hold" icon="mouseRightDrag" bind="mouse.rightHold" row="1" col="6" mouseRightClick="toggle"/>
-    <Button style="blue" icon="ScrollLeft" row="1" col="7" command="mouseScrollLeft"/>
-    <Button style="blue" icon="ScrollDown" row="1" col="8" command="mouseScrollDown"/>
-    <Button style="blue" icon="ScrollRight" row="1" col="9" command="mouseScrollRight"/>
-    <Button style="yellow" label="Show gaze" icon="Eye" bind="gazeReticle" row="2" command="toggleGazeReticle"/>
-    <Button id="magnifier" style="yellow" label="Gaze Magnifier" icon="MagnifyTool" bind="magnifier" row="2" col="1" command="toggleMagnifier"/>
-    <Button style="yellow" label="Gaze mouse" icon="MouseMagneticCursor" bind="gazeMouseFollow" row="2" col="2" command="toggleGazeMouseFollow"/>
-    <Button style="orange" label="Magnify pick" icon="ZoomConfirm" bind="mouseMoveMagPick" row="2" col="3" command="toggleMouseMoveMagPick"/>
-    <Button style="orange" label="Move+L" icon="mouseLeftClickAtGaze" bind="mouseLeftClickAtGaze" row="2" col="4" mouseLeftClickAtGaze=""/>
-    <Button style="orange" label="Move+M" icon="mouseMiddleClickAtGaze" bind="mouseMiddleClickAtGaze" row="2" col="5" mouseMiddleClickAtGaze=""/>
-    <Button style="orange" label="Move+R" icon="mouseRightClickAtGaze" bind="mouseRightClickAtGaze" row="2" col="6" mouseRightClickAtGaze=""/>
-    <Button style="purple" label="ComboMouse" icon="comboMouse" bind="comboMouse" row="2" col="7" command="toggleComboMouse"/>
-    <Button style="purple" label="Left drag" icon="mouseLeftDrag" bind="mouseLeftDrag" row="2" col="8" command="mouseLeftDrag"/>
-    <Button id="main" style="indigo" label="Close" icon="AlignBottom" row="2" col="9" closePage="true"/>
-  </Grid>
+  <Column id="board" rows="3" desktopMode="true" anchor="Bottom" offset="0,0" size="A_ScreenHeight,0.28" gap="8" padding="8">
+    <Row columns="10" gap="8" columnWidths="*,*,*,*,*,*,*,*,*,*">
+      <Button style="teal" label="Step 40 px" icon="LookToScrollSpeedMedium" command="cycleMouseMoveAmount"/>
+      <Button style="teal" label="Up" icon="ArrowPointingToTop" mouseMoveByDirection="n"/>
+      <Button style="teal" label="Move to…" icon="mouseMove" bind="mouseMoveToGaze" mouseMoveToGaze=""/>
+      <Button style="green" label="L×2" icon="mouseLeftClick" mouseLeftClick="double"/>
+      <Button style="green" label="Left" icon="mouseLeftClick" mouseLeftClick=""/>
+      <Button style="green" label="Middle" icon="mouseMiddleClick" mouseMiddleClick=""/>
+      <Button style="green" label="Right" icon="mouseRightClick" mouseRightClick=""/>
+      <Button style="blue" label="Scroll ×3" icon="LookToScrollSpeedMedium" command="cycleMouseScrollAmount"/>
+      <Button style="blue" icon="ScrollUp" command="mouseScrollUp"/>
+      <Button style="blue" icon="lookToScroll" bind="lookToScroll" id="lts" command="toggleLookToScroll"/>
+    </Row>
+    <Row columns="10" gap="8" columnWidths="*,*,*,*,*,*,*,*,*,*">
+      <Button style="teal" label="Left" icon="ArrowPointingToLeft" mouseMoveByDirection="w"/>
+      <Button style="teal" label="Down" icon="ArrowPointingToBottom" mouseMoveByDirection="s"/>
+      <Button style="teal" label="Right" icon="ArrowPointingToRight" mouseMoveByDirection="e"/>
+      <Button style="pink" label="Gaze click loop" icon="LoopingAction" bind="mouseMoveToGazeClickLoop" command="mouseMoveToGazeClickLoop"/>
+      <Button style="red" label="L Hold" icon="mouseLeftDrag" bind="mouse.leftHold" mouseLeftClick="toggle"/>
+      <Button style="red" label="M Hold" icon="mouseMiddleDrag" bind="mouse.middleHold" mouseMiddleClick="toggle"/>
+      <Button style="red" label="R Hold" icon="mouseRightDrag" bind="mouse.rightHold" mouseRightClick="toggle"/>
+      <Button style="blue" icon="ScrollLeft" command="mouseScrollLeft"/>
+      <Button style="blue" icon="ScrollDown" command="mouseScrollDown"/>
+      <Button style="blue" icon="ScrollRight" command="mouseScrollRight"/>
+    </Row>
+    <Row columns="10" gap="8" columnWidths="*,*,*,*,*,*,*,*,*,*">
+      <Button style="yellow" label="Show gaze" icon="Eye" bind="gazeReticle" command="toggleGazeReticle"/>
+      <Button id="magnifier" style="yellow" label="Gaze Magnifier" icon="MagnifyTool" bind="magnifier" command="toggleMagnifier"/>
+      <Button style="yellow" label="Gaze mouse" icon="MouseMagneticCursor" bind="gazeMouseFollow" command="toggleGazeMouseFollow"/>
+      <Button style="orange" label="Magnify pick" icon="ZoomConfirm" bind="mouseMoveMagPick" command="toggleMouseMoveMagPick"/>
+      <Button style="orange" label="Move+L" icon="mouseLeftClickAtGaze" bind="mouseLeftClickAtGaze" mouseLeftClickAtGaze=""/>
+      <Button style="orange" label="Move+M" icon="mouseMiddleClickAtGaze" bind="mouseMiddleClickAtGaze" mouseMiddleClickAtGaze=""/>
+      <Button style="orange" label="Move+R" icon="mouseRightClickAtGaze" bind="mouseRightClickAtGaze" mouseRightClickAtGaze=""/>
+      <Button style="purple" label="ComboMouse" icon="comboMouse" bind="comboMouse" command="toggleComboMouse"/>
+      <Button style="purple" label="Left drag" icon="mouseLeftDrag" bind="mouseLeftDrag" command="mouseLeftDrag"/>
+      <Button id="main" style="indigo" label="Close" icon="AlignBottom" closePage="true"/>
+    </Row>
+  </Column>
 </Page>

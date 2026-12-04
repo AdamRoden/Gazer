@@ -183,7 +183,7 @@ A Grid is a placed rectangle of rows and columns. `SubGrid` occupies a parent ce
 | `drawerMotion` | Scale animation when shown/hidden as the master drawer |
 | `shell` | Always-on-top layer (dock chrome). Cells inherit shell from their grid. |
 | `autoClose` | Idle-close this grid |
-| `layers` | Comma-separated layer membership (`1,2`). Default `1`. Visible when any listed layer is in the page's current `showLayers`. Nested subgrids are skipped when the parent is off-layer, so a parent that hosts children on several layers should list all of them (`layers="1,2"`). |
+| `layers` | Comma-separated layer membership (`1,2`). Top-level default `1`. Nested grids that omit `layers` inherit the parent. Visible when any listed layer is in the page's current `showLayers`. Nested subgrids are skipped when the parent is off-layer, so a parent that hosts children on several layers should list all of them (`layers="1,2"`). A nested face that should stay on layer 1 while siblings use other layers must write `layers="1"` (omitting it inherits the parent). |
 | `style`, `dwell` | Named style/dwell ids, plus inline chrome/dwell attrs |
 | `src` | Catalog page id. This grid is a slot: the named grid from that page is laid out in this cell span (nested placement; the fragment's `anchor` / `offset` / `size` / `desktopMode` are ignored). A `src` grid cannot have `Cell` or `SubGrid` children. |
 | `grid` | With `src`: grid id inside that page (`grid="board"`). Empty = the fragment's first top-level grid. |
@@ -329,7 +329,7 @@ Screen-anchored chip (dock Main/Sleep, keyboard edge keys). Same leaf fields as 
 
 Each grid/zone lists membership (`layers="1,2"`). The page has a visible set (`showLayers` on open, then `ShowLayers` actions).
 
-An item is visible if **any** of its layers is in the visible set. Default both sides: `1`.
+An item is visible if **any** of its layers is in the visible set. Top-level default: `1`. Nested grids that omit `layers` inherit the parent. The writer omits a nested `layers` attribute when it matches the parent, and always writes it when they differ — including `layers="1"` inside a multi-layer parent.
 
 Typical master page:
 
@@ -341,7 +341,7 @@ Typical master page:
 
 Keyboard symbol boards are extra layers on the **same** page (`ShowLayers` `1` ↔ `2`), not extra `OpenPage`s. Caps uses `command="leftShift"` with `bind="mod.shift"`, not a second letter layer.
 
-A parent grid that hosts children on several layers must list all of them so the parent is not skipped:
+A parent grid that hosts children on several layers must list all of them so the parent is not skipped. Nested Rows and Columns inside that parent inherit those layers. Overlapping faces that should stay on layer 1 must author `layers="1"`:
 
 ```xml
 <Grid id="vert1" layers="1,2">

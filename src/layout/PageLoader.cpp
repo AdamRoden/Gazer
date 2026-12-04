@@ -211,10 +211,11 @@ bool applyCommonContent(const QXmlStreamAttributes& a, QString& label, QString& 
 }
 
 bool parseLayersAttr(const QXmlStreamAttributes& a, QVector<int>& dest, QString* error,
-                     const QString& attrName = QStringLiteral("layers"))
+                     const QString& attrName = QStringLiteral("layers"),
+                     const QVector<int>& omitted = defaultLayers())
 {
     if (!a.hasAttribute(attrName)) {
-        dest = defaultLayers();
+        dest = omitted;
         return true;
     }
     const QString raw = a.value(attrName).toString().trimmed();
@@ -474,7 +475,8 @@ bool readCell(QXmlStreamReader& xml, PageCell& cell, FlowHint& hint, QString* er
     return true;
 }
 
-bool readGrid(QXmlStreamReader& xml, PageGrid& grid, bool nested, FlowHint* placed, QString* error);
+bool readGrid(QXmlStreamReader& xml, PageGrid& grid, bool nested, FlowHint* placed, QString* error,
+              const QVector<int>& parentLayers = defaultLayers());
 
 void applyPlacement(const QXmlStreamAttributes& a, bool& desktopMode, PageAnchor& anchor,
                     PageDimPair& offset, PageDimPair& size, QString* error)
@@ -515,7 +517,8 @@ void applyPlacement(const QXmlStreamAttributes& a, bool& desktopMode, PageAnchor
     }
 }
 
-bool readGrid(QXmlStreamReader& xml, PageGrid& grid, bool nested, FlowHint* placed, QString* error)
+bool readGrid(QXmlStreamReader& xml, PageGrid& grid, bool nested, FlowHint* placed, QString* error,
+              const QVector<int>& parentLayers)
 {
     const QString endName = xml.name().toString();
     grid.flow = pageFlowFromElement(endName);
@@ -600,7 +603,8 @@ bool readGrid(QXmlStreamReader& xml, PageGrid& grid, bool nested, FlowHint* plac
         || !takeBool(QStringLiteral("scroll"), &grid.scroll)) {
         return false;
     }
-    if (!parseLayersAttr(a, grid.layers, error)) {
+    if (!parseLayersAttr(a, grid.layers, error, QStringLiteral("layers"),
+                         nested ? parentLayers : defaultLayers())) {
         return false;
     }
     if (!takeBool(QStringLiteral("shell"), &grid.shell)) {
@@ -721,7 +725,7 @@ bool readGrid(QXmlStreamReader& xml, PageGrid& grid, bool nested, FlowHint* plac
         } else if (isFlowElement(name)) {
             PageGrid sub;
             FlowHint hint;
-            if (!readGrid(xml, sub, true, &hint, error)) {
+            if (!readGrid(xml, sub, true, &hint, error, grid.layers)) {
                 return false;
             }
             placeChild(sub.row, sub.col, sub.rowSpan, sub.colSpan, hint);

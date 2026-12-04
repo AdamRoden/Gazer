@@ -242,7 +242,8 @@ bool flowIndexesFit(const PageGrid& grid)
     return true;
 }
 
-void writeGrid(QXmlStreamWriter& xml, const PageGrid& grid, bool omitIndex)
+void writeGrid(QXmlStreamWriter& xml, const PageGrid& grid, bool omitIndex,
+               const QVector<int>* parentLayers = nullptr)
 {
     xml.writeStartElement(pageFlowElement(grid.flow));
     if (grid.authoredId) {
@@ -281,7 +282,13 @@ void writeGrid(QXmlStreamWriter& xml, const PageGrid& grid, bool omitIndex)
     attrBool(xml, QStringLiteral("drawerMotion"), grid.drawerMotion, false);
     attrBool(xml, QStringLiteral("autoClose"), grid.autoClose, false);
     attrBool(xml, QStringLiteral("scroll"), grid.scroll, false);
-    attrLayers(xml, QStringLiteral("layers"), grid.layers);
+    if (parentLayers) {
+        if (*parentLayers != grid.layers) {
+            xml.writeAttribute(QStringLiteral("layers"), layerListCsv(grid.layers));
+        }
+    } else {
+        attrLayers(xml, QStringLiteral("layers"), grid.layers);
+    }
     attrBool(xml, QStringLiteral("shell"), grid.shell, false);
     attr(xml, QStringLiteral("style"), grid.styleId);
     attr(xml, QStringLiteral("dwell"), grid.dwellId);
@@ -303,7 +310,7 @@ void writeGrid(QXmlStreamWriter& xml, const PageGrid& grid, bool omitIndex)
         xml.writeEndElement();
     }
     for (const PageGrid& sub : grid.subGrids) {
-        writeGrid(xml, sub, omitChildIndex);
+        writeGrid(xml, sub, omitChildIndex, &grid.layers);
     }
     xml.writeEndElement();
 }

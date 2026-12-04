@@ -111,7 +111,7 @@ Pairs (`offset`, `size`) are `x,y`. Commas inside parentheses do not split the p
 
 ## Layers
 
-Each grid/zone lists membership (`layers="1,2"`). The page has a visible set (`showLayers` on open, then `ShowLayers` actions). An item is visible if **any** of its layers is in the visible set. Default both sides: `1`.
+Each grid/zone lists membership (`layers="1,2"`). The page has a visible set (`showLayers` on open, then `ShowLayers` actions). An item is visible if **any** of its layers is in the visible set. Top-level default is `1`. Nested grids that omit `layers` inherit the parent. A nested face that should stay on layer 1 while siblings use other layers must write `layers="1"`.
 
 Typical master page: layer 1 = dock chips, 2 = drawer, 3 = quit confirm. Keyboard shift/symbol boards are extra layers on the **same** page, not extra `OpenPage`s.
 
