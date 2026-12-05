@@ -192,11 +192,16 @@ MouseLeftDrag::MouseLeftDrag(QObject* parent)
     m_invalidGrace.graceMs = 220;
     m_dwell.setDwellMs(m_dwellMs * kDragFinishDwellScale);
     m_overlay = std::make_unique<Overlay>();
+    m_glide.setInterval(16);
+    m_glide.setTimerType(Qt::PreciseTimer);
+    connect(&m_glide, &QTimer::timeout, this, &MouseLeftDrag::tickGlide);
 }
 
 MouseLeftDrag::~MouseLeftDrag()
 {
     blockSignals(true);
+    m_glide.stop();
+    m_pendingEnd.reset();
     if (m_phase != Phase::Idle) {
         finish(true);
     }
@@ -237,6 +242,71 @@ bool MouseLeftDrag::containsChoice(const GazePoint& point) const
     return hitDragFan(m_fan, QPointF(point.x, point.y)) >= 0;
 }
 
+void MouseLeftDrag::setPendingEnd(QPoint value, bool relative)
+{
+    m_pendingEnd = value;
+    m_pendingRelative = relative;
+}
+
+void MouseLeftDrag::clearPendingEnd()
+{
+    m_pendingEnd.reset();
+    m_pendingRelative = false;
+}
+
+bool MouseLeftDrag::releasePendingEnd(QPoint press)
+{
+    if (!m_pendingEnd || m_phase == Phase::Idle) {
+        m_pendingEnd.reset();
+        return false;
+    }
+    const QPoint end = m_pendingRelative ? press + *m_pendingEnd : *m_pendingEnd;
+    m_pendingEnd.reset();
+    m_pendingRelative = false;
+    m_end = end;
+    m_glideFrom = QPointF(press);
+    m_glideTo = QPointF(end);
+    m_glideT = 0.0;
+    m_tip = m_glideFrom;
+    m_phase = Phase::Glide;
+    m_lastSampleMs = m_clock.elapsed();
+    fitOverlay();
+    syncOverlay();
+    m_glide.start();
+    GAZER_INFO << "MouseLeftDrag glide" << press << "to" << end;
+    return true;
+}
+
+void MouseLeftDrag::tickGlide()
+{
+    if (m_phase != Phase::Glide) {
+        m_glide.stop();
+        return;
+    }
+    if (m_paused) {
+        m_lastSampleMs = -1;
+        return;
+    }
+    const qint64 now = m_clock.elapsed();
+    const double dtSec = m_lastSampleMs < 0
+                             ? 0.016
+                             : qBound(0.004, (now - m_lastSampleMs) / 1000.0, 0.08);
+    m_lastSampleMs = now;
+    m_glideT = qMin(1.0, m_glideT + dtSec * 1000.0 / double(kDragToGlideMs));
+    const double e = m_glideT * m_glideT * (3.0 - 2.0 * m_glideT);
+    m_tip = m_glideFrom + (m_glideTo - m_glideFrom) * e;
+    const QPoint cursor(qRound(m_tip.x()), qRound(m_tip.y()));
+    QString err;
+    (void)MouseInjector::moveTo(cursor.x(), cursor.y(), &err);
+    syncOverlay();
+    if (m_glideT < 1.0) {
+        return;
+    }
+    m_glide.stop();
+    m_end = cursor;
+    finish(false);
+}
+
 bool MouseLeftDrag::begin(const QPoint& press, QString* error)
 {
     if (m_phase != Phase::Idle) {
@@ -271,6 +341,7 @@ bool MouseLeftDrag::begin(const QPoint& press, QString* error)
 
 void MouseLeftDrag::cancel()
 {
+    m_pendingEnd.reset();
     finish(true);
 }
 
@@ -279,6 +350,8 @@ void MouseLeftDrag::finish(bool moveBack)
     if (m_phase == Phase::Idle) {
         return;
     }
+    m_glide.stop();
+    m_glideT = 0.0;
     const QPoint target = moveBack ? m_start : m_end;
     m_phase = Phase::Idle;
     m_gateButtons = false;
@@ -359,7 +432,7 @@ void MouseLeftDrag::syncOverlay()
 
 void MouseLeftDrag::onGaze(const GazePoint& point)
 {
-    if (m_phase == Phase::Idle || m_paused) {
+    if (m_phase == Phase::Idle || m_phase == Phase::Glide || m_paused) {
         return;
     }
     const qint64 now = m_clock.elapsed();

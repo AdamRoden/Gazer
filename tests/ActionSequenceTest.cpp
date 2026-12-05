@@ -41,6 +41,16 @@ void ActionSequenceTest::waitKind()
     PageAction click;
     click.type = PageActionType::Click;
     QCOMPARE(actionWaitKind(click), ActionWait::None);
+
+    PageAction dragGaze;
+    dragGaze.type = PageActionType::LeftDrag;
+    dragGaze.moveMode = PageMoveMode::Gaze;
+    QCOMPARE(actionWaitKind(dragGaze), ActionWait::None);
+
+    PageAction dragPoint;
+    dragPoint.type = PageActionType::LeftDrag;
+    dragPoint.moveMode = PageMoveMode::Absolute;
+    QCOMPARE(actionWaitKind(dragPoint), ActionWait::None);
 }
 
 void ActionSequenceTest::popBatchesShowLayers()

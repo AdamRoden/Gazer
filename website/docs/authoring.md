@@ -79,6 +79,8 @@ When dwell **ends** (look away or at another cell, after blink grace), the host 
 | `MouseLeftClickAtGaze` (also Middle / Right) | same zoom tokens | Arm dwell-move, then one click. |
 | `MouseMoveByDirection` | `n`/`s`/`e`/`w`/`ne`/`nw`/`se`/`sw`[, px] | Nudge now. Omitted amount uses the mouse-assist step. |
 | `MouseMoveToPoint` | `[relative,]x,y` | Warp (or relative-move) now. Dim tokens allowed. |
+| `LeftDragFrom` | `gaze` / `[relative,]x,y` / empty | Left drag from gaze (like `mouseLeftDrag`), a point, or the current cursor. |
+| `LeftDragTo` | `gaze` / `[relative,]x,y` / empty | Gaze-place the press, then end at gaze, a point, or the cursor (snapshotted at fire). |
 | `OpenPage` | `targetId[, true]` | Attach that catalog page. `true` saves a breadcrumb for **GoBack**. |
 | `TogglePage` | `targetId[, true]` | Open if that id is closed; close if it is already attached. |
 | `HostPage` | `fragmentId` or `hostId, fragmentId` | Swap a `src` slot on the source page, or the stack page that embeds it. Two ids name the host. Settings swaps Dwell, Pointer, Gaze, Head, Speak, Theme, and Setup this way. |
@@ -96,7 +98,7 @@ Full options (keys, zoom tokens, inbound `--action`, composer capture, editor fi
 
 ## Dimensions
 
-Used by `offset`, `size`, `dwellOffset`, `dwellSize`, grid tracks, and `MouseMoveToPoint`.
+Used by `offset`, `size`, `dwellOffset`, `dwellSize`, grid tracks, `MouseMoveToPoint`, `LeftDragFrom`, and `LeftDragTo`.
 
 | Token | Meaning | Example |
 |-------|---------|---------|

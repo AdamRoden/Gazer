@@ -255,6 +255,41 @@ bool parseMovePoint(const QString& value, PageAction& out, QString* error)
     return noExtra(parts, i + 2, error);
 }
 
+bool parseLeftDragFrom(const QString& value, PageAction& out, QString* error)
+{
+    Q_UNUSED(error);
+    out.type = PageActionType::LeftDrag;
+    out.dragTo = false;
+    const QString s = value.trimmed();
+    if (s.isEmpty()) {
+        out.moveMode = PageMoveMode::Absolute;
+        return true;
+    }
+    if (s.compare(QLatin1String("gaze"), Qt::CaseInsensitive) == 0) {
+        out.moveMode = PageMoveMode::Gaze;
+        return true;
+    }
+    PageAction point;
+    QString parseErr;
+    if (parseMovePoint(s, point, &parseErr) && point.moveX.isSet() && point.moveY.isSet()) {
+        out.moveMode = point.moveMode;
+        out.moveX = point.moveX;
+        out.moveY = point.moveY;
+        return true;
+    }
+    out.moveMode = PageMoveMode::Absolute;
+    return true;
+}
+
+bool parseLeftDragTo(const QString& value, PageAction& out, QString* error)
+{
+    if (!parseLeftDragFrom(value, out, error)) {
+        return false;
+    }
+    out.dragTo = true;
+    return true;
+}
+
 bool parseSendValue(const QString& raw, PageAction& out, QString* error)
 {
     out.type = PageActionType::Send;

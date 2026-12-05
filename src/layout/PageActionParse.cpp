@@ -28,6 +28,8 @@ using pageaction::parseLegacyMoveAndClick;
 using pageaction::parseLegacyPageParts;
 using pageaction::parseMoveDir;
 using pageaction::parseMovePoint;
+using pageaction::parseLeftDragFrom;
+using pageaction::parseLeftDragTo;
 using pageaction::parseNavValue;
 using pageaction::parseHostPageValue;
 using pageaction::parseLayersValue;
@@ -82,6 +84,16 @@ bool matchPoint(const PageAction& a, const ActionName&)
     return a.moveMode == PageMoveMode::Absolute || a.moveMode == PageMoveMode::Relative;
 }
 
+bool matchLeftDragFrom(const PageAction& a, const ActionName&)
+{
+    return !a.dragTo;
+}
+
+bool matchLeftDragTo(const PageAction& a, const ActionName&)
+{
+    return a.dragTo;
+}
+
 bool matchNavScope(const PageAction& a, const ActionName& n)
 {
     return a.targetScope == n.scope;
@@ -119,6 +131,10 @@ const ActionName kNames[] = {
      parseGazeMove, matchGaze},
     {"mouseMoveToPoint", "MouseMoveToPoint", PageActionType::Move, PageVerb::Open, nullptr, true,
      parseMovePoint, matchPoint},
+    {"leftDragFrom", "LeftDragFrom", PageActionType::LeftDrag, PageVerb::Open, nullptr, true,
+     parseLeftDragFrom, matchLeftDragFrom},
+    {"leftDragTo", "LeftDragTo", PageActionType::LeftDrag, PageVerb::Open, nullptr, true,
+     parseLeftDragTo, matchLeftDragTo},
     {"click", "Click", PageActionType::Click, PageVerb::Open, nullptr, false, parseLegacyClick},
     {"move", "Move", PageActionType::Move, PageVerb::Open, nullptr, false, parseLegacyMove},
     {"moveAndClick", "MoveAndClick", PageActionType::MoveAndClick, PageVerb::Open, nullptr, false,
@@ -394,6 +410,19 @@ QString pageActionValueText(const PageAction& a)
     }
     case PageActionType::MoveAndClick:
         return zoomSpecText(a);
+    case PageActionType::LeftDrag: {
+        if (a.moveMode == PageMoveMode::Gaze) {
+            return QStringLiteral("gaze");
+        }
+        if (a.moveMode == PageMoveMode::Relative) {
+            return csvJoin({QStringLiteral("relative"), PageDimParse::token(a.moveX),
+                            PageDimParse::token(a.moveY)});
+        }
+        if (a.moveMode == PageMoveMode::Absolute && a.moveX.isSet() && a.moveY.isSet()) {
+            return csvJoin({PageDimParse::token(a.moveX), PageDimParse::token(a.moveY)});
+        }
+        return {};
+    }
     case PageActionType::Command:
         return a.command;
     case PageActionType::Nav: {

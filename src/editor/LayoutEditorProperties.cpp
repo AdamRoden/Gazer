@@ -390,6 +390,7 @@ LayoutEditorProperties::Shape LayoutEditorProperties::currentShape() const
             s.actionVerb = a.verb;
             s.zoomMode = a.zoomMode;
             s.moveMode = a.moveMode;
+            s.dragTo = a.dragTo;
         }
     }
     return s;

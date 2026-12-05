@@ -1,5 +1,7 @@
 #include "layout/PageDim.h"
 
+#include <QPoint>
+#include <QRect>
 #include <QStringList>
 #include <QtGlobal>
 
@@ -709,6 +711,26 @@ QString tokenList(const QVector<PageTrackSize>& tracks)
         parts.push_back(token(t));
     }
     return parts.join(QLatin1Char(','));
+}
+
+bool resolveMoveCoords(const PageDim& x, const PageDim& y, bool relative, const QRect& desk,
+                       const QRect& screen, QPoint* out)
+{
+    if (!out || !x.isSet() || !y.isSet()) {
+        return false;
+    }
+    int px = qRound(x.resolve(desk.width(), desk.height(), screen.width(), screen.height()));
+    int py = qRound(y.resolve(desk.height(), desk.height(), screen.width(), screen.height()));
+    if (!relative) {
+        if (x.unit != PageDim::Unit::Pixels) {
+            px += desk.x();
+        }
+        if (y.unit != PageDim::Unit::Pixels) {
+            py += desk.y();
+        }
+    }
+    *out = QPoint(px, py);
+    return true;
 }
 
 QPoint anchorDelta(PageAnchor a, int amount)

@@ -13,12 +13,15 @@
 #include "assist/MouseAssistState.h"
 #include "assist/MouseDwellMove.h"
 #include "assist/MouseLeftDrag.h"
+#include "input/MouseInjector.h"
+#include "layout/PageDim.h"
 #include "layout/PageSession.h"
 #include "ui/MagnifierOverlay.h"
 #include "utils/Log.h"
+#include "utils/ScreenGrab.h"
 
+#include <QCursor>
 #include <QPoint>
-#include <QRect>
 #include <utility>
 
 namespace gazer {
@@ -59,6 +62,106 @@ PageDispatchFn wrapPageAimGate(PageSession* pages, MouseDwellMove* mouseDwell,
             pages->clearAimActivator();
         }
     };
+}
+
+namespace {
+
+bool resolveActionPoint(const PageAction& a, QPoint* pos)
+{
+    return PageDimParse::resolveMoveCoords(a.moveX, a.moveY, a.moveMode == PageMoveMode::Relative,
+                                           virtualDesktop(), overlayScreenGeometry(), pos);
+}
+
+bool warpToActionPoint(const PageAction& a, QPoint* pos, QString* error)
+{
+    QPoint p;
+    if (!resolveActionPoint(a, &p)) {
+        return false;
+    }
+    if (a.moveMode == PageMoveMode::Relative) {
+        if (!MouseInjector::moveBy(p.x(), p.y(), error)) {
+            return false;
+        }
+        *pos = QCursor::pos();
+        return true;
+    }
+    if (!MouseInjector::moveTo(p.x(), p.y(), error)) {
+        return false;
+    }
+    *pos = p;
+    return true;
+}
+
+void setPendingFromAction(MouseLeftDrag* leftDrag, const PageAction& a)
+{
+    QPoint p;
+    if (a.moveX.isSet() && a.moveY.isSet() && resolveActionPoint(a, &p)) {
+        leftDrag->setPendingEnd(p, a.moveMode == PageMoveMode::Relative);
+        return;
+    }
+    leftDrag->setPendingEnd(QCursor::pos(), false);
+}
+
+} // namespace
+
+bool applyLeftDrag(MouseDwellMove* mouseDwell, MouseLeftDrag* leftDrag, const PageAction& a,
+                   const std::function<void()>& refresh,
+                   const std::function<void(const QString&)>& notify, QString* error)
+{
+    if (!mouseDwell || !leftDrag) {
+        if (error) {
+            *error = QStringLiteral("Left drag unavailable");
+        }
+        return false;
+    }
+    auto say = [&](const QString& msg) {
+        if (notify) {
+            notify(msg);
+        }
+    };
+    auto redraw = [&] {
+        if (refresh) {
+            refresh();
+        }
+    };
+    if (leftDrag->isActive()) {
+        leftDrag->cancel();
+        say(QStringLiteral("Left drag cancelled"));
+        redraw();
+        return true;
+    }
+    if (mouseDwell->isLeftDragPlace()) {
+        mouseDwell->setArmed(false);
+        leftDrag->clearPendingEnd();
+        say(QStringLiteral("Left drag cancelled"));
+        redraw();
+        return true;
+    }
+    leftDrag->clearPendingEnd();
+
+    const bool gazeStart = a.dragTo || a.moveMode == PageMoveMode::Gaze;
+    const bool gazeEnd = !a.dragTo || a.moveMode == PageMoveMode::Gaze;
+    if (!gazeEnd) {
+        setPendingFromAction(leftDrag, a);
+    }
+    if (gazeStart) {
+        mouseDwell->setArmed(true, MouseDwellMove::ArmPurpose::CursorMoveLeftDrag);
+        say(gazeEnd ? QStringLiteral("Left drag — dwell to press")
+                    : QStringLiteral("Left drag — dwell to press, then drag to the end"));
+        redraw();
+        return true;
+    }
+    QPoint pos = QCursor::pos();
+    QString moveErr;
+    if (a.moveX.isSet() && a.moveY.isSet() && !warpToActionPoint(a, &pos, &moveErr)) {
+        pos = QCursor::pos();
+    }
+    if (!leftDrag->begin(pos, error)) {
+        return false;
+    }
+    say(QStringLiteral("Left drag — dwell at the end"));
+    redraw();
+    return true;
 }
 
 void registerAssistCommands(AssistCommandContext& ctx)
@@ -441,26 +544,29 @@ void registerAssistCommands(AssistCommandContext& ctx)
         QStringLiteral("Middle click at gaze OFF"));
     commands->registerBuiltin(QStringLiteral("mouseLeftClickAtGaze"), leftAtGaze);
     commands->registerBuiltin(QStringLiteral("mouseLeftDrag"),
-                              [mouseDwell, leftDrag, refresh, notify](QString*) {
-                                  if (!mouseDwell || !leftDrag) {
-                                      return false;
-                                  }
-                                  if (leftDrag->isActive()) {
-                                      leftDrag->cancel();
-                                      notify(QStringLiteral("Left drag cancelled"));
-                                      refresh();
-                                      return true;
-                                  }
-                                  if (mouseDwell->isLeftDragPlace()) {
-                                      mouseDwell->setArmed(false);
-                                      notify(QStringLiteral("Left drag cancelled"));
-                                      refresh();
-                                      return true;
-                                  }
-                                  mouseDwell->setArmed(true, ArmPurpose::CursorMoveLeftDrag);
-                                  notify(QStringLiteral("Left drag — dwell to press"));
-                                  refresh();
-                                  return true;
+                              [mouseDwell, leftDrag, refresh, notify](QString* err) {
+                                  PageAction a;
+                                  a.type = PageActionType::LeftDrag;
+                                  a.moveMode = PageMoveMode::Gaze;
+                                  return applyLeftDrag(mouseDwell, leftDrag, a, refresh, notify,
+                                                       err);
+                              });
+    commands->registerBuiltin(QStringLiteral("leftDragFrom"),
+                              [mouseDwell, leftDrag, refresh, notify](QString* err) {
+                                  PageAction a;
+                                  a.type = PageActionType::LeftDrag;
+                                  a.moveMode = PageMoveMode::Absolute;
+                                  return applyLeftDrag(mouseDwell, leftDrag, a, refresh, notify,
+                                                       err);
+                              });
+    commands->registerBuiltin(QStringLiteral("leftDragTo"),
+                              [mouseDwell, leftDrag, refresh, notify](QString* err) {
+                                  PageAction a;
+                                  a.type = PageActionType::LeftDrag;
+                                  a.dragTo = true;
+                                  a.moveMode = PageMoveMode::Absolute;
+                                  return applyLeftDrag(mouseDwell, leftDrag, a, refresh, notify,
+                                                       err);
                               });
     if (leftDrag) {
         QObject::connect(leftDrag, &MouseLeftDrag::activeChanged, session, [session](bool on) {
@@ -477,7 +583,11 @@ void registerAssistCommands(AssistCommandContext& ctx)
                                  notify(err.isEmpty() ? QStringLiteral("Left drag failed") : err);
                                  return;
                              }
-                             notify(QStringLiteral("Left drag — dwell at the end"));
+                             if (leftDrag->releasePendingEnd(pos)) {
+                                 notify(QStringLiteral("Left drag — dragging to the end"));
+                             } else {
+                                 notify(QStringLiteral("Left drag — dwell at the end"));
+                             }
                          });
     }
     commands->registerBuiltin(QStringLiteral("mouseRightClickAtGaze"), rightAtGaze);

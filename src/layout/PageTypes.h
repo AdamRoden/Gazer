@@ -259,6 +259,7 @@ enum class PageActionType {
     Click,
     Move,
     MoveAndClick,
+    LeftDrag,
     Command,
     Nav,
     HostPage,
@@ -306,6 +307,8 @@ struct PageAction {
     PageMoveMode moveMode = PageMoveMode::Gaze;
     PageDim moveX;
     PageDim moveY;
+    /// LeftDrag: true = `LeftDragTo` (gaze start, this value is the end).
+    bool dragTo = false;
     PageAnchor moveDirection = PageAnchor::Top;
     /// -1 = use the mouse-assist step amount.
     int moveAmount = -1;
@@ -335,7 +338,8 @@ struct PageAction {
         || n.startsWith(QLatin1String("headPose.")) || n.startsWith(QLatin1String("lts."))
         || n.startsWith(QLatin1String("lookTo")) || n.startsWith(QLatin1String("gazer."))
         || n.startsWith(QLatin1String("toggle"))
-        || n.startsWith(QLatin1String("mouse")) || n.startsWith(QLatin1String("cycleMouse"))) {
+        || n.startsWith(QLatin1String("mouse")) || n.startsWith(QLatin1String("cycleMouse"))
+        || n.startsWith(QLatin1String("leftDrag"))) {
         return false;
     }
     static const QSet<QString> kChrome{

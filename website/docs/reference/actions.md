@@ -57,6 +57,8 @@ The page editor Action tab is the same catalog: **Type** chooses the element; th
 | `MouseLeftClickAtGaze` / `MouseMiddleClickAtGaze` / `MouseRightClickAtGaze` | zoom token | Arm dwell-move, then one click of that button |
 | `MouseMoveByDirection` | `n`/`s`/`e`/`w`/`ne`/`nw`/`se`/`sw`[, px] | Nudge the cursor now |
 | `MouseMoveToPoint` | `[relative,]x,y` | Warp (or relative-move) now |
+| `LeftDragFrom` / `leftDragFrom` | `gaze` / `[relative,]x,y` / empty | Start a left drag from gaze, a point, or the current cursor |
+| `LeftDragTo` / `leftDragTo` | `gaze` / `[relative,]x,y` / empty | Gaze-place the press, then end at gaze, a point, or the current cursor |
 | `OpenPage` | `targetId[, true]` | Attach a catalog page in front |
 | `TogglePage` | `targetId[, true]` | Attach if closed; close if that id is already attached |
 | `HostPage` | `fragmentId` or `hostId, fragmentId` | Swap a `src` slot (no second opaque board) |
@@ -276,6 +278,48 @@ Compass tokens are the same as grid anchors (`Top` = `n`, `BottomRight` = `se`, 
 <Cell label="Up" mouseMoveByDirection="n"/>
 <Cell label="Home" mouseMoveToPoint="0.5,0.5"/>
 ```
+
+Dwell: **standard**.
+
+### `LeftDragFrom`
+
+Starts the same left-button drag as `mouseLeftDrag` (press, dotted arrow, check / mouse-move / X). The value picks the **press point**.
+
+| `value` | What happens |
+|---------|----------------|
+| `gaze` | Same as the `mouseLeftDrag` command: arm dwell-move, then hold left at that place. |
+| `x,y` or `relative,x,y` | Warp (or relative-move) like [`MouseMoveToPoint`](#mousemovetopoint), then press. Same dim tokens. |
+| empty, omitted, or a value that does not parse as `gaze` or an x/y pair | Press at the **current** cursor. If an x/y pair is authored but the warp fails at runtime, the press also uses the current cursor. |
+
+```xml
+<Button label="Drag" leftDragFrom="gaze"/>
+<Button label="From center" leftDragFrom="0.5,0.5"/>
+<LeftDragFrom/>
+<LeftDragFrom value="relative,40,0"/>
+```
+
+The `leftDragFrom` command (no value) is the current-cursor form. A second fire while placing or dragging cancels.
+
+Dwell: **standard**.
+
+### `LeftDragTo`
+
+Gaze-places the **press** (same dwell-move as `mouseLeftDrag`). The value is the **release** point.
+
+| `value` | What happens |
+|---------|----------------|
+| `gaze` | After the press, aim with gaze (dotted arrow and check / mouse-move / X), same as `mouseLeftDrag`. |
+| `x,y` or `relative,x,y` | After the press, the dotted arrow and cursor glide to that point over 0.2 s (relative is from the press), then release. Same dim tokens as [`MouseMoveToPoint`](#mousemovetopoint). |
+| empty, omitted, or a value that does not parse as `gaze` or an x/y pair | Snapshot the cursor **when the action fires**, gaze-place the press, glide there over 0.2 s, and release. |
+
+```xml
+<Button label="To center" leftDragTo="0.5,0.5"/>
+<Button label="To pointer" leftDragTo=""/>
+<LeftDragTo value="gaze"/>
+<LeftDragTo value="relative,40,0"/>
+```
+
+The `leftDragTo` command (no value) is the snapshot-cursor form. A second fire while placing or dragging cancels.
 
 Dwell: **standard**.
 

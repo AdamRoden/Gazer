@@ -14,6 +14,8 @@ private slots:
     void parseXmlFragment();
     void parseAhkElement();
     void parseRunLineAndElement();
+    void parseLeftDragFrom();
+    void parseLeftDragTo();
     void parseClosePageBareName();
     void parseSpaceSeparated();
     void rejectUnknown();
@@ -103,6 +105,51 @@ void InboundActionsTest::parseRunLineAndElement()
     QCOMPARE(a[0].runKind, PageRunKind::Ahk);
     QCOMPARE(a[0].runFile, QStringLiteral("snap.ahk"));
     QVERIFY(a[0].runPersist);
+}
+
+void InboundActionsTest::parseLeftDragFrom()
+{
+    QVector<PageAction> a;
+    QString err;
+    QVERIFY2(parseInboundActions(QStringLiteral("leftDragFrom"), a, &err), qPrintable(err));
+    QCOMPARE(a.size(), 1);
+    QCOMPARE(a[0].type, PageActionType::LeftDrag);
+    QVERIFY(!a[0].dragTo);
+    QCOMPARE(a[0].moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a[0].moveX.isSet());
+    QVERIFY2(parseInboundActions(QStringLiteral("leftDragFrom=gaze"), a, &err), qPrintable(err));
+    QCOMPARE(a[0].moveMode, PageMoveMode::Gaze);
+    QVERIFY2(parseInboundActions(QStringLiteral("leftDragFrom=100,200"), a, &err), qPrintable(err));
+    QCOMPARE(a[0].moveMode, PageMoveMode::Absolute);
+    QCOMPARE(int(a[0].moveX.value), 100);
+    QCOMPARE(int(a[0].moveY.value), 200);
+    QVERIFY2(parseInboundActions(QStringLiteral("<LeftDragFrom value=\"relative,8,4\"/>"), a, &err),
+             qPrintable(err));
+    QCOMPARE(a[0].moveMode, PageMoveMode::Relative);
+    QCOMPARE(int(a[0].moveX.value), 8);
+    QCOMPARE(int(a[0].moveY.value), 4);
+}
+
+void InboundActionsTest::parseLeftDragTo()
+{
+    QVector<PageAction> a;
+    QString err;
+    QVERIFY2(parseInboundActions(QStringLiteral("leftDragTo"), a, &err), qPrintable(err));
+    QCOMPARE(a.size(), 1);
+    QCOMPARE(a[0].type, PageActionType::LeftDrag);
+    QVERIFY(a[0].dragTo);
+    QCOMPARE(a[0].moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a[0].moveX.isSet());
+    QVERIFY2(parseInboundActions(QStringLiteral("leftDragTo=gaze"), a, &err), qPrintable(err));
+    QVERIFY(a[0].dragTo);
+    QCOMPARE(a[0].moveMode, PageMoveMode::Gaze);
+    QVERIFY2(parseInboundActions(QStringLiteral("leftDragTo=100,200"), a, &err), qPrintable(err));
+    QVERIFY(a[0].dragTo);
+    QCOMPARE(a[0].moveMode, PageMoveMode::Absolute);
+    QVERIFY2(parseInboundActions(QStringLiteral("<LeftDragTo value=\"relative,8,4\"/>"), a, &err),
+             qPrintable(err));
+    QVERIFY(a[0].dragTo);
+    QCOMPARE(a[0].moveMode, PageMoveMode::Relative);
 }
 
 void InboundActionsTest::parseClosePageBareName()

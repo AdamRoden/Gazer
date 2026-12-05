@@ -9,6 +9,7 @@ class PageDimTest final : public QObject {
 
 private slots:
     void dimPixelsVsProportion();
+    void resolveMoveCoords();
     void dimFraction();
     void dimHeightRelative();
     void dimScreenExpression();
@@ -20,6 +21,26 @@ private slots:
     void trackListClampCsv();
     void starBandBeforeKeyboardRow();
 };
+
+void PageDimTest::resolveMoveCoords()
+{
+    const QRect desk(100, 50, 1920, 1080);
+    const QRect screen(0, 0, 1920, 1080);
+    QPoint p;
+    QVERIFY(PageDimParse::resolveMoveCoords(PageDim::pixels(10), PageDim::pixels(20), false, desk,
+                                            screen, &p));
+    QCOMPARE(p, QPoint(10, 20));
+    QVERIFY(PageDimParse::resolveMoveCoords(PageDim::pixels(4), PageDim::pixels(8), true, desk,
+                                            screen, &p));
+    QCOMPARE(p, QPoint(4, 8));
+    QVERIFY(PageDimParse::resolveMoveCoords(PageDim::proportion(0.5), PageDim::proportion(0.25),
+                                            false, desk, screen, &p));
+    QCOMPARE(p, QPoint(1060, 320));
+    QVERIFY(!PageDimParse::resolveMoveCoords({}, PageDim::pixels(1), false, desk, screen, &p));
+    QVERIFY(!PageDimParse::resolveMoveCoords(PageDim::pixels(1), {}, false, desk, screen, &p));
+    QVERIFY(!PageDimParse::resolveMoveCoords(PageDim::pixels(1), PageDim::pixels(1), false, desk,
+                                             screen, nullptr));
+}
 
 void PageDimTest::dimPixelsVsProportion()
 {

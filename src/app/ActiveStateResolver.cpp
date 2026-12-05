@@ -245,7 +245,8 @@ bool resolveActiveState(const ActiveStateContext& ctx, const QString& key)
             }
         }
     }
-    if (key == QLatin1String("mouseLeftDrag")) {
+    if (key == QLatin1String("mouseLeftDrag") || key == QLatin1String("leftDragFrom")
+        || key == QLatin1String("leftDragTo")) {
         if (ctx.mouseLeftDrag && ctx.mouseLeftDrag->isActive()) {
             return true;
         }

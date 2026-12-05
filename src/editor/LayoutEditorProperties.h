@@ -81,6 +81,7 @@ private:
         PageVerb actionVerb = PageVerb::Open;
         PageZoomMode zoomMode = PageZoomMode::Off;
         PageMoveMode moveMode = PageMoveMode::Gaze;
+        bool dragTo = false;
         bool operator==(const Shape&) const = default;
     };
     struct Page {

@@ -47,7 +47,7 @@ Child order is free inside a mesh. A `Row`, `Column`, or `Card` places children 
 
 ## Dimensions
 
-Used by `offset`, `size`, `dwellOffset`, `dwellSize`, grid tracks, and `MouseMoveToPoint`.
+Used by `offset`, `size`, `dwellOffset`, `dwellSize`, grid tracks, `MouseMoveToPoint`, `LeftDragFrom`, and `LeftDragTo`.
 
 | Token | Meaning | Example |
 |-------|---------|---------|
@@ -377,6 +377,12 @@ A cell or zone may have **one** action attribute (`send` and `shiftSend` may app
 <MouseMoveByDirection value="n"/>
 <MouseMoveByDirection value="se,40"/>
 <MouseMoveToPoint value="100,200"/>
+<LeftDragFrom value="gaze"/>
+<LeftDragFrom value="100,200"/>
+<LeftDragFrom/>
+<LeftDragTo value="gaze"/>
+<LeftDragTo value="100,200"/>
+<LeftDragTo/>
 <Command value="toggleLookToScroll"/>
 <OpenPage value="uw_qwerty, true"/>
 <HostPage value="main_settings_host, main_settings_dwell"/>
@@ -399,6 +405,8 @@ A cell or zone may have **one** action attribute (`send` and `shiftSend` may app
 | `MouseMoveToGaze` | same zoom tokens as click-at-gaze |
 | `MouseMoveByDirection` | `n`/`s`/`e`/`w`/`ne`/`nw`/`se`/`sw`[, amount px] — amount omitted uses the mouse-assist step |
 | `MouseMoveToPoint` | `x,y` screen coords (dim tokens allowed) |
+| `LeftDragFrom` | `gaze` (dwell-move, same as `mouseLeftDrag`); `[relative,]x,y` (warp like MouseMoveToPoint, then press); empty or unresolvable = current cursor |
+| `LeftDragTo` | Gaze-place the press. `gaze` aims the end; `[relative,]x,y` or empty (cursor at fire) glides the drag visual and cursor to that end over 0.2 s, then releases |
 | `Command` | builtin or mapping-profile name (`toggleLookToScroll`, `backspace`, `settings.dwell.fast`, `gamepad.a`, …). Exact builtin, then longest prefix, then `default.json`. Catalog: [website Commands](../website/docs/reference/commands.md) / [src/app/Commands.md](../src/app/Commands.md). |
 | `OpenPage` | `targetId[, true]` — `true` saves a breadcrumb of the current page state |
 | `HostPage` | `fragmentId` or `hostId, fragmentId` — set a `src` slot on the host (the source page, or the attached page that embeds the source). Two ids attach/reuse `hostId` and load `fragmentId` into its slot. Does not stack a second opaque page. |

@@ -384,6 +384,61 @@ void addActionFields(PropertyBinder& b, QFormLayout* form, const PageAction& act
             });
         }
     }
+    if (action.type == PageActionType::LeftDrag) {
+        QString start = QStringLiteral("cursor");
+        if (action.moveMode == PageMoveMode::Gaze) {
+            start = QStringLiteral("gaze");
+        } else if (action.moveX.isSet() && action.moveY.isSet()) {
+            start = QStringLiteral("point");
+        }
+        const bool to = action.dragTo;
+        b.note(form, to ? QStringLiteral("Gaze-place the press, then this end. gaze = aim like "
+                                        "mouseLeftDrag. point = warp then release (same x,y as "
+                                        "MouseMoveToPoint). cursor or empty = pointer at fire.")
+                        : QStringLiteral("gaze = dwell-move like mouseLeftDrag. point = warp then "
+                                        "press (same x,y as MouseMoveToPoint). cursor or empty = "
+                                        "current pointer."));
+        b.combo(form, to ? QStringLiteral("End") : QStringLiteral("Start"),
+                {QStringLiteral("gaze"), QStringLiteral("point"), QStringLiteral("cursor")}, start,
+                [apply, to](const QString& t) {
+                    apply(to ? QStringLiteral("Left drag end") : QStringLiteral("Left drag start"),
+                          [&](PageAction& a) {
+                              a.type = PageActionType::LeftDrag;
+                              a.dragTo = to;
+                              if (t == QLatin1String("gaze")) {
+                                  a.moveMode = PageMoveMode::Gaze;
+                                  a.moveX = {};
+                                  a.moveY = {};
+                              } else if (t == QLatin1String("point")) {
+                                  a.moveMode = PageMoveMode::Absolute;
+                                  if (!a.moveX.isSet()) {
+                                      a.moveX = PageDim::pixels(0);
+                                  }
+                                  if (!a.moveY.isSet()) {
+                                      a.moveY = PageDim::pixels(0);
+                                  }
+                              } else {
+                                  a.moveMode = PageMoveMode::Absolute;
+                                  a.moveX = {};
+                                  a.moveY = {};
+                              }
+                          });
+                });
+        if (action.moveX.isSet() && action.moveY.isSet()) {
+            b.check(form, QStringLiteral("Relative"), action.moveMode == PageMoveMode::Relative,
+                    [apply](bool on) {
+                        apply(QStringLiteral("Left drag relative"), [&](PageAction& a) {
+                            a.moveMode = on ? PageMoveMode::Relative : PageMoveMode::Absolute;
+                        });
+                    });
+            b.dim(form, QStringLiteral("X"), action.moveX, [apply](PageDim v) {
+                apply(QStringLiteral("Left drag X"), [&](PageAction& a) { a.moveX = v; });
+            });
+            b.dim(form, QStringLiteral("Y"), action.moveY, [apply](PageDim v) {
+                apply(QStringLiteral("Left drag Y"), [&](PageAction& a) { a.moveY = v; });
+            });
+        }
+    }
     if (action.type == PageActionType::Ahk) {
         b.text(form, QStringLiteral("AHK"), action.ahkSource, [apply](const QString& t) {
             apply(QStringLiteral("AHK"), [&](PageAction& a) {
@@ -458,6 +513,8 @@ QString friendlyCommandLabel(const QString& commandId)
         {QStringLiteral("mouseMiddleClickAtGaze"), QStringLiteral("Middle click at gaze")},
         {QStringLiteral("mouseMoveToGaze"), QStringLiteral("Dwell-move cursor")},
         {QStringLiteral("mouseLeftDrag"), QStringLiteral("Left drag")},
+        {QStringLiteral("leftDragFrom"), QStringLiteral("Left drag from")},
+        {QStringLiteral("leftDragTo"), QStringLiteral("Left drag to")},
         {QStringLiteral("mouseMoveToGazeClickLoop"), QStringLiteral("Gaze click loop")},
         {QStringLiteral("toggleMagnifier"), QStringLiteral("Magnifier")},
         {QStringLiteral("toggleLookToScroll"), QStringLiteral("Look to scroll")},

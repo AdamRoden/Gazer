@@ -35,6 +35,8 @@ bool parseGazeMove(const QString& value, PageAction& out, QString* error);
 bool parseGazeClick(const QString& value, PageAction& out, QString* error);
 bool parseMoveDir(const QString& value, PageAction& out, QString* error);
 bool parseMovePoint(const QString& value, PageAction& out, QString* error);
+bool parseLeftDragFrom(const QString& value, PageAction& out, QString* error);
+bool parseLeftDragTo(const QString& value, PageAction& out, QString* error);
 bool parseLegacyClick(const QString& value, PageAction& out, QString* error);
 bool parseLegacyMove(const QString& value, PageAction& out, QString* error);
 bool parseLegacyMoveAndClick(const QString& value, PageAction& out, QString* error);

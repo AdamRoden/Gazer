@@ -57,4 +57,13 @@ void gateAim(PageSession* pages, MouseDwellMove* mouseDwell, const QString& page
 PageDispatchFn wrapPageAimGate(PageSession* pages, MouseDwellMove* mouseDwell,
                                PageDispatchFn inner);
 
+/// Start or cancel a left drag. `LeftDragFrom` parameterizes the press (`gaze`,
+/// x/y, or current cursor); the end is aimed with gaze. `LeftDragTo` (`dragTo`)
+/// gaze-places the press and parameterizes the end the same way. A second call
+/// while placing or dragging cancels.
+[[nodiscard]] bool applyLeftDrag(MouseDwellMove* mouseDwell, MouseLeftDrag* leftDrag,
+                                 const PageAction& a, const std::function<void()>& refresh,
+                                 const std::function<void(const QString&)>& notify,
+                                 QString* error);
+
 } // namespace gazer

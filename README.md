@@ -118,6 +118,8 @@ A cell may have one action **attribute** (`send="q"`, and `shiftSend` may sit be
 | `MouseLeftClick` / Middle / Right | Click / double / down / up / toggle at the current cursor. |
 | `MouseMoveToGaze` / `Mouse*ClickAtGaze` | Arm `MouseDwellMove` (zoom: Settings / `0` / `N`). |
 | `MouseMoveByDirection` / `MouseMoveToPoint` | Nudge or warp now. |
+| `LeftDragFrom` | Left drag from `gaze`, an x/y point, or the current cursor. |
+| `LeftDragTo` | Gaze-place the press, then end at `gaze`, an x/y point, or the cursor. |
 | `OpenPage` / `TogglePage` / `ClosePage` / `CloseAllPages` / `CloseOtherPages` / `HostPage` / `GoBack` | `PageSession::applyNav`. Close All / Close Other also disable ComboMouse. |
 | `ShowLayers` | Replace the source page’s visible layer set (root if that page just closed). |
 | `Speak` | Windows SAPI canned utterance. |

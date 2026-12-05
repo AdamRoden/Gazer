@@ -20,6 +20,8 @@ private slots:
     void rejectTwoActionAttributes();
     void parseSpecificActionElements();
     void parseMoveVariants();
+    void parseLeftDragFrom();
+    void parseLeftDragTo();
     void parseOpenPageBreadcrumb();
     void parseHostPage();
     void rejectInvalidShowLayers();
@@ -367,6 +369,154 @@ void PageLoaderActionTest::parseMoveVariants()
     QCOMPARE(int(a.moveY.value), 200);
 }
 
+void PageLoaderActionTest::parseLeftDragFrom()
+{
+    PageAction a;
+    QString err;
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom/>"), a, &err), qPrintable(err));
+    QCOMPARE(a.type, PageActionType::LeftDrag);
+    QVERIFY(!a.dragTo);
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a.moveX.isSet());
+    QVERIFY(!a.moveY.isSet());
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"\"/>"), a, &err), qPrintable(err));
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a.moveX.isSet());
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"gaze\"/>"), a, &err), qPrintable(err));
+    QCOMPARE(a.type, PageActionType::LeftDrag);
+    QCOMPARE(a.moveMode, PageMoveMode::Gaze);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"GAZE\"/>"), a, &err), qPrintable(err));
+    QCOMPARE(a.moveMode, PageMoveMode::Gaze);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"100, 200\"/>"), a, &err),
+             qPrintable(err));
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QCOMPARE(int(a.moveX.value), 100);
+    QCOMPARE(int(a.moveY.value), 200);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"relative, 10, 20\"/>"), a, &err),
+             qPrintable(err));
+    QCOMPARE(a.moveMode, PageMoveMode::Relative);
+    QCOMPARE(int(a.moveX.value), 10);
+    QCOMPARE(int(a.moveY.value), 20);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"not-a-point\"/>"), a, &err),
+             qPrintable(err));
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a.moveX.isSet());
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragFrom value=\"100\"/>"), a, &err), qPrintable(err));
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a.moveX.isSet());
+
+    PageDocument attr;
+    QVERIFY2(PageLoader::loadFromXml(
+                 QByteArray("<Page id=\"p\"><Grid id=\"g\"><Cell id=\"c\" leftDragFrom=\"gaze\"/>"
+                            "</Grid></Page>"),
+                 attr, &err),
+             qPrintable(err));
+    QCOMPARE(attr.grids[0].cells[0].actions[0].type, PageActionType::LeftDrag);
+    QVERIFY(!attr.grids[0].cells[0].actions[0].dragTo);
+    QCOMPARE(attr.grids[0].cells[0].actions[0].moveMode, PageMoveMode::Gaze);
+
+    PageDocument doc;
+    doc.id = QStringLiteral("t");
+    PageGrid g;
+    g.id = QStringLiteral("g");
+    PageCell c;
+    c.id = QStringLiteral("c");
+    PageAction gaze;
+    gaze.type = PageActionType::LeftDrag;
+    gaze.moveMode = PageMoveMode::Gaze;
+    PageAction point;
+    point.type = PageActionType::LeftDrag;
+    point.moveMode = PageMoveMode::Absolute;
+    point.moveX = PageDim::pixels(100);
+    point.moveY = PageDim::pixels(200);
+    PageAction cursor;
+    cursor.type = PageActionType::LeftDrag;
+    cursor.moveMode = PageMoveMode::Absolute;
+    c.actions = {gaze, point, cursor};
+    g.cells.push_back(c);
+    doc.grids.push_back(g);
+    PageDocument out;
+    QVERIFY2(PageLoader::loadFromXml(PageWriter::toBytes(doc), out, &err), qPrintable(err));
+    QCOMPARE(out.grids[0].cells[0].actions.size(), 3);
+    QCOMPARE(out.grids[0].cells[0].actions[0].type, PageActionType::LeftDrag);
+    QCOMPARE(out.grids[0].cells[0].actions[0].moveMode, PageMoveMode::Gaze);
+    QCOMPARE(out.grids[0].cells[0].actions[1].moveMode, PageMoveMode::Absolute);
+    QCOMPARE(int(out.grids[0].cells[0].actions[1].moveX.value), 100);
+    QCOMPARE(int(out.grids[0].cells[0].actions[1].moveY.value), 200);
+    QCOMPARE(out.grids[0].cells[0].actions[2].moveMode, PageMoveMode::Absolute);
+    QVERIFY(!out.grids[0].cells[0].actions[2].moveX.isSet());
+    QVERIFY(!out.grids[0].cells[0].actions[2].moveY.isSet());
+
+    PageDocument one;
+    one.id = QStringLiteral("t");
+    PageGrid og;
+    og.id = QStringLiteral("g");
+    PageCell oc;
+    oc.id = QStringLiteral("c");
+    oc.actions = {gaze};
+    og.cells.push_back(oc);
+    one.grids.push_back(og);
+    const QString xml = QString::fromUtf8(PageWriter::toBytes(one));
+    QVERIFY(xml.contains(QStringLiteral("leftDragFrom=\"gaze\"")));
+}
+
+void PageLoaderActionTest::parseLeftDragTo()
+{
+    PageAction a;
+    QString err;
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragTo/>"), a, &err), qPrintable(err));
+    QCOMPARE(a.type, PageActionType::LeftDrag);
+    QVERIFY(a.dragTo);
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QVERIFY(!a.moveX.isSet());
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragTo value=\"gaze\"/>"), a, &err), qPrintable(err));
+    QVERIFY(a.dragTo);
+    QCOMPARE(a.moveMode, PageMoveMode::Gaze);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragTo value=\"100, 200\"/>"), a, &err),
+             qPrintable(err));
+    QVERIFY(a.dragTo);
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+    QCOMPARE(int(a.moveX.value), 100);
+    QCOMPARE(int(a.moveY.value), 200);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragTo value=\"relative, 8, 4\"/>"), a, &err),
+             qPrintable(err));
+    QVERIFY(a.dragTo);
+    QCOMPARE(a.moveMode, PageMoveMode::Relative);
+    QVERIFY2(loadOneAction(QByteArray("<LeftDragTo value=\"nope\"/>"), a, &err), qPrintable(err));
+    QVERIFY(a.dragTo);
+    QCOMPARE(a.moveMode, PageMoveMode::Absolute);
+
+    PageDocument attr;
+    QVERIFY2(PageLoader::loadFromXml(
+                 QByteArray("<Page id=\"p\"><Grid id=\"g\"><Cell id=\"c\" leftDragTo=\"gaze\"/>"
+                            "</Grid></Page>"),
+                 attr, &err),
+             qPrintable(err));
+    QVERIFY(attr.grids[0].cells[0].actions[0].dragTo);
+    QCOMPARE(attr.grids[0].cells[0].actions[0].moveMode, PageMoveMode::Gaze);
+
+    PageDocument one;
+    one.id = QStringLiteral("t");
+    PageGrid g;
+    g.id = QStringLiteral("g");
+    PageCell c;
+    c.id = QStringLiteral("c");
+    PageAction gaze;
+    gaze.type = PageActionType::LeftDrag;
+    gaze.dragTo = true;
+    gaze.moveMode = PageMoveMode::Gaze;
+    c.actions = {gaze};
+    g.cells.push_back(c);
+    one.grids.push_back(g);
+    const QString xml = QString::fromUtf8(PageWriter::toBytes(one));
+    QVERIFY(xml.contains(QStringLiteral("leftDragTo=\"gaze\"")));
+    QVERIFY(!xml.contains(QStringLiteral("leftDragFrom")));
+    PageDocument out;
+    QVERIFY2(PageLoader::loadFromXml(PageWriter::toBytes(one), out, &err), qPrintable(err));
+    QVERIFY(out.grids[0].cells[0].actions[0].dragTo);
+    QCOMPARE(out.grids[0].cells[0].actions[0].moveMode, PageMoveMode::Gaze);
+}
+
 void PageLoaderActionTest::parseHostPage()
 {
     PageAction a;
@@ -515,6 +665,14 @@ void PageLoaderActionTest::rapidDwellClassification()
     QVERIFY(!usesRapidDwell({cmd(QStringLiteral("lookToScroll"))}));
     QVERIFY(!usesRapidDwell({cmd(QStringLiteral("lookToMouse"))}));
     QVERIFY(!usesRapidDwell({cmd(QStringLiteral("mouseLeftDrag"))}));
+    QVERIFY(!usesRapidDwell({cmd(QStringLiteral("leftDragFrom"))}));
+    QVERIFY(!usesRapidDwell({cmd(QStringLiteral("leftDragTo"))}));
+    {
+        PageAction drag;
+        drag.type = PageActionType::LeftDrag;
+        drag.moveMode = PageMoveMode::Gaze;
+        QVERIFY(!usesRapidDwell({drag}));
+    }
     QVERIFY(!usesRapidDwell({cmd(QStringLiteral("lookTo.edit.scroll"))}));
     QVERIFY(!usesRapidDwell({cmd(QStringLiteral("compose.speak"))}));
     QVERIFY(!usesRapidDwell({cmd(QStringLiteral("quitApp"))}));

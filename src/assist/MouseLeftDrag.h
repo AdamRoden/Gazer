@@ -11,9 +11,11 @@
 #include <QPointF>
 #include <QRectF>
 #include <QString>
+#include <QTimer>
 #include <QtMath>
 
 #include <memory>
+#include <optional>
 
 namespace gazer {
 
@@ -44,6 +46,8 @@ inline constexpr double kDragHitExtra = 12.0;
 inline constexpr double kDragScreenMargin = 8.0;
 /// Endpoint fixation relative to move-to-gaze dwell. Choice buttons stay at that dwell.
 inline constexpr int kDragFinishDwellScale = 2;
+/// leftDragTo known-end glide (visual + cursor) before release.
+inline constexpr int kDragToGlideMs = 200;
 
 [[nodiscard]] inline QPointF dragFanUnit(QPointF v, QPointF fallback)
 {
@@ -192,29 +196,43 @@ public:
 
     [[nodiscard]] bool isActive() const { return m_phase != Phase::Idle; }
     [[nodiscard]] bool isAiming() const { return m_phase == Phase::Aim; }
+    [[nodiscard]] bool isGliding() const { return m_phase == Phase::Glide; }
     [[nodiscard]] bool isChoosing() const { return m_phase == Phase::Choose; }
     [[nodiscard]] bool containsChoice(const GazePoint& point) const;
 
-    /// Left button down at @p press. The cursor is already there.
+    /// Left button down at @p press. The cursor is already there. Enters Aim.
     [[nodiscard]] bool begin(const QPoint& press, QString* error = nullptr);
     void onGaze(const GazePoint& point);
     /// Move back to the press point and release. No-op when idle.
     void cancel();
 
+    /// Next press releases at @p value (absolute), or press+value when @p relative.
+    void setPendingEnd(QPoint value, bool relative);
+    void clearPendingEnd();
+    /// Consume a pending end: 0.2 s glide of the drag visual and cursor, then release.
+    [[nodiscard]] bool releasePendingEnd(QPoint press);
+
 signals:
     void activeChanged(bool active);
 
 private:
-    enum class Phase { Idle, Aim, Choose };
+    enum class Phase { Idle, Aim, Glide, Choose };
     class Overlay;
 
     void finish(bool moveBack);
     void enterChoose(const QPoint& end);
+    void tickGlide();
     void syncOverlay();
     void fitOverlay();
 
     MouseAssistState* m_assist = nullptr;
     Phase m_phase = Phase::Idle;
+    std::optional<QPoint> m_pendingEnd;
+    bool m_pendingRelative = false;
+    QTimer m_glide;
+    QPointF m_glideFrom;
+    QPointF m_glideTo;
+    double m_glideT = 0.0;
     bool m_paused = false;
     bool m_gateButtons = false;
     int m_dwellMs = 800;

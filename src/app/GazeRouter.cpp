@@ -99,8 +99,11 @@ void GazeRouter::dispatch(const GazePoint& point)
         }
     }
     if (m_leftDrag) {
-        const bool pauseDrag = dwellOff || overSplash || injectPaused
-                               || (m_leftDrag->isAiming() && (overBoard || hit.overBoard));
+        const bool pauseDrag = dwellOff || overSplash
+                               || (!m_leftDrag->isGliding()
+                                   && (injectPaused
+                                       || (m_leftDrag->isAiming()
+                                           && (overBoard || hit.overBoard))));
         m_leftDrag->setPaused(pauseDrag);
         if (!pauseDrag) {
             m_leftDrag->onGaze(assist);

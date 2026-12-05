@@ -82,6 +82,8 @@ When adding a command: register it and add a row here.
 | `mouseMoveToGazeClickLoop` | Sticky dwell-move then click |
 | `mouseLeftClickAtGaze` / `mouseMiddleClickAtGaze` / `mouseRightClickAtGaze` | Dwell-move then one click |
 | `mouseLeftDrag` | Dwell-move, left button down, dotted arrow until a double-length fixation, then check (release at the end), X (return to the press and release), or mouse-move (aim again) |
+| `leftDragFrom` | Same drag, press at the current cursor. Action `LeftDragFrom` / `leftDragFrom` takes `gaze`, an x/y pair, or empty |
+| `leftDragTo` | Gaze-place the press, then release at the cursor snapshotted now. Action `LeftDragTo` / `leftDragTo` takes `gaze`, an x/y pair, or empty |
 | `toggleMouseMoveMagPick` | Settings: magnify pick |
 | `toggleMouseMoveMagPickCenter` | Mag-pick center on dwell vs screen |
 | `toggleMouseMoveMagPickFullScreen` | Mag-pick full-screen zoom |

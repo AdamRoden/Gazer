@@ -67,6 +67,7 @@ void TypingContext::noteAction(const QString& pageId, const PageAction& action)
     case PageActionType::HostPage:
     case PageActionType::GoBack:
     case PageActionType::Click:
+    case PageActionType::LeftDrag:
         resetContext();
         break;
     default:
@@ -341,22 +342,15 @@ bool ActionDispatcher::runOne(const PageAction& a)
             const QPoint d = PageDimParse::anchorDelta(a.moveDirection, amount);
             ok = MouseInjector::moveBy(d.x(), d.y(), &err);
         } else {
-            const QRect desk = virtualDesktop();
-            const QRect screen = overlayScreenGeometry();
-            int x = qRound(a.moveX.resolve(desk.width(), desk.height(), screen.width(),
-                                           screen.height()));
-            int y = qRound(a.moveY.resolve(desk.height(), desk.height(), screen.width(),
-                                           screen.height()));
-            if (a.moveMode == PageMoveMode::Relative) {
-                ok = MouseInjector::moveBy(x, y, &err);
+            QPoint p;
+            if (!PageDimParse::resolveMoveCoords(a.moveX, a.moveY,
+                                                 a.moveMode == PageMoveMode::Relative,
+                                                 virtualDesktop(), overlayScreenGeometry(), &p)) {
+                ok = false;
+            } else if (a.moveMode == PageMoveMode::Relative) {
+                ok = MouseInjector::moveBy(p.x(), p.y(), &err);
             } else {
-                if (a.moveX.isSet() && a.moveX.unit != PageDim::Unit::Pixels) {
-                    x += desk.x();
-                }
-                if (a.moveY.isSet() && a.moveY.unit != PageDim::Unit::Pixels) {
-                    y += desk.y();
-                }
-                ok = MouseInjector::moveTo(x, y, &err);
+                ok = MouseInjector::moveTo(p.x(), p.y(), &err);
             }
         }
         if (!ok) {
@@ -367,6 +361,13 @@ bool ActionDispatcher::runOne(const PageAction& a)
     case PageActionType::MoveAndClick: {
         armGazeMove(a);
         return m_seq.startWait(a);
+    }
+    case PageActionType::LeftDrag: {
+        QString err;
+        if (!applyLeftDrag(&m_svc.mouseDwellMove(), &m_svc.mouseLeftDrag(), a, {}, notify, &err)) {
+            notify(err.isEmpty() ? QStringLiteral("Left drag failed") : err);
+        }
+        break;
     }
     case PageActionType::Ahk: {
         QString err;

@@ -4,6 +4,7 @@
 
 #include <QPoint>
 #include <QPointF>
+#include <QRect>
 #include <QRectF>
 #include <QSizeF>
 #include <QString>
@@ -26,6 +27,10 @@ namespace PageDimParse {
 [[nodiscard]] QString token(const PageTrackSize& t);
 [[nodiscard]] QString tokenList(const QVector<PageTrackSize>& tracks);
 [[nodiscard]] QPoint anchorDelta(PageAnchor a, int amount);
+/// MouseMoveToPoint / LeftDrag x,y. Relative is a delta. Absolute is virtual-desktop
+/// pixels (non-pixel units are offset by @p desk origin). False if either dim is unset.
+[[nodiscard]] bool resolveMoveCoords(const PageDim& x, const PageDim& y, bool relative,
+                                     const QRect& desk, const QRect& screen, QPoint* out);
 [[nodiscard]] bool strictBool(QStringView t, bool* out);
 
 /// Place a box of `size` at `anchor` on `bounds`, then add `offset`.
