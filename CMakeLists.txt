@@ -40,6 +40,7 @@ set(GAZER_SOURCES
     src/main.cpp
     src/app/Application.cpp
     src/app/ActionDispatcher.cpp
+    src/app/ActionSequence.cpp
     src/app/AppSettings.cpp
     src/app/AppSettingsIo.cpp
     src/app/AppSettingsTheme.cpp
@@ -238,6 +239,7 @@ set(GAZER_SOURCES
 set(GAZER_HEADERS
     src/app/Application.h
     src/app/ActionDispatcher.h
+    src/app/ActionSequence.h
     src/app/AppSettings.h
     src/app/ActiveStateResolver.h
     src/app/GazeRouter.h
@@ -544,6 +546,7 @@ set(GAZER_PAGE_TEST_LIB
     src/input/VigemRelease.cpp
     src/input/InjectGate.cpp
     src/assist/ActionLoopService.cpp
+    src/app/ActionSequence.cpp
     src/app/ActionChannel.cpp
     src/utils/AppDirs.cpp
     src/utils/CrashDump.cpp
@@ -596,6 +599,7 @@ add_executable(GazerPageTests
     tests/InjectGateTest.cpp
     tests/WinProcessTest.cpp
     tests/ActionLoopServiceTest.cpp
+    tests/ActionSequenceTest.cpp
     src/app/InboundActions.cpp
     tests/KeyStateManagerTest.cpp
     tests/ColorPickerHexTest.cpp

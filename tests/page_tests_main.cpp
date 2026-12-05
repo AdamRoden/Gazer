@@ -40,6 +40,7 @@ QObject* createLogRotateTest();
 QObject* createInjectGateTest();
 QObject* createWinProcessTest();
 QObject* createActionLoopServiceTest();
+QObject* createActionSequenceTest();
 QObject* createKeyStateManagerTest();
 QObject* createColorPickerHexTest();
 QObject* createHeadPoseMapperTest();
@@ -163,6 +164,8 @@ int main(int argc, char** argv)
     runSuite("WinProcessTest", winProc.get());
     std::unique_ptr<QObject> loops(createActionLoopServiceTest());
     runSuite("ActionLoopServiceTest", loops.get());
+    std::unique_ptr<QObject> actionSeq(createActionSequenceTest());
+    runSuite("ActionSequenceTest", actionSeq.get());
     std::unique_ptr<QObject> keys(createKeyStateManagerTest());
     runSuite("KeyStateManagerTest", keys.get());
     std::unique_ptr<QObject> colorHex(createColorPickerHexTest());

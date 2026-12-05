@@ -23,6 +23,20 @@
 
 namespace gazer {
 
+void gateAim(PageSession* pages, MouseDwellMove* mouseDwell, const QString& pageId,
+             const QString& targetId)
+{
+    if (!pages || !mouseDwell || targetId.isEmpty()) {
+        return;
+    }
+    const QRect gate = pages->targetScreenRect(pageId, targetId);
+    if (gate.isEmpty()) {
+        return;
+    }
+    mouseDwell->gateUntilGazeLeaves(gate);
+    pages->setAimActivator(pageId, targetId);
+}
+
 PageDispatchFn wrapPageAimGate(PageSession* pages, MouseDwellMove* mouseDwell,
                                PageDispatchFn inner)
 {
@@ -39,12 +53,8 @@ PageDispatchFn wrapPageAimGate(PageSession* pages, MouseDwellMove* mouseDwell,
             return;
         }
         if (mouseDwell->isArmed()
-            && (!wasArmed || mouseDwell->armPurpose() != prevPurpose) && !targetId.isEmpty()) {
-            const QRect gate = pages->targetScreenRect(pageId, targetId);
-            if (!gate.isEmpty()) {
-                mouseDwell->gateUntilGazeLeaves(gate);
-                pages->setAimActivator(pageId, targetId);
-            }
+            && (!wasArmed || mouseDwell->armPurpose() != prevPurpose)) {
+            gateAim(pages, mouseDwell, pageId, targetId);
         } else if (!mouseDwell->isArmed()) {
             pages->clearAimActivator();
         }

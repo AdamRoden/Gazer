@@ -1,6 +1,7 @@
 #include "app/GazerServices.h"
 
 #include "app/ActionChannel.h"
+#include "app/ActionDispatcher.h"
 #include "app/ActiveStateResolver.h"
 #include "app/AppUpdater.h"
 #include "app/CommandRegistry.h"
@@ -391,14 +392,27 @@ bool GazerServices::initialize(const QString& layoutsDir, const QString& mapping
     return true;
 }
 
-void GazerServices::bindActionDispatch(ActionDispatchFn dispatch)
+void GazerServices::bindActionDispatcher(ActionDispatcher& dispatcher)
 {
-    auto gated = wrapPageAimGate(m_pages.get(), m_mouseDwellMove.get(), std::move(dispatch));
-    m_pages->setDispatch(gated);
-    m_actionLoops->setDispatchFn(
-        [gated](const QVector<PageAction>& acts, const QString& pageId) {
-            gated(acts, pageId, {});
-        });
+    m_dispatcher = &dispatcher;
+    auto dispatch = [this](const QVector<PageAction>& acts, const QString& pageId,
+                           const QString& targetId) {
+        if (m_dispatcher) {
+            m_dispatcher->dispatchPage(acts, pageId, targetId);
+        }
+    };
+    m_pages->setDispatch(wrapPageAimGate(m_pages.get(), m_mouseDwellMove.get(), dispatch));
+    m_actionLoops->setDispatchFn(dispatch);
+    connect(m_dispatcher, &ActionDispatcher::sequenceFinished, m_actionLoops.get(),
+            [this](const QString& pageId, const QString& targetId) {
+                m_actionLoops->notifyPassFinished(pageId, targetId);
+            });
+    connect(m_actionLoops.get(), &ActionLoopService::loopStopped, m_dispatcher,
+            [this](const QString& pageId, const QString& targetId) {
+                if (m_dispatcher) {
+                    m_dispatcher->cancelIf(pageId, targetId);
+                }
+            });
 }
 
 ActiveStateContext GazerServices::activeStateContext() const
@@ -458,6 +472,9 @@ bool GazerServices::isDwellSuspended() const
 
 void GazerServices::stopAssistOutput()
 {
+    if (m_dispatcher) {
+        m_dispatcher->cancelSequence();
+    }
     if (m_actionLoops) {
         m_actionLoops->stopAll();
     }
@@ -695,6 +712,9 @@ void GazerServices::neutralizeForTracking(bool gazeScope)
     if (!gazeScope) {
         return;
     }
+    if (m_dispatcher) {
+        m_dispatcher->cancelSequence();
+    }
     if (m_actionLoops) {
         m_actionLoops->stopAll();
     }
@@ -847,6 +867,9 @@ void GazerServices::registerDomainCommands()
                                 clickAtCursor(QStringLiteral("middle")));
     // Shared sticky policy: stop layout actionLoops + assist sticky (gaze click loop).
     m_commands->registerBuiltin(QStringLiteral("stopAllActionLoops"), [this](QString*) {
+        if (m_dispatcher) {
+            m_dispatcher->cancelSequence();
+        }
         if (m_actionLoops) {
             m_actionLoops->stopAll();
         }

@@ -6,7 +6,8 @@ Composition root, settings, command dispatch.
 |------|------|
 | `Application` | Tracker, tray, preview, editor, overlays over `GazerServices`. Owns `SplashOverlay` and starts it when `showSplash` is on. |
 | `GazerServices` | Owns domain services. Header is a façade — include the domain header at the call site |
-| `ActionDispatcher` | `PageAction` → commands / clicks / speak. `dispatchInbound` follows the top page after OpenPage so ShowLayers hits the opened board |
+| `ActionDispatcher` | `PageAction` → commands / clicks / speak. Child lists wait (`ActionSequence`): gaze-move until warp+disarm, Speak until `finished`. Same-cell dwell cancels the rest and releases mouse buttons that list pressed. `sequenceFinished` / `sequenceCancelled` are the only completion path. `dispatchInbound` follows the top page after OpenPage so ShowLayers hits the opened board |
+| `ActionSequence` | Queue + wait kind + buttons this list pressed (no services) |
 | `InboundActions` | Parse `--action` / pipe payload (attribute lines or action elements) |
 | `ActionChannel` | Same-user named pipe (`Gazer`). Framed write + `ok` ACK. Hung peer: second instance terminates and takes over. `ping` is ACK-only |
 | `GuardApp` | `Gazer.exe --guard`: heartbeat watchdog, crash-loop rescue board, Pause hotkey |

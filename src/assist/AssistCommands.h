@@ -48,6 +48,10 @@ void registerAssistCommands(AssistCommandContext& ctx);
 using PageDispatchFn = std::function<void(const QVector<PageAction>& actions, const QString& pageId,
                                           const QString& targetId)>;
 
+/// Gate the activator cell so aim does not fire on the same dwell.
+void gateAim(PageSession* pages, MouseDwellMove* mouseDwell, const QString& pageId,
+             const QString& targetId);
+
 /// After a page action arms mouse-dwell-move, gate the activator cell so aim
 /// does not fire on the same dwell. Combo overlay place keeps its own origin gate.
 PageDispatchFn wrapPageAimGate(PageSession* pages, MouseDwellMove* mouseDwell,

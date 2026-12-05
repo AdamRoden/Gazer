@@ -17,11 +17,15 @@ class ActionLoopService final : public QObject {
     Q_OBJECT
 
 public:
-    using DispatchFn = std::function<void(const QVector<PageAction>& actions, const QString& pageId)>;
+    using DispatchFn = std::function<void(const QVector<PageAction>& actions, const QString& pageId,
+                                          const QString& targetId)>;
 
     explicit ActionLoopService(QObject* parent = nullptr);
 
     void setDispatchFn(DispatchFn fn) { m_dispatch = std::move(fn); }
+    /// Call after a dispatch of this target finished successfully. Cancel does
+    /// not call this; the loop sits until the next toggle, timeout, or stop.
+    void notifyPassFinished(const QString& pageId, const QString& targetId);
 
     bool toggle(const QString& pageId, const QString& targetId, const QVector<PageAction>& actions,
                 const QString& activeStateKey);
@@ -41,6 +45,7 @@ public:
 
 signals:
     void loopsChanged();
+    void loopStopped(const QString& pageId, const QString& targetId);
 
 private:
     struct LoopEntry {
@@ -48,7 +53,6 @@ private:
         QString targetId;
         QString activeStateKey;
         QVector<PageAction> actions;
-        int stepIndex = 0;
         QTimer* timer = nullptr;
         QElapsedTimer started;
     };

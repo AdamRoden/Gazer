@@ -70,7 +70,6 @@ bool ActionLoopService::start(const QString& pageId, const QString& targetId,
     e.targetId = targetId;
     e.activeStateKey = activeStateKey.isEmpty() ? targetId : activeStateKey;
     e.actions = actions;
-    e.stepIndex = 0;
     e.timer = new QTimer(this);
     e.timer->setSingleShot(true);
     e.started.start();
@@ -139,8 +138,11 @@ void ActionLoopService::eraseKey(const QString& key)
         it->timer->deleteLater();
         it->timer = nullptr;
     }
-    GAZER_INFO << "ActionLoop STOP" << it->pageId << it->targetId;
+    const QString pageId = it->pageId;
+    const QString targetId = it->targetId;
+    GAZER_INFO << "ActionLoop STOP" << pageId << targetId;
     m_loops.erase(it);
+    emit loopStopped(pageId, targetId);
     emit loopsChanged();
 }
 
@@ -150,10 +152,7 @@ void ActionLoopService::scheduleNext(const QString& key)
     if (it == m_loops.end() || !it->timer) {
         return;
     }
-    if (it->stepIndex < 0 || it->stepIndex >= it->actions.size()) {
-        it->stepIndex = 0;
-    }
-    int delay = (it->stepIndex == 0) ? 120 : 30;
+    int delay = it->started.isValid() && it->started.elapsed() > 0 ? 30 : 120;
     it->timer->start(delay);
 }
 
@@ -173,22 +172,22 @@ void ActionLoopService::runStep(const QString& key)
         eraseKey(key);
         return;
     }
-    if (it->stepIndex < 0 || it->stepIndex >= it->actions.size()) {
-        it->stepIndex = 0;
-    }
     if (InjectGate::paused()) {
         scheduleNext(key);
         return;
     }
-    const int step = it->stepIndex;
+    const QVector<PageAction> acts = it->actions;
     const QString pageId = it->pageId;
-    const PageAction fire = it->actions.at(step);
-    m_dispatch(QVector<PageAction>{fire}, pageId);
-    it = m_loops.find(key);
-    if (it == m_loops.end()) {
+    const QString targetId = it->targetId;
+    m_dispatch(acts, pageId, targetId);
+}
+
+void ActionLoopService::notifyPassFinished(const QString& pageId, const QString& targetId)
+{
+    const QString key = keyFor(pageId, targetId);
+    if (!m_loops.contains(key)) {
         return;
     }
-    it->stepIndex = (step + 1) % it->actions.size();
     scheduleNext(key);
 }
 

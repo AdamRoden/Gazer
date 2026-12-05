@@ -105,13 +105,7 @@ bool Application::initialize()
         m_watch.setBlinkGraceMs(m_svc->settings().dwellGraceMs);
     });
 
-    // Domain owns loops + lifecycle; shell only supplies the dispatcher.
-    m_svc->bindActionDispatch(
-        [this](const QVector<PageAction>& acts, const QString& pageId, const QString& targetId) {
-            if (m_actions) {
-                m_actions->dispatchPage(acts, pageId, targetId);
-            }
-        });
+    m_svc->bindActionDispatcher(*m_actions);
 
     m_gazeRouter.setPages(&m_svc->pages());
     m_gazeRouter.setAssistSession(&m_svc->assistSession());

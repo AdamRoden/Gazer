@@ -540,7 +540,7 @@ void PageSession::commitDwellPhase(const QString& targetId)
     }
     emit targetActivated(pageId, t->id);
     if (m_dispatch) {
-        m_dispatch(actions, pageId, t->id);
+        m_dispatch(actions, pageId, sessionKey(*t));
     }
 }
 
@@ -565,7 +565,7 @@ void PageSession::activateTarget(const QString& targetId)
         return;
     }
     if (m_dispatch) {
-        m_dispatch(actions, pageId, t->id);
+        m_dispatch(actions, pageId, sessionKey(*t));
     }
 }
 

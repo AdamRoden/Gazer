@@ -7,7 +7,7 @@
 | **Nudge** | `mouseMoveByDirection="n"` (also `s` `e` `w` `ne` `nw` `se` `sw`, optional `,px`) | Move the cursor now. Omitted amount uses the mouse-assist step (`cycleMouseMoveAmount`). Commands `mouseMoveUp` / `Down` / `Left` / `Right` are the same step. |
 | **Jump to edge** | `mouseMoveToTop` / `Bottom` / `Left` / `Right` | Warp to that screen edge. |
 | **Warp to a point** | `mouseMoveToPoint="x,y"` | Absolute (or `relative,x,y`) using [dim tokens](authoring.md#dimensions). |
-| **Click** at the cursor | `mouseLeftClick=""` / `double` / `down` / `up` / `toggle` (also Middle / Right) | One click, double-click, hold, release, or flip hold. `activeState="mouse.leftHold"`. Commands `mouseLeftClick` and `mouseLeftDownUp` are the click / toggle-hold forms. |
+| **Click** at the cursor | `mouseLeftClick=""` / `double` / `down` / `up` / `toggle` (also Middle / Right) | One click, double-click, hold, release, or flip hold. `activeState="mouse.leftHold"`. Commands `mouseLeftClick` and `mouseLeftDownUp` are the click / toggle-hold forms. Child lists wait: `MouseMoveToGaze` then `MouseLeftClick value="down"` then another move then `up` is a two-point drag. |
 | **Scroll** | `mouseScrollUp` / `Down` / `Left` / `Right` | Wheel by `cycleMouseScrollAmount`. |
 | **Look-to-scroll** | `lookToScroll` / `toggleLookToScroll` | Place an origin, then gaze vs the ring drives wheel. |
 | **Move to gaze** | `mouseMoveToGaze=""` (zoom token optional) | **Arm**: the next desktop dwell warps the cursor. Arming again cancels. Zoom: empty = Settings → Zoom; `0` = no magnify; `N` = N×. |

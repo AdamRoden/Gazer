@@ -354,7 +354,7 @@ A parent grid that hosts children on several layers must list all of them so the
 
 ## Actions
 
-When dwell **ends**, `ActionDispatcher` runs the cell’s actions **in document order**. Consecutive `ShowLayers` are applied together. `actionLoop` repeats until the cell is activated again. `<Phase>` children replace the single-shot list (first activation enters phase 0; leave commits that phase).
+When dwell **ends**, `ActionDispatcher` runs the cell’s actions **in document order**. Each action **finishes** before the next starts. `MouseMoveToGaze` / click-at-gaze finish after the cursor warps (and the click, if any). `Speak` finishes when the utterance ends. Other actions finish as soon as they run. Consecutive `ShowLayers` are applied together. A second dwell on the same cell cancels the rest of the list and releases mouse buttons that list pressed. `actionLoop` repeats until the cell is activated again. `<Phase>` children replace the single-shot list (first activation enters phase 0; leave commits that phase).
 
 Action is generic: the specific thing to do is named as an **attribute** (on `<Action>`, or on the cell/zone when there is only one) or as a **child element**.
 

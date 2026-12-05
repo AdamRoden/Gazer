@@ -8,10 +8,12 @@ This page lists every action type, every value token, and the runtime path each 
 
 1. Gaze stays on a cell through **scan grace**, then through the **activation** sequence. Progress fills; the last step repeats while gaze holds.
 2. Dwell **ends** when you look away or at another cell. Blink grace **pauses** progress; it does not start a new fill.
-3. After blink grace expires, the cell fires. The host flashes the cell, then `ActionDispatcher` runs its actions **in document order**.
+3. After blink grace expires, the cell fires. The host flashes the cell, then `ActionDispatcher` runs its actions **in document order**. Each action **finishes** before the next starts.
 4. Consecutive `ShowLayers` in that list are collected and applied together (one drawer animation). Any other action flushes the pending layers first, then runs.
 
-Inbound `--action` payloads skip dwell. They parse into the same action list and run immediately.
+`MouseMoveToGaze` and click-at-gaze finish after the desktop dwell warps the cursor (and the click, if any). `Speak` finishes when the utterance ends. Clicks, Send, Command, and page nav finish as soon as they run. A second dwell on the same cell cancels the remaining steps and releases mouse buttons that list pressed.
+
+Inbound `--action` payloads skip dwell. They parse into the same action list and run in that same finish-before-next order.
 
 | Extra switch | What happens |
 |--------------|----------------|
@@ -206,7 +208,15 @@ Names, mapping JSON types, and `gamepad.*`: [Commands](commands.md).
 <Cell label="Left" mouseLeftClick=""/>
 <Cell label="L×2" mouseLeftClick="double"/>
 <Cell label="L Hold" activeState="mouse.leftHold" mouseLeftClick="toggle"/>
+<Button label="L Hold" bind="mouse.leftHold">
+  <MouseMoveToGaze/>
+  <MouseLeftClick value="down"/>
+  <MouseMoveToGaze/>
+  <MouseLeftClick value="up"/>
+</Button>
 ```
+
+Child actions wait: the first `MouseMoveToGaze` warps, then press, then the second warps, then release.
 
 Dwell: **standard**.
 

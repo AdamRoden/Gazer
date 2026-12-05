@@ -14,6 +14,7 @@
 namespace gazer {
 
 struct GazePoint;
+class ActionDispatcher;
 class ActionLoopService;
 class AppUpdater;
 class AhkLauncher;
@@ -59,10 +60,7 @@ public:
     [[nodiscard]] bool initialize(const QString& layoutsDir, const QString& mappingPath,
                                   QString* error = nullptr, bool includeUserLayouts = true);
 
-    using ActionDispatchFn =
-        std::function<void(const QVector<PageAction>& actions, const QString& pageId,
-                           const QString& targetId)>;
-    void bindActionDispatch(ActionDispatchFn dispatch);
+    void bindActionDispatcher(ActionDispatcher& dispatcher);
 
     PageCatalog& catalog() { return *m_catalog; }
     PageSession& pages() { return *m_pages; }
@@ -166,6 +164,7 @@ private:
     std::unique_ptr<SettingsUi> m_settingsUi;
     std::unique_ptr<AppUpdater> m_updater;
     AppSettings m_settings;
+    ActionDispatcher* m_dispatcher = nullptr;
 };
 
 } // namespace gazer
