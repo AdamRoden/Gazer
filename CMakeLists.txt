@@ -664,6 +664,7 @@ add_executable(GazerSpeechTests
     tests/PcmFxTest.cpp
     tests/HarperLintTest.cpp
     tests/ComposeAutoTypeTest.cpp
+    tests/SharedGoldenTest.cpp
     src/assist/AudioOutput.cpp
     src/assist/SystemVolume.cpp
     src/assist/ElevenRequest.cpp
@@ -684,6 +685,9 @@ add_executable(GazerSpeechTests
     src/assist/PcmFx.cpp
 )
 target_include_directories(GazerSpeechTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(GazerSpeechTests PRIVATE
+    "GAZER_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\""
+)
 target_link_libraries(GazerSpeechTests PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Multimedia Qt6::Test)
 if(WIN32)
     target_link_libraries(GazerSpeechTests PRIVATE ole32 uuid mfplat mfreadwrite mfuuid)

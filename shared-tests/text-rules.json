@@ -1,0 +1,304 @@
+{
+  "area": "text-rules",
+  "cases": [
+    {
+      "id": "tokenize-empty",
+      "op": "tokenize",
+      "input": { "text": "   " },
+      "expect": { "tokens": [] }
+    },
+    {
+      "id": "tokenize-words",
+      "op": "tokenize",
+      "input": { "text": "  hello   world  " },
+      "expect": {
+        "tokens": [
+          { "text": "hello", "start": 2, "end": 7 },
+          { "text": "world", "start": 10, "end": 15 }
+        ]
+      }
+    },
+    {
+      "id": "tokenize-punctuation-and-tag",
+      "op": "tokenize",
+      "input": { "text": "hello, [laugh] there" },
+      "expect": {
+        "tokens": [
+          { "text": "hello,", "start": 0, "end": 6 },
+          { "text": "[laugh]", "start": 7, "end": 14 },
+          { "text": "there", "start": 15, "end": 20 }
+        ]
+      }
+    },
+    {
+      "id": "tokenize-newline",
+      "op": "tokenize",
+      "input": { "text": "a\nb" },
+      "expect": {
+        "tokens": [
+          { "text": "a", "start": 0, "end": 1 },
+          { "text": "b", "start": 2, "end": 3 }
+        ]
+      }
+    },
+    {
+      "id": "tokenize-nbsp",
+      "op": "tokenize",
+      "input": { "text": "a\u00a0b" },
+      "note": "Web splits on Unicode spaces. Desktop word tokens use an ASCII \\S pattern, so NBSP stays inside the token.",
+      "intended": "web",
+      "expect": {
+        "web": {
+          "tokens": [
+            { "text": "a", "start": 0, "end": 1 },
+            { "text": "b", "start": 2, "end": 3 }
+          ]
+        },
+        "desktop": {
+          "tokens": [
+            { "text": "a\u00a0b", "start": 0, "end": 3 }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pad-at-end",
+      "op": "padInsert",
+      "input": { "text": "hello", "start": 5, "end": 5, "insert": "world" },
+      "expect": { "text": " world" }
+    },
+    {
+      "id": "pad-at-start",
+      "op": "padInsert",
+      "input": { "text": "hello", "start": 0, "end": 0, "insert": "world" },
+      "expect": { "text": "world " }
+    },
+    {
+      "id": "pad-between-words",
+      "op": "padInsert",
+      "input": { "text": "helloworld", "start": 5, "end": 5, "insert": "x" },
+      "expect": { "text": " x " }
+    },
+    {
+      "id": "pad-already-spaced",
+      "op": "padInsert",
+      "input": { "text": "hello ", "start": 6, "end": 6, "insert": " world" },
+      "expect": { "text": " world" }
+    },
+    {
+      "id": "pad-empty",
+      "op": "padInsert",
+      "input": { "text": "hello", "start": 5, "end": 5, "insert": "" },
+      "expect": { "text": "" }
+    },
+    {
+      "id": "remove-first-word",
+      "op": "removeWord",
+      "input": { "text": "hello world", "index": 0 },
+      "expect": { "text": "world", "caret": 0 }
+    },
+    {
+      "id": "remove-last-word",
+      "op": "removeWord",
+      "input": { "text": "hello world", "index": 1 },
+      "expect": { "text": "hello", "caret": 5 }
+    },
+    {
+      "id": "remove-out-of-range",
+      "op": "removeWord",
+      "input": { "text": "hello", "index": 3 },
+      "expect": { "text": "hello", "caret": 5 }
+    },
+    {
+      "id": "remove-nbsp",
+      "op": "removeWord",
+      "input": { "text": "a\u00a0b", "index": 0 },
+      "note": "Follows tokenize-nbsp. Web removes the first word and its NBSP. Desktop sees one token and removes the whole string.",
+      "intended": "web",
+      "expect": {
+        "web": { "text": "b", "caret": 0 },
+        "desktop": { "text": "", "caret": 0 }
+      }
+    },
+    {
+      "id": "delete-word-before-caret",
+      "op": "deleteWordBefore",
+      "input": { "text": "say hello ", "caret": 10 },
+      "expect": { "text": "say ", "caret": 4 }
+    },
+    {
+      "id": "delete-at-start",
+      "op": "deleteWordBefore",
+      "input": { "text": "hello", "caret": 0 },
+      "expect": { "text": "hello", "caret": 0 }
+    },
+    {
+      "id": "phrase-period-without-space",
+      "op": "phraseInsert",
+      "input": { "text": "hello", "caret": 5, "ch": ".", "proper": [] },
+      "expect": { "text": "hello.", "caret": 6 }
+    },
+    {
+      "id": "phrase-mid-sentence-space",
+      "op": "phraseInsert",
+      "input": { "text": "see hello", "caret": 9, "ch": " ", "proper": [] },
+      "expect": { "text": "see hello ", "caret": 10 }
+    },
+    {
+      "id": "phrase-im-with-apostrophe-already",
+      "op": "phraseInsert",
+      "input": { "text": "see I'm", "caret": 7, "ch": " ", "proper": [] },
+      "expect": { "text": "see I'm ", "caret": 8 }
+    },
+    {
+      "id": "phrase-name-without-lexicon",
+      "op": "phraseInsert",
+      "input": { "text": "to london", "caret": 9, "ch": " ", "proper": [] },
+      "expect": { "text": "to london ", "caret": 10 }
+    },
+    {
+      "id": "phrase-backspace-plain",
+      "op": "phraseBackspace",
+      "input": { "text": "ab", "caret": 2, "punctUndo": false, "proper": [] },
+      "expect": { "text": "a", "caret": 1 }
+    },
+    {
+      "id": "phrase-backspace-title-without-lexicon",
+      "op": "phraseBackspace",
+      "input": { "text": "to London ", "caret": 10, "punctUndo": false, "proper": [] },
+      "expect": { "text": "to London", "caret": 9 }
+    },
+    {
+      "id": "phrase-first-word",
+      "op": "phraseInsert",
+      "input": { "text": "hello", "caret": 5, "ch": " ", "proper": [] },
+      "note": "Desktop capitalizes the first word of a sentence when it is closed with a space. Web inserts the space.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "hello ", "caret": 6 },
+        "desktop": { "text": "Hello ", "caret": 6 }
+      }
+    },
+    {
+      "id": "phrase-lone-i",
+      "op": "phraseInsert",
+      "input": { "text": "see i", "caret": 5, "ch": " ", "proper": [] },
+      "note": "Desktop capitalizes a closed lowercase i. Web inserts the space.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "see i ", "caret": 6 },
+        "desktop": { "text": "see I ", "caret": 6 }
+      }
+    },
+    {
+      "id": "phrase-im",
+      "op": "phraseInsert",
+      "input": { "text": "see im", "caret": 6, "ch": " ", "proper": [] },
+      "note": "Desktop expands a closed im into I'm. Web inserts the space.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "see im ", "caret": 7 },
+        "desktop": { "text": "see I'm ", "caret": 8 }
+      }
+    },
+    {
+      "id": "phrase-Im",
+      "op": "phraseInsert",
+      "input": { "text": "see Im", "caret": 6, "ch": " ", "proper": [] },
+      "note": "Desktop normalizes a closed Im to I'm. Web keeps Im.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "see Im ", "caret": 7 },
+        "desktop": { "text": "see I'm ", "caret": 8 }
+      }
+    },
+    {
+      "id": "phrase-i-apostrophe",
+      "op": "phraseInsert",
+      "input": { "text": "i", "caret": 1, "ch": "'", "proper": [] },
+      "note": "Desktop capitalizes i before an apostrophe. Web inserts the apostrophe.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "i'", "caret": 2 },
+        "desktop": { "text": "I'", "caret": 2 }
+      }
+    },
+    {
+      "id": "phrase-punct-pull",
+      "op": "phraseInsert",
+      "input": { "text": "see hello ", "caret": 10, "ch": ".", "proper": [] },
+      "note": "Desktop pulls .,;:?! onto the word and puts the space after it. Web leaves the space before the period.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "see hello .", "caret": 11 },
+        "desktop": { "text": "see hello. ", "caret": 11 }
+      }
+    },
+    {
+      "id": "phrase-proper-name",
+      "op": "phraseInsert",
+      "input": { "text": "to london", "caret": 9, "ch": " ", "proper": ["london"] },
+      "note": "Desktop capitalizes a lexicon name of 3+ letters when the word is closed. Web has no lexicon capitalizer.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "to london ", "caret": 10 },
+        "desktop": { "text": "to London ", "caret": 10 }
+      }
+    },
+    {
+      "id": "phrase-proper-name-period",
+      "op": "phraseInsert",
+      "input": { "text": "to london ", "caret": 10, "ch": ".", "proper": ["london"] },
+      "note": "Desktop capitalizes the name and pulls the period onto it. Web inserts the period after the space.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "to london .", "caret": 11 },
+        "desktop": { "text": "to London. ", "caret": 11 }
+      }
+    },
+    {
+      "id": "phrase-after-period",
+      "op": "phraseInsert",
+      "input": { "text": "Hello. there", "caret": 12, "ch": " ", "proper": [] },
+      "note": "Desktop capitalizes the word that starts a new sentence. Web inserts the space.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "Hello. there ", "caret": 13 },
+        "desktop": { "text": "Hello. There ", "caret": 13 }
+      }
+    },
+    {
+      "id": "phrase-backspace-lowers-first-word",
+      "op": "phraseBackspace",
+      "input": { "text": "Hello ", "caret": 6, "punctUndo": false, "proper": [] },
+      "note": "Desktop backspace undoes the capital it added and leaves the word open. Web deletes the space and keeps Hello.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "Hello", "caret": 5 },
+        "desktop": { "text": "hello", "caret": 5 }
+      }
+    },
+    {
+      "id": "phrase-backspace-undoes-punct",
+      "op": "phraseBackspace",
+      "input": { "text": "hello. ", "caret": 7, "punctUndo": true, "proper": [] },
+      "note": "Desktop's next backspace after a pulled mark restores the space before the mark. Web deletes one character.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "hello.", "caret": 6 },
+        "desktop": { "text": "hello ", "caret": 6 }
+      }
+    },
+    {
+      "id": "phrase-backspace-lowers-name",
+      "op": "phraseBackspace",
+      "input": { "text": "to London ", "caret": 10, "punctUndo": false, "proper": ["london"] },
+      "note": "Desktop backspace undoes a lexicon capital. Web deletes the space.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "text": "to London", "caret": 9 },
+        "desktop": { "text": "to london", "caret": 9 }
+      }
+    }
+  ]
+}
