@@ -4,114 +4,168 @@
     {
       "id": "model-turbo",
       "op": "normalizeModel",
-      "input": { "model": "eleven_v4_turbo" },
-      "expect": { "modelId": "eleven_v4_turbo" }
+      "input": {
+        "model": "eleven_v4_turbo"
+      },
+      "expect": {
+        "modelId": "eleven_v4_turbo"
+      }
     },
     {
       "id": "model-v4",
       "op": "normalizeModel",
-      "input": { "model": "eleven_v4" },
-      "expect": { "modelId": "eleven_v4_turbo" }
+      "input": {
+        "model": "eleven_v4"
+      },
+      "expect": {
+        "modelId": "eleven_v4_turbo"
+      }
     },
     {
       "id": "model-v3",
       "op": "normalizeModel",
-      "input": { "model": "eleven_v3" },
-      "expect": { "modelId": "eleven_v4_turbo" }
+      "input": {
+        "model": "eleven_v3"
+      },
+      "expect": {
+        "modelId": "eleven_v4_turbo"
+      }
     },
     {
       "id": "model-flash",
       "op": "normalizeModel",
-      "input": { "model": "eleven_flash_v2_5" },
-      "expect": { "modelId": "eleven_v4_turbo" }
+      "input": {
+        "model": "eleven_flash_v2_5"
+      },
+      "expect": {
+        "modelId": "eleven_v4_turbo"
+      }
     },
     {
       "id": "model-flash-v2",
       "op": "normalizeModel",
-      "input": { "model": "eleven_flash_v2" },
-      "expect": { "modelId": "eleven_v4_turbo" }
+      "input": {
+        "model": "eleven_flash_v2"
+      },
+      "expect": {
+        "modelId": "eleven_v4_turbo"
+      }
     },
     {
       "id": "model-multilingual",
       "op": "normalizeModel",
-      "input": { "model": "eleven_multilingual_v2" },
-      "expect": { "modelId": "eleven_v4_turbo" }
+      "input": {
+        "model": "eleven_multilingual_v2"
+      },
+      "expect": {
+        "modelId": "eleven_v4_turbo"
+      }
     },
     {
       "id": "model-piper",
       "op": "normalizeModel",
-      "input": { "model": "piper_tts" },
+      "input": {
+        "model": "piper_tts"
+      },
       "note": "A retired Piper id becomes the platform's local voice: browser TTS on the web, SAPI on the desktop.",
       "intended": "both",
       "expect": {
-        "web": { "modelId": "browser_tts" },
-        "desktop": { "modelId": "sapi" }
+        "web": {
+          "modelId": "browser_tts"
+        },
+        "desktop": {
+          "modelId": "sapi"
+        }
       }
     },
     {
       "id": "model-browser",
       "op": "normalizeModel",
-      "input": { "model": "browser_tts" },
+      "input": {
+        "model": "browser_tts"
+      },
       "note": "Web keeps browser TTS. Desktop has no browser voice, so browser_tts falls through to SAPI.",
       "intended": "both",
       "expect": {
-        "web": { "modelId": "browser_tts" },
-        "desktop": { "modelId": "sapi" }
+        "web": {
+          "modelId": "browser_tts"
+        },
+        "desktop": {
+          "modelId": "sapi"
+        }
       }
     },
     {
       "id": "model-empty",
       "op": "normalizeModel",
-      "input": { "model": "" },
+      "input": {
+        "model": ""
+      },
       "note": "An empty id is local speech on each platform.",
       "intended": "both",
       "expect": {
-        "web": { "modelId": "browser_tts" },
-        "desktop": { "modelId": "sapi" }
+        "web": {
+          "modelId": "browser_tts"
+        },
+        "desktop": {
+          "modelId": "sapi"
+        }
       }
     },
     {
       "id": "model-unknown",
       "op": "normalizeModel",
-      "input": { "model": "nope" },
+      "input": {
+        "model": "nope"
+      },
       "note": "An unknown id is local speech on each platform.",
       "intended": "both",
       "expect": {
-        "web": { "modelId": "browser_tts" },
-        "desktop": { "modelId": "sapi" }
+        "web": {
+          "modelId": "browser_tts"
+        },
+        "desktop": {
+          "modelId": "sapi"
+        }
       }
     },
     {
       "id": "model-sapi",
       "op": "normalizeModel",
-      "input": { "model": "sapi" },
+      "input": {
+        "model": "sapi"
+      },
       "note": "Desktop keeps SAPI. Web has no SAPI id, so it falls through to browser TTS.",
       "intended": "both",
       "expect": {
-        "web": { "modelId": "browser_tts" },
-        "desktop": { "modelId": "sapi" }
+        "web": {
+          "modelId": "browser_tts"
+        },
+        "desktop": {
+          "modelId": "sapi"
+        }
       }
     },
     {
       "id": "model-turbo-v2",
       "op": "normalizeModel",
-      "input": { "model": "eleven_turbo_v2" },
-      "note": "Web maps older Turbo ids onto v4 Turbo. Desktop's legacy list does not include them, so they become SAPI.",
-      "intended": "web",
+      "input": {
+        "model": "eleven_turbo_v2"
+      },
+      "note": "Legacy Turbo v2 maps to eleven_v4_turbo on both.",
       "expect": {
-        "web": { "modelId": "eleven_v4_turbo" },
-        "desktop": { "modelId": "sapi" }
+        "modelId": "eleven_v4_turbo"
       }
     },
     {
       "id": "model-turbo-v2-5",
       "op": "normalizeModel",
-      "input": { "model": "eleven_turbo_v2_5" },
-      "note": "Same gap as eleven_turbo_v2: web aliases it to v4 Turbo, desktop treats it as unknown and uses SAPI.",
-      "intended": "web",
+      "input": {
+        "model": "eleven_turbo_v2_5"
+      },
+      "note": "Legacy Turbo v2.5 maps to eleven_v4_turbo on both.",
       "expect": {
-        "web": { "modelId": "eleven_v4_turbo" },
-        "desktop": { "modelId": "sapi" }
+        "modelId": "eleven_v4_turbo"
       }
     },
     {
@@ -132,7 +186,11 @@
         "speed": 1,
         "spokenText": null,
         "requests": [
-          { "text": "Hello", "modelId": "eleven_v4_turbo", "voiceId": "v1" }
+          {
+            "text": "Hello",
+            "modelId": "eleven_v4_turbo",
+            "voiceId": "v1"
+          }
         ]
       }
     },
@@ -154,9 +212,21 @@
         "speed": 1,
         "spokenText": null,
         "requests": [
-          { "text": "[happy] Hello,", "modelId": "eleven_v4_turbo", "voiceId": "v1" },
-          { "text": "[happy] how are you?", "modelId": "eleven_v4_turbo", "voiceId": "v1" },
-          { "text": "[happy] I am here.", "modelId": "eleven_v4_turbo", "voiceId": "v1" }
+          {
+            "text": "[happy] Hello,",
+            "modelId": "eleven_v4_turbo",
+            "voiceId": "v1"
+          },
+          {
+            "text": "[happy] how are you?",
+            "modelId": "eleven_v4_turbo",
+            "voiceId": "v1"
+          },
+          {
+            "text": "[happy] I am here.",
+            "modelId": "eleven_v4_turbo",
+            "voiceId": "v1"
+          }
         ]
       }
     },
@@ -203,27 +273,20 @@
         "voiceId": "v1",
         "tag": ""
       },
-      "note": "Web still sends v4 Turbo. Desktop treats this id as local SAPI and does not call ElevenLabs.",
-      "intended": "web",
+      "note": "Legacy Turbo v2 is spoken through Eleven v4 Turbo on both.",
       "expect": {
-        "web": {
-          "route": "eleven",
-          "modelId": "eleven_v4_turbo",
-          "voiceId": "v1",
-          "speed": 1,
-          "spokenText": null,
-          "requests": [
-            { "text": "Hello", "modelId": "eleven_v4_turbo", "voiceId": "v1" }
-          ]
-        },
-        "desktop": {
-          "route": "sapi",
-          "modelId": "sapi",
-          "voiceId": "v1",
-          "speed": 1,
-          "spokenText": "Hello",
-          "requests": []
-        }
+        "route": "eleven",
+        "modelId": "eleven_v4_turbo",
+        "voiceId": "v1",
+        "speed": 1,
+        "spokenText": null,
+        "requests": [
+          {
+            "text": "Hello",
+            "modelId": "eleven_v4_turbo",
+            "voiceId": "v1"
+          }
+        ]
       }
     },
     {
@@ -237,15 +300,15 @@
         "voiceId": "v1",
         "tag": ""
       },
-      "note": "Desktop SAPI strips the tag and has nothing left to say. Web's browser path speaks the raw tag when stripping leaves the line empty.",
-      "intended": "desktop",
+      "note": "A tag-only phrase speaks nothing. The route and model id are still the platform fallback.",
+      "intended": "both",
       "expect": {
         "web": {
           "route": "browser",
           "modelId": "browser_tts",
           "voiceId": "v1",
           "speed": 1,
-          "spokenText": "[laugh]",
+          "spokenText": "",
           "requests": []
         },
         "desktop": {
@@ -269,29 +332,20 @@
         "voiceId": "v1",
         "tag": ""
       },
-      "note": "Speed is local, not sent to ElevenLabs. Web treats 0 as missing and uses 1. Desktop clamps 0 up to 0.25.",
-      "intended": "desktop",
+      "note": "Speed 0 clamps to 0.25. It is not sent in the ElevenLabs body.",
       "expect": {
-        "web": {
-          "route": "eleven",
-          "modelId": "eleven_v4_turbo",
-          "voiceId": "v1",
-          "speed": 1,
-          "spokenText": null,
-          "requests": [
-            { "text": "Hello", "modelId": "eleven_v4_turbo", "voiceId": "v1" }
-          ]
-        },
-        "desktop": {
-          "route": "eleven",
-          "modelId": "eleven_v4_turbo",
-          "voiceId": "v1",
-          "speed": 0.25,
-          "spokenText": null,
-          "requests": [
-            { "text": "Hello", "modelId": "eleven_v4_turbo", "voiceId": "v1" }
-          ]
-        }
+        "route": "eleven",
+        "modelId": "eleven_v4_turbo",
+        "voiceId": "v1",
+        "speed": 0.25,
+        "spokenText": null,
+        "requests": [
+          {
+            "text": "Hello",
+            "modelId": "eleven_v4_turbo",
+            "voiceId": "v1"
+          }
+        ]
       }
     },
     {
@@ -303,22 +357,15 @@
         "speed": 1.4,
         "pitch": 1.2
       },
-      "note": "Both keep the tag on v4 Turbo and clamp speed the same way. Web also returns pitch and the JSON body. Desktop's Prepared has neither; pitch stays on settings and the HTTP body is built later.",
-      "intended": "both",
+      "note": "v4 Turbo keeps tags. Pitch is returned (clamped 0.5–2) and the HTTP body is text plus model id. The local fallback omits both.",
       "expect": {
-        "web": {
-          "modelId": "eleven_v4_turbo",
+        "modelId": "eleven_v4_turbo",
+        "text": "Hello [laugh] there",
+        "speed": 1.4,
+        "pitch": 1.2,
+        "body": {
           "text": "Hello [laugh] there",
-          "speed": 1.4,
-          "pitch": 1.2,
-          "body": { "text": "Hello [laugh] there", "modelId": "eleven_v4_turbo" }
-        },
-        "desktop": {
-          "modelId": "eleven_v4_turbo",
-          "text": "Hello [laugh] there",
-          "speed": 1.4,
-          "pitch": null,
-          "body": null
+          "modelId": "eleven_v4_turbo"
         }
       }
     },
@@ -331,15 +378,15 @@
         "speed": 1.4,
         "pitch": 1.2
       },
-      "note": "Desktop SAPI strips tags. Web prepareSpeakRequest always builds an Eleven v4 Turbo body and leaves tags in the text; the browser route strips later, in speakPlan.",
+      "note": "The local fallback strips tags and ignores pitch. modelId is browser_tts on the web and sapi on the desktop.",
       "intended": "both",
       "expect": {
         "web": {
-          "modelId": "eleven_v4_turbo",
-          "text": "Hello [laugh] there",
+          "modelId": "browser_tts",
+          "text": "Hello there",
           "speed": 1.4,
-          "pitch": 1.2,
-          "body": { "text": "Hello [laugh] there", "modelId": "eleven_v4_turbo" }
+          "pitch": null,
+          "body": null
         },
         "desktop": {
           "modelId": "sapi",
@@ -353,23 +400,21 @@
     {
       "id": "prepare-speed-zero",
       "op": "prepareSpeak",
-      "input": { "phrase": "Hi", "model": "eleven_v4_turbo", "speed": 0, "pitch": 0 },
-      "note": "Web's `parseFloat(speed) || 1` turns 0 into 1 for both speed and pitch. Desktop clamps speed 0 to 0.25 and does not return pitch.",
-      "intended": "desktop",
+      "input": {
+        "phrase": "Hi",
+        "model": "eleven_v4_turbo",
+        "speed": 0,
+        "pitch": 0
+      },
+      "note": "Speed 0 clamps to 0.25. Pitch 0 means unset and becomes 1, then clamps to 0.5–2.",
       "expect": {
-        "web": {
-          "modelId": "eleven_v4_turbo",
+        "modelId": "eleven_v4_turbo",
+        "text": "Hi",
+        "speed": 0.25,
+        "pitch": 1,
+        "body": {
           "text": "Hi",
-          "speed": 1,
-          "pitch": 1,
-          "body": { "text": "Hi", "modelId": "eleven_v4_turbo" }
-        },
-        "desktop": {
-          "modelId": "eleven_v4_turbo",
-          "text": "Hi",
-          "speed": 0.25,
-          "pitch": null,
-          "body": null
+          "modelId": "eleven_v4_turbo"
         }
       }
     },
@@ -395,80 +440,92 @@
       "id": "default-tag-favorites",
       "op": "defaultTagFavorites",
       "input": {},
-      "note": "Web stars every built-in tag. Desktop's default SavedSpeechTag leaves favorite false, so a favorites-only list is empty.",
-      "intended": "web",
+      "note": "First run stars every built-in tag. A saved catalog keeps the stars it already has.",
       "expect": {
-        "web": {
-          "favorites": [
-            "laugh",
-            "cry",
-            "burp",
-            "loud",
-            "soft",
-            "sing",
-            "english accent",
-            "irish accent",
-            "pirate accent"
-          ]
-        },
-        "desktop": { "favorites": [] }
+        "favorites": [
+          "laugh",
+          "cry",
+          "burp",
+          "loud",
+          "soft",
+          "sing",
+          "english accent",
+          "irish accent",
+          "pirate accent"
+        ]
       }
     },
     {
       "id": "tag-brackets",
       "op": "normalizeTag",
-      "input": { "raw": "  [Laugh]  " },
-      "expect": { "name": "Laugh" }
+      "input": {
+        "raw": "  [Laugh]  "
+      },
+      "expect": {
+        "name": "Laugh"
+      }
     },
     {
       "id": "tag-spaces",
       "op": "normalizeTag",
-      "input": { "raw": "  sing   loud " },
-      "expect": { "name": "sing loud" }
+      "input": {
+        "raw": "  sing   loud "
+      },
+      "expect": {
+        "name": "sing loud"
+      }
     },
     {
       "id": "tag-inner-brackets",
       "op": "normalizeTag",
-      "input": { "raw": "a[b]c" },
-      "expect": { "name": "abc" }
+      "input": {
+        "raw": "a[b]c"
+      },
+      "expect": {
+        "name": "abc"
+      }
     },
     {
       "id": "tag-empty",
       "op": "normalizeTag",
-      "input": { "raw": "[]" },
-      "expect": { "name": "" }
+      "input": {
+        "raw": "[]"
+      },
+      "expect": {
+        "name": ""
+      }
     },
     {
       "id": "tag-none",
       "op": "normalizeTag",
-      "input": { "raw": "[none]" },
-      "note": "Web tag names reject none. Desktop normalizeSpeechTag keeps it. Style names reject none on both apps; this op is the tag normalizer.",
-      "intended": "web",
+      "input": {
+        "raw": "[none]"
+      },
+      "note": "[none] is a normal tag name. Style names still reject none.",
       "expect": {
-        "web": { "name": "" },
-        "desktop": { "name": "none" }
+        "name": "none"
       }
     },
     {
       "id": "tag-none-word",
       "op": "normalizeTag",
-      "input": { "raw": "NONE" },
-      "note": "Web compares the tag key case-insensitively and drops none. Desktop keeps the typed case.",
-      "intended": "web",
+      "input": {
+        "raw": "NONE"
+      },
+      "note": "NONE is kept with the typed case.",
       "expect": {
-        "web": { "name": "" },
-        "desktop": { "name": "NONE" }
+        "name": "NONE"
       }
     },
     {
       "id": "tag-long",
       "op": "normalizeTag",
-      "input": { "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
-      "note": "Web caps a tag name at 40 characters. Desktop normalizeSpeechTag does not. The desktop add-tag screen caps separately at the same 40.",
-      "intended": "web",
+      "input": {
+        "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "note": "Tag names have no length cap. The style editor still caps at 40.",
       "expect": {
-        "web": { "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
-        "desktop": { "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+        "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       }
     }
   ]

@@ -1,6 +1,6 @@
 # Shared golden fixtures
 
-Language-neutral input/output cases for behavior that both Gazer apps already implement. A future `gazer-core` (Rust, reached from C++ with cxx and from the web with WebAssembly) should satisfy the shared expectations. A case whose `expect` object has `web` and `desktop` keys is a known difference: each runner checks only its own side, and neither app is changed to match the other.
+Language-neutral input/output cases for behavior both Gazer apps implement the same way. A future `gazer-core` (Rust, reached from C++ with cxx and from the web with WebAssembly) should satisfy the shared expectations. A case whose `expect` object has `web` and `desktop` keys differs only in the local fallback voice: the web uses `browser_tts` (route `browser`) and the desktop uses `sapi` (route `sapi`). Unknown, empty, `piper_tts`, `browser_tts`, and `sapi` model ids normalize to that fallback. The fallback strips bracket tags and ignores pitch.
 
 ## Files
 
@@ -17,7 +17,7 @@ Language-neutral input/output cases for behavior that both Gazer apps already im
 | `id` | Stable name, unique inside the file |
 | `op` | Operation name below |
 | `input` | Arguments |
-| `expect` | One result object, or `{ "web", "desktop" }` when the apps differ |
+| `expect` | One result object, or `{ "web", "desktop" }` when the only difference is the fallback voice |
 | `note`, `intended` | Optional, next to `expect`. Documentation only; runners do not assert them |
 | `roundTrip` | Workspace only. When true, import → export → import must reproduce the same stored board |
 
@@ -27,11 +27,11 @@ Numbers compare with a small tolerance. `null` and `""` are different.
 
 ## Operations
 
-**Text.** `tokenize` → `{ tokens: [{ text, start, end }] }`. `padInsert` is a caret insert (`start == end`) and returns the padded chunk `{ text }`. `removeWord` / `deleteWordBefore` / `phraseInsert` / `phraseBackspace` return `{ text, caret }`. `phraseInsert` / `phraseBackspace` also take `ch` or `punctUndo`, and `proper` (lowercase lexicon names). Web applies the character or deletes one character. Desktop runs `planPhraseInsert` / `planPhraseBackspace` and otherwise does the same plain edit.
+**Text.** `tokenize` → `{ tokens: [{ text, start, end }] }`. NBSP (U+00A0) stays inside the token; other spaces still split words. `padInsert` is a caret insert (`start == end`) and returns the padded chunk `{ text }`. `removeWord` / `deleteWordBefore` / `phraseInsert` / `phraseBackspace` return `{ text, caret }`. `phraseInsert` / `phraseBackspace` also take `ch` or `punctUndo`, and `proper` (lowercase lexicon names). Both apps run the same auto-type plan: capitalize the first word and a lone `i`, expand `im`/`Im` to `I'm`, capitalize `i` before `'`, capitalize lexicon names of 3+ letters, capitalize after `.` `?` `!`, pull `. , ; : ? !` onto the previous word, and undo those with backspace. Anything else is a plain insert or a one-character delete. The web app has no proper-name lexicon, so live typing capitalizes a name only when a checker says it is one; the fixtures pass the list in `proper`.
 
-**ElevenLabs.** `normalizeModel` → `{ modelId }`. `speakPlan` is the routed send: `{ route, modelId, voiceId, speed, spokenText, requests }`. `route` is `eleven`, `browser`, or `sapi`. `requests` are the HTTP bodies (`text`, `modelId`, `voiceId`); speed is local and is not in the body. `prepareSpeak` is the raw `prepareSpeakRequest` result, including web `pitch` and `body`, which desktop does not return (`pitch` and `body` are null). `defaultTagNames` / `defaultTagFavorites` / `normalizeTag` cover the built-in tag list.
+**ElevenLabs.** `normalizeModel` → `{ modelId }`. Legacy Eleven ids, including `eleven_turbo_v2` and `eleven_turbo_v2_5`, become `eleven_v4_turbo` on both. `speakPlan` is the routed send: `{ route, modelId, voiceId, speed, spokenText, requests }`. `route` is `eleven`, `browser`, or `sapi`. `requests` are the HTTP bodies (`text`, `modelId`, `voiceId`); speed is local and is not in the body. Speed 0 clamps to 0.25. A phrase that is only a tag speaks nothing on the fallback voice. `prepareSpeak` returns `{ modelId, text, speed, pitch, body }`. On v4 Turbo, pitch is clamped to 0.5–2 (0 means unset and becomes 1) and `body` is `{ text, modelId }`. On the fallback voice, pitch and body are null and tags are stripped. `defaultTagNames` lists the nine built-in tags. `defaultTagFavorites` is those nine on a first run; a catalog the user already saved is left alone. `normalizeTag` keeps the typed name, including `none` / `NONE`, with no length cap. Style names still reject `none` and still cap at 40.
 
-**Workspace.** `importReplace` reads `input` as the JSON document. Success is `{ ok: true, activeTopicId, topics, settings }`. `settings` lists only fields the file set and that platform kept. Failure is `{ ok: false, error }`. Topics omit thread and border color. Button `symbol` is the icon name.
+**Workspace.** `importReplace` reads `input` as the JSON document. Success is `{ ok: true, activeTopicId, topics, settings }`. `settings` lists only fields the file set. Failure is `{ ok: false, error }`. An unknown format, including `gazer-soundboard`, is `Not a Gazer board file`. `{}` is `Invalid file`. Topics omit thread and border color. Button `symbol` is the icon name. A missing label becomes `Button`. A topic that omits its fields becomes `Topic N`, icon `folder`, color `#a0a0a0`, and a 4×2 grid. Grids may be up to 12 columns and 8 rows. A `colSpan` wider than the space left in the row shrinks to fit. Model ids are not trimmed: a padded or whitespace-only id is invalid and becomes the platform fallback; a missing or empty model is left unset. Speed is kept exactly, clamped only to 0.5–2. Theme, accent, and font size are kept. Font size clamps to 16–48. The desktop `boards.json` save is still `gazer-soundboard`; that path is not this import.
 
 ## Runners
 

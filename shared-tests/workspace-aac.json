@@ -240,7 +240,11 @@
             "buttons": []
           }
         ],
-        "settings": { "speed": "3", "pitch": "0.1", "volume": "9" }
+        "settings": {
+          "speed": "3",
+          "pitch": "0.1",
+          "volume": "9"
+        }
       },
       "expect": {
         "ok": true,
@@ -256,7 +260,11 @@
             "buttons": []
           }
         ],
-        "settings": { "speed": 2, "pitch": 0.5, "volume": 5 }
+        "settings": {
+          "speed": 2,
+          "pitch": 0.5,
+          "volume": 5
+        }
       }
     },
     {
@@ -278,7 +286,11 @@
             "buttons": []
           }
         ],
-        "settings": { "speed": "1.5", "pitch": "1.5", "volume": "1.6" }
+        "settings": {
+          "speed": "1.5",
+          "pitch": "1.5",
+          "volume": "1.6"
+        }
       },
       "expect": {
         "ok": true,
@@ -294,20 +306,37 @@
             "buttons": []
           }
         ],
-        "settings": { "speed": 1.5, "pitch": 1.5, "volume": 2 }
+        "settings": {
+          "speed": 1.5,
+          "pitch": 1.5,
+          "volume": 2
+        }
       }
     },
     {
       "id": "empty-topics",
       "op": "importReplace",
-      "input": { "format": "aac-workspace", "version": 1, "topics": [] },
-      "expect": { "ok": false, "error": "Export has no topics" }
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "topics": []
+      },
+      "expect": {
+        "ok": false,
+        "error": "Export has no topics"
+      }
     },
     {
       "id": "missing-topics",
       "op": "importReplace",
-      "input": { "format": "aac-workspace", "extra": 1 },
-      "expect": { "ok": false, "error": "Export has no topics" }
+      "input": {
+        "format": "aac-workspace",
+        "extra": 1
+      },
+      "expect": {
+        "ok": false,
+        "error": "Export has no topics"
+      }
     },
     {
       "id": "bad-format",
@@ -326,22 +355,20 @@
           }
         ]
       },
-      "note": "Both reject an unknown format. The sentences differ.",
-      "intended": "both",
+      "note": "An unknown format is rejected with this sentence on both.",
       "expect": {
-        "web": { "ok": false, "error": "Not a Gazer board file" },
-        "desktop": { "ok": false, "error": "Not an AAC Workspace export file" }
+        "ok": false,
+        "error": "Not a Gazer board file"
       }
     },
     {
       "id": "empty-object",
       "op": "importReplace",
       "input": {},
-      "note": "Desktop treats a completely empty object as an invalid file. Web reports that it has no topics.",
-      "intended": "desktop",
+      "note": "A completely empty object is an invalid file. A file with a format and no topics still says it has no topics.",
       "expect": {
-        "web": { "ok": false, "error": "Export has no topics" },
-        "desktop": { "ok": false, "error": "Invalid file" }
+        "ok": false,
+        "error": "Invalid file"
       }
     },
     {
@@ -363,28 +390,14 @@
             "buttons": []
           }
         ],
-        "settings": { "model": "eleven_v4_turbo" }
-      },
-      "note": "Desktop still accepts the older gazer-soundboard format. Web only accepts aac-workspace.",
-      "intended": "desktop",
-      "expect": {
-        "web": { "ok": false, "error": "Not a Gazer board file" },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": { "model": "eleven_v4_turbo" }
+        "settings": {
+          "model": "eleven_v4_turbo"
         }
+      },
+      "note": "The old gazer-soundboard format is rejected. boards.json on the desktop still uses that format for its own save.",
+      "expect": {
+        "ok": false,
+        "error": "Not a Gazer board file"
       }
     },
     {
@@ -406,7 +419,9 @@
             "buttons": []
           }
         ],
-        "settings": { "model": "piper_tts" }
+        "settings": {
+          "model": "piper_tts"
+        }
       },
       "note": "Imported piper_tts becomes browser TTS on the web and SAPI on the desktop.",
       "intended": "both",
@@ -425,7 +440,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "browser_tts" }
+          "settings": {
+            "model": "browser_tts"
+          }
         },
         "desktop": {
           "ok": true,
@@ -441,7 +458,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "sapi" }
+          "settings": {
+            "model": "sapi"
+          }
         }
       }
     },
@@ -464,7 +483,10 @@
             "buttons": []
           }
         ],
-        "settings": { "model": "piper_tts", "piperVoice": "en_US-lessac-medium" }
+        "settings": {
+          "model": "piper_tts",
+          "piperVoice": "en_US-lessac-medium"
+        }
       },
       "note": "piperVoice is ignored on both sides. The result matches model-piper, which has no piperVoice field.",
       "intended": "both",
@@ -483,7 +505,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "browser_tts" }
+          "settings": {
+            "model": "browser_tts"
+          }
         },
         "desktop": {
           "ok": true,
@@ -499,7 +523,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "sapi" }
+          "settings": {
+            "model": "sapi"
+          }
         }
       }
     },
@@ -522,7 +548,9 @@
             "buttons": []
           }
         ],
-        "settings": { "model": "browser_tts" }
+        "settings": {
+          "model": "browser_tts"
+        }
       },
       "note": "Web stores browser_tts. Desktop maps that id to SAPI.",
       "intended": "both",
@@ -541,7 +569,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "browser_tts" }
+          "settings": {
+            "model": "browser_tts"
+          }
         },
         "desktop": {
           "ok": true,
@@ -557,7 +587,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "sapi" }
+          "settings": {
+            "model": "sapi"
+          }
         }
       }
     },
@@ -580,42 +612,27 @@
             "buttons": []
           }
         ],
-        "settings": { "model": "eleven_turbo_v2" }
+        "settings": {
+          "model": "eleven_turbo_v2"
+        }
       },
-      "note": "Web keeps this on Eleven as v4 Turbo. Desktop stores SAPI.",
-      "intended": "web",
+      "note": "An imported Turbo v2 id is stored as eleven_v4_turbo.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": { "model": "eleven_v4_turbo" }
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": { "model": "sapi" }
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {
+          "model": "eleven_v4_turbo"
         }
       }
     },
@@ -638,10 +655,12 @@
             "buttons": []
           }
         ],
-        "settings": { "model": " eleven_v4_turbo " }
+        "settings": {
+          "model": " eleven_v4_turbo "
+        }
       },
-      "note": "Desktop trims the model id, then maps it to v4 Turbo. Web does not trim, misses the alias, and stores browser TTS.",
-      "intended": "desktop",
+      "note": "Model ids are not trimmed. A padded id is invalid and becomes the platform fallback.",
+      "intended": "both",
       "expect": {
         "web": {
           "ok": true,
@@ -657,7 +676,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "browser_tts" }
+          "settings": {
+            "model": "browser_tts"
+          }
         },
         "desktop": {
           "ok": true,
@@ -673,7 +694,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "eleven_v4_turbo" }
+          "settings": {
+            "model": "sapi"
+          }
         }
       }
     },
@@ -696,10 +719,12 @@
             "buttons": []
           }
         ],
-        "settings": { "model": "   " }
+        "settings": {
+          "model": "   "
+        }
       },
-      "note": "A whitespace model is truthy on the web and misses every alias, so it becomes browser TTS. Desktop trims it to empty and leaves the model unset.",
-      "intended": "desktop",
+      "note": "A whitespace-only model is not trimmed to empty. It is an invalid id and becomes the platform fallback. A missing or empty model is left unset.",
+      "intended": "both",
       "expect": {
         "web": {
           "ok": true,
@@ -715,7 +740,9 @@
               "buttons": []
             }
           ],
-          "settings": { "model": "browser_tts" }
+          "settings": {
+            "model": "browser_tts"
+          }
         },
         "desktop": {
           "ok": true,
@@ -731,7 +758,9 @@
               "buttons": []
             }
           ],
-          "settings": {}
+          "settings": {
+            "model": "sapi"
+          }
         }
       }
     },
@@ -754,42 +783,27 @@
             "buttons": []
           }
         ],
-        "settings": { "speed": 1.26 }
+        "settings": {
+          "speed": 1.26
+        }
       },
-      "note": "The web speed slider steps by 0.1, so 1.26 becomes 1.3. Desktop stores 1.26; its settings clamp does not snap to the step.",
-      "intended": "unclear",
+      "note": "Board speed is stored exactly. It is only clamped to 0.5–2. The pitch slider still steps by 0.1.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": { "speed": 1.3 }
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": { "speed": 1.26 }
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {
+          "speed": 1.26
         }
       }
     },
@@ -819,45 +833,26 @@
           "model": "eleven_v4_turbo"
         }
       },
-      "note": "Web applies theme, accent, and font size (font size clamps to 16–48). Desktop workspace import keeps only model, speed, pitch, and volume.",
-      "intended": "web",
+      "note": "Theme, accent, and font size are kept. Font size clamps to 16–48, so 100 becomes 48.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": {
-            "theme": "dark",
-            "accentColor": "#112233",
-            "fontSize": 48,
-            "model": "eleven_v4_turbo"
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
           }
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": { "model": "eleven_v4_turbo" }
+        ],
+        "settings": {
+          "theme": "dark",
+          "accentColor": "#112233",
+          "fontSize": 48,
+          "model": "eleven_v4_turbo"
         }
       }
     },
@@ -894,69 +889,36 @@
           }
         ]
       },
-      "note": "Web allows 12 columns and 8 rows, so 8×7 and column 1 stay. Desktop's board max is 6, so this grid is repacked to 6×6 and the button moves to 0,0.",
-      "intended": "both",
+      "note": "Grids may be up to 12 columns and 8 rows. 8×7 stays 8×7.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 8,
-              "gridRows": 7,
-              "buttons": [
-                {
-                  "id": "b1",
-                  "label": "Yes",
-                  "symbol": "check",
-                  "color": "#81C995",
-                  "sourceText": "yes",
-                  "utteranceText": "yes",
-                  "effectsBaked": false,
-                  "col": 1,
-                  "row": 0,
-                  "colSpan": 1,
-                  "rowSpan": 1
-                }
-              ]
-            }
-          ],
-          "settings": {}
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 6,
-              "gridRows": 6,
-              "buttons": [
-                {
-                  "id": "b1",
-                  "label": "Yes",
-                  "symbol": "check",
-                  "color": "#81C995",
-                  "sourceText": "yes",
-                  "utteranceText": "yes",
-                  "effectsBaked": false,
-                  "col": 0,
-                  "row": 0,
-                  "colSpan": 1,
-                  "rowSpan": 1
-                }
-              ]
-            }
-          ],
-          "settings": {}
-        }
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 8,
+            "gridRows": 7,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Yes",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": "yes",
+                "utteranceText": "yes",
+                "effectsBaked": false,
+                "col": 1,
+                "row": 0,
+                "colSpan": 1,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ],
+        "settings": {}
       }
     },
     {
@@ -992,69 +954,36 @@
           }
         ]
       },
-      "note": "Web caps colSpan at 12 and leaves it wider than the 4-column grid. Desktop repacks the cell to a 1×1 span.",
-      "intended": "unclear",
+      "note": "A colSpan wider than the row shrinks to the columns that are left (here 4). It does not become 1 or 12.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": [
-                {
-                  "id": "b1",
-                  "label": "Yes",
-                  "symbol": "check",
-                  "color": "#81C995",
-                  "sourceText": "yes",
-                  "utteranceText": "yes",
-                  "effectsBaked": false,
-                  "col": 0,
-                  "row": 0,
-                  "colSpan": 12,
-                  "rowSpan": 1
-                }
-              ]
-            }
-          ],
-          "settings": {}
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": [
-                {
-                  "id": "b1",
-                  "label": "Yes",
-                  "symbol": "check",
-                  "color": "#81C995",
-                  "sourceText": "yes",
-                  "utteranceText": "yes",
-                  "effectsBaked": false,
-                  "col": 0,
-                  "row": 0,
-                  "colSpan": 1,
-                  "rowSpan": 1
-                }
-              ]
-            }
-          ],
-          "settings": {}
-        }
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Yes",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": "yes",
+                "utteranceText": "yes",
+                "effectsBaked": false,
+                "col": 0,
+                "row": 0,
+                "colSpan": 4,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ],
+        "settings": {}
       }
     },
     {
@@ -1084,69 +1013,36 @@
           }
         ]
       },
-      "note": "Web names a missing label Button and leaves the phrase null. Desktop keeps an empty label and empty phrase strings. Not round-tripped: web's second import fills the phrase from the defaulted label.",
-      "intended": "web",
+      "note": "A missing label becomes Button. The phrase stays empty on this first import.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": [
-                {
-                  "id": "b1",
-                  "label": "Button",
-                  "symbol": "check",
-                  "color": "#81C995",
-                  "sourceText": null,
-                  "utteranceText": null,
-                  "effectsBaked": false,
-                  "col": 0,
-                  "row": 0,
-                  "colSpan": 1,
-                  "rowSpan": 1
-                }
-              ]
-            }
-          ],
-          "settings": {}
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Talk",
-              "icon": "chat",
-              "color": "#ffffff",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": [
-                {
-                  "id": "b1",
-                  "label": "",
-                  "symbol": "check",
-                  "color": "#81C995",
-                  "sourceText": "",
-                  "utteranceText": "",
-                  "effectsBaked": false,
-                  "col": 0,
-                  "row": 0,
-                  "colSpan": 1,
-                  "rowSpan": 1
-                }
-              ]
-            }
-          ],
-          "settings": {}
-        }
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Button",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": null,
+                "utteranceText": null,
+                "effectsBaked": false,
+                "col": 0,
+                "row": 0,
+                "colSpan": 1,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ],
+        "settings": {}
       }
     },
     {
@@ -1157,43 +1053,28 @@
         "format": "aac-workspace",
         "version": 1,
         "activeTopicId": "t1",
-        "topics": [{ "id": "t1" }]
+        "topics": [
+          {
+            "id": "t1"
+          }
+        ]
       },
-      "note": "Missing topic fields use each app's defaults: web Topic 1, folder, the first palette color, 4×2; desktop Topic, blank icon and color, 4×3.",
-      "intended": "both",
+      "note": "A topic with only an id becomes Topic N, folder, #a0a0a0, and 4×2.",
       "expect": {
-        "web": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Topic 1",
-              "icon": "folder",
-              "color": "#a0a0a0",
-              "gridCols": 4,
-              "gridRows": 2,
-              "buttons": []
-            }
-          ],
-          "settings": {}
-        },
-        "desktop": {
-          "ok": true,
-          "activeTopicId": "t1",
-          "topics": [
-            {
-              "id": "t1",
-              "name": "Topic",
-              "icon": "",
-              "color": "",
-              "gridCols": 4,
-              "gridRows": 3,
-              "buttons": []
-            }
-          ],
-          "settings": {}
-        }
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Topic 1",
+            "icon": "folder",
+            "color": "#a0a0a0",
+            "gridCols": 4,
+            "gridRows": 2,
+            "buttons": []
+          }
+        ],
+        "settings": {}
       }
     }
   ]

@@ -220,7 +220,8 @@
      */
     function importBoardFromObject(data, mode) {
       const importMode = mode || "replace";
-      if (!data || typeof data !== "object") throw new Error("Invalid file");
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid file");
+      if (Object.keys(data).length === 0) throw new Error("Invalid file");
       if (data.format && data.format !== BOARD_EXPORT_FORMAT) {
         throw new Error("Not a Gazer board file");
       }

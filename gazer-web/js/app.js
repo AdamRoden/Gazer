@@ -191,9 +191,11 @@
       return Math.round(VOLUME_STOP_GAINS[s - 1] * 100);
     }
 
+    /** Exact saved speed. The slider steps by 0.1 only while the user drags it. */
+    let currentSpeechSpeed = 1;
+
     function getSpeechSpeed() {
-      const n = parseFloat(speedSlider?.value);
-      return Number.isFinite(n) ? clamp(n, 0.25, 4) : 1;
+      return Number.isFinite(currentSpeechSpeed) ? currentSpeechSpeed : 1;
     }
 
     function getSpeechPitch() {
@@ -486,6 +488,8 @@
       setSavedSelection: (sel) => { savedDisplaySelection = sel; },
       getCurrentFontSize: () => currentFontSize,
       insertChunk: (chunk) => composeInsert(chunk),
+      composeInsert: (chunk) => composeInsert(chunk),
+      composeBackspace: () => composeBackspace(),
       canInsertTag,
       listSavedTags: () => (VoiceTags ? VoiceTags.names() : null),
       persistSavedTags: (tags) => { if (VoiceTags) VoiceTags.replaceFromNames(tags); }
@@ -519,15 +523,56 @@
       return full;
     }
 
-    /** Canonical compose typing path: orthography then setText. */
+    let phrasePunctUndo = false;
+
+    function isProperName(word) {
+      return !!(window.VoicePredict && typeof VoicePredict.isProperName === "function"
+        && VoicePredict.isProperName(word));
+    }
+
+    /** Canonical compose typing path: desktop auto-type, then orthography. */
     function composeInsert(chunk) {
       const text = getText();
       const { start, end } = getDisplayCaretRange();
+      const ch = chunk == null ? "" : String(chunk);
+      if (start === end && ch.length === 1 && window.AacCompose
+          && typeof AacCompose.planPhraseInsert === "function") {
+        const edit = AacCompose.planPhraseInsert(text, start, ch, isProperName);
+        if (edit.apply) {
+          phrasePunctUndo = !!edit.punctUndo;
+          setText(text.slice(0, edit.start) + edit.text + text.slice(edit.end), edit.caret);
+          focusDisplayInput();
+          return;
+        }
+      }
+      phrasePunctUndo = false;
       if (window.VoicePredict && typeof VoicePredict.applyInsert === "function") {
         const res = VoicePredict.applyInsert(text, start, end, chunk);
         setText(res.text, res.caret);
       } else {
-        setText(text.substring(0, start) + chunk + text.substring(end), start + String(chunk).length);
+        setText(text.substring(0, start) + ch + text.substring(end), start + ch.length);
+      }
+      focusDisplayInput();
+    }
+
+    function composeBackspace() {
+      const text = getText();
+      const { start, end } = getDisplayCaretRange();
+      if (start !== end) {
+        phrasePunctUndo = false;
+        setText(text.slice(0, start) + text.slice(end), start);
+        focusDisplayInput();
+        return;
+      }
+      const edit = window.AacCompose && typeof AacCompose.planPhraseBackspace === "function"
+        ? AacCompose.planPhraseBackspace(text, start, phrasePunctUndo, isProperName)
+        : { apply: false };
+      if (edit.apply) {
+        phrasePunctUndo = !!edit.punctUndo;
+        setText(text.slice(0, edit.start) + edit.text + text.slice(edit.end), edit.caret);
+      } else if (start > 0) {
+        phrasePunctUndo = false;
+        setText(text.slice(0, start - 1) + text.slice(start), start - 1);
       }
       focusDisplayInput();
     }
@@ -552,6 +597,7 @@
         getCaret: getDisplayCaretRange,
         focus: focusDisplayInput,
         composeInsert,
+        composeBackspace,
         lsGet,
         lsSet,
         onChange: null,
@@ -648,11 +694,22 @@
       if (!el || !valEl) return;
       const saved = lsGet(storeKey);
       if (saved !== null) el.value = saved;
+      if (storeKey === "elevenlabs_speed") {
+        const n = parseFloat(saved != null ? saved : el.value);
+        currentSpeechSpeed = Number.isFinite(n) ? clamp(n, 0.5, 2) : 1;
+      }
       const paint = () => {
         valEl.textContent = isFloat ? parseFloat(el.value).toFixed(2) : el.value;
       };
       paint();
-      el.addEventListener("input", () => { paint(); lsSet(storeKey, el.value); });
+      el.addEventListener("input", () => {
+        paint();
+        lsSet(storeKey, el.value);
+        if (storeKey === "elevenlabs_speed") {
+          const n = parseFloat(el.value);
+          if (Number.isFinite(n)) currentSpeechSpeed = n;
+        }
+      });
     }
 
     /** Amplifier: 5 stops -> gain 1-5; label shows 100%-500%. */
@@ -859,12 +916,21 @@
       }
       if (settings.model) Voices.setModel(settings.model);
       // settings.piperVoice is a stale field from older exports. Ignore it.
+      // Speed stays exact (no 0.1 step). Pitch still follows the slider step.
+      if (settings.speed != null && settings.speed !== "") {
+        const n = typeof settings.speed === "number" ? settings.speed : parseFloat(settings.speed);
+        if (Number.isFinite(n)) {
+          currentSpeechSpeed = clamp(n, 0.5, 2);
+          lsSet("elevenlabs_speed", String(currentSpeechSpeed));
+          if (speedSlider) speedSlider.value = String(currentSpeechSpeed);
+          if (valSpeed) valSpeed.textContent = currentSpeechSpeed.toFixed(2);
+        }
+      }
       const fireSlider = (el, value) => {
         if (!el || value == null || value === "") return;
         el.value = value;
         el.dispatchEvent(new Event("input"));
       };
-      fireSlider(speedSlider, settings.speed);
       fireSlider(pitchSlider, settings.pitch);
       if (settings.volume != null && settings.volume !== "" && volumeSlider) {
         const n = parseFloat(settings.volume);

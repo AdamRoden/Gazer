@@ -39,6 +39,8 @@ void ElevenRequestTest::normalizeAliasesAndUnknown()
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_flash_v2_5")), QString(kModelTurbo));
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_flash_v2")), QString(kModelTurbo));
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_multilingual_v2")), QString(kModelTurbo));
+    QCOMPARE(normalizeModelId(QStringLiteral("eleven_turbo_v2")), QString(kModelTurbo));
+    QCOMPARE(normalizeModelId(QStringLiteral("eleven_turbo_v2_5")), QString(kModelTurbo));
     QCOMPARE(normalizeModelId(QStringLiteral("sapi")), QString(kModelSapi));
     QCOMPARE(normalizeModelId(QString()), QString(kModelSapi));
     QCOMPARE(normalizeModelId(QStringLiteral("browser_tts")), QString(kModelSapi));
@@ -51,6 +53,8 @@ void ElevenRequestTest::isElevenAfterNormalize()
     QVERIFY(isElevenModel(QStringLiteral("eleven_v4_turbo")));
     QVERIFY(isElevenModel(QStringLiteral("eleven_v3")));
     QVERIFY(isElevenModel(QStringLiteral("eleven_flash_v2")));
+    QVERIFY(isElevenModel(QStringLiteral("eleven_turbo_v2")));
+    QVERIFY(isElevenModel(QStringLiteral("eleven_turbo_v2_5")));
     QVERIFY(!isElevenModel(QStringLiteral("sapi")));
     QVERIFY(!isElevenModel(QStringLiteral("browser_tts")));
 }

@@ -32,15 +32,19 @@ test("an empty styles array is a real tag catalog", () => {
   assert.deepStrictEqual(catalog.favorites, []);
 });
 
-test("tag names drop brackets and reject none", () => {
+test("tag names drop brackets and keep none and long names", () => {
   const catalog = Tags.parseCatalog({
     styles: [" [Laugh] ", "none", "", "soft  night"],
     favorites: ["laugh"]
   });
-  assert.deepStrictEqual(catalog.styles, ["Laugh", "soft night"]);
+  assert.deepStrictEqual(catalog.styles, ["Laugh", "none", "soft night"]);
   assert.deepStrictEqual(catalog.favorites, ["Laugh"]);
-  assert.strictEqual(Tags.normalizeName("none"), "");
+  assert.strictEqual(Tags.normalizeName("none"), "none");
+  assert.strictEqual(Tags.normalizeName("NONE"), "NONE");
+  assert.strictEqual(Tags.normalizeName("[none]"), "none");
   assert.strictEqual(Tags.normalizeName("[whisper]"), "whisper");
+  const long = "a".repeat(41);
+  assert.strictEqual(Tags.normalizeName(long), long);
 });
 
 test("json wins, and a missing key seeds from the comma list without writing", () => {
@@ -57,8 +61,8 @@ test("json wins, and a missing key seeds from the comma list without writing", (
     if (key === Tags.LEGACY_KEY) return "[laugh], none, giggle";
     return null;
   });
-  assert.deepStrictEqual(seeded.styles, ["laugh", "giggle"]);
-  assert.deepStrictEqual(seeded.favorites, ["laugh", "giggle"]);
+  assert.deepStrictEqual(seeded.styles, ["laugh", "none", "giggle"]);
+  assert.deepStrictEqual(seeded.favorites, ["laugh", "none", "giggle"]);
 
   const empty = Tags.readStored((key) => (
     key === Tags.STORAGE_KEY ? "{\"styles\":[],\"favorites\":[]}" : "laugh"
@@ -72,7 +76,7 @@ test("json wins, and a missing key seeds from the comma list without writing", (
 test("replacing names keeps stars on survivors and stars new names", () => {
   let catalog = Tags.toggleFavorite(Tags.defaultCatalog(), "laugh");
   catalog = Tags.replaceNames(catalog, ["laugh", "cry", "none", "giggle", "Giggle"]);
-  assert.deepStrictEqual(catalog.styles, ["laugh", "cry", "giggle"]);
+  assert.deepStrictEqual(catalog.styles, ["laugh", "cry", "none", "giggle"]);
   assert.strictEqual(Tags.isFavorite(catalog, "laugh"), false);
   assert.strictEqual(Tags.isFavorite(catalog, "cry"), true);
   assert.strictEqual(Tags.isFavorite(catalog, "giggle"), true);
@@ -85,7 +89,8 @@ test("add stars the new tag and trash removes it", () => {
   assert.strictEqual(added.name, "giggle");
   assert.ok(Tags.isFavorite(added.catalog, "giggle"));
   assert.strictEqual(Tags.add(added.catalog, "Giggle").ok, false);
-  assert.strictEqual(Tags.add(start, "none").reason, "empty");
+  assert.strictEqual(Tags.add(start, "none").ok, true);
+  assert.strictEqual(Tags.add(start, "none").name, "none");
   let catalog = Tags.toggleFavorite(added.catalog, "giggle");
   assert.strictEqual(Tags.isFavorite(catalog, "giggle"), false);
   const trashed = Tags.trash(catalog, "laugh");

@@ -405,6 +405,10 @@
   }
 
   function doBackspace() {
+    if (opts && typeof opts.composeBackspace === "function") {
+      opts.composeBackspace();
+      return;
+    }
     const text = opts && opts.getText ? opts.getText() : "";
     const { start, end } = readCaret(text);
     if (start !== end) deleteSpan(start, end, start);

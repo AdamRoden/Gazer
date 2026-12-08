@@ -1,7 +1,8 @@
 /**
  * Insert-tag catalog. Same shape as voice styles: a full list plus favorites.
  * A missing key is the built-in tags, all starred. An old comma list seeds
- * that catalog until the user edits. Choosing one inserts [tag] at the caret.
+ * that catalog until the user edits. Names are kept as typed: "none" is allowed
+ * and there is no length cap. Choosing one inserts [tag] at the caret.
  */
 (function (root, factory) {
   "use strict";
@@ -32,8 +33,7 @@
   const catalogApi = Styles.createCatalog({
     builtins: DEFAULT_TAGS,
     defaultFavorites: DEFAULT_TAGS,
-    rejectKey: "none",
-    nameMax: Styles.STYLE_NAME_MAX
+    nameMax: null
   });
 
   function parseLegacyList(raw) {

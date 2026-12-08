@@ -33,7 +33,8 @@ bool isLegacyEleven(const QString& s)
 {
     return s == kModelTurbo || s == QLatin1String("eleven_v3")
            || s == QLatin1String("eleven_flash_v2_5") || s == QLatin1String("eleven_flash_v2")
-           || s == QLatin1String("eleven_multilingual_v2") || s == QLatin1String("eleven_v4");
+           || s == QLatin1String("eleven_multilingual_v2") || s == QLatin1String("eleven_v4")
+           || s == QLatin1String("eleven_turbo_v2") || s == QLatin1String("eleven_turbo_v2_5");
 }
 
 QByteArray jsonBytes(const QJsonObject& obj)
@@ -305,7 +306,8 @@ QString keyQuickstartUrl()
     return QStringLiteral("https://elevenlabs.io/app/api/api-keys?quickstart=true");
 }
 
-Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel, double speed)
+Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel, double speed,
+                                 double pitch)
 {
     const QString phraseStr(phrase);
     const QString modelId = normalizeModelId(selectedModel);
@@ -313,6 +315,12 @@ Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel, doub
     out.modelId = modelId;
     out.text = modelId == kModelTurbo ? phraseStr : stripInlineTags(phraseStr);
     out.localSpeed = clampOrDefault(speed, kDesiredSpeedMin, kDesiredSpeedMax, 1.0);
+    double pitchValue = pitch;
+    if (!std::isfinite(pitchValue) || pitchValue == 0.0) {
+        pitchValue = 1.0;
+    }
+    out.localPitch = std::clamp(pitchValue, 0.5, 2.0);
+    out.pitchApplies = modelId == kModelTurbo;
     return out;
 }
 

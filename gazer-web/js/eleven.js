@@ -226,19 +226,39 @@
     return id;
   }
 
+  function finiteNumber(raw) {
+    const n = typeof raw === "number" ? raw : parseFloat(raw);
+    return Number.isFinite(n) ? n : null;
+  }
+
   /**
-   * Always eleven_v4_turbo. Bracket tags stay in the text.
-   * Speed and pitch stay in fx. The API body is unprocessed text.
+   * Eleven v4 Turbo keeps bracket tags and returns pitch plus the HTTP body.
+   * A local fallback model strips tags, ignores pitch, and has no body.
+   * Speed 0 is a real value and clamps to 0.25. Pitch 0 means unset and becomes 1.
+   * Omitting `model` stays on Eleven so the PCM stream path does not change.
    */
   function prepareSpeakRequest(input) {
-    const phrase = String(input.phrase || "");
-    const speed = clamp(parseFloat(input.speed) || 1, 0.25, 4);
-    const pitch = clamp(parseFloat(input.pitch) || 1, 0.5, 2);
-    const modelId = elevenModelId();
+    const src = input || {};
+    const phrase = String(src.phrase || "");
+    const hasModel = Object.prototype.hasOwnProperty.call(src, "model");
+    const modelId = hasModel
+      ? normalizeModelId(src.model == null ? "" : String(src.model))
+      : elevenModelId();
+    const eleven = !hasModel || (global.AacSpeechEngines
+      && typeof global.AacSpeechEngines.isElevenModel === "function"
+      && global.AacSpeechEngines.isElevenModel(modelId));
+    const speedRaw = finiteNumber(src.speed);
+    const speed = clamp(speedRaw == null ? 1 : speedRaw, 0.25, 4);
+    const text = eleven ? phrase : stripInlineTags(phrase);
+    if (!eleven) {
+      return { modelId, text, body: null, fx: { speed, pitch: null } };
+    }
+    const pitchRaw = finiteNumber(src.pitch);
+    const pitch = clamp(pitchRaw == null || pitchRaw === 0 ? 1 : pitchRaw, 0.5, 2);
     return {
       modelId,
-      text: phrase,
-      body: { text: phrase, model_id: modelId },
+      text,
+      body: { text, model_id: modelId },
       fx: { speed, pitch }
     };
   }

@@ -511,6 +511,10 @@ bool AppSettings::applyJsonObject(const QJsonObject& o)
     speechSpeed = o.value(QStringLiteral("speechSpeed")).toDouble(speechSpeed);
     speechPitch = o.value(QStringLiteral("speechPitch")).toDouble(speechPitch);
     speechVolume = o.value(QStringLiteral("speechVolume")).toDouble(speechVolume);
+    boardFileTheme = o.value(QStringLiteral("boardFileTheme")).toString();
+    boardFileAccent = o.value(QStringLiteral("boardFileAccent")).toString();
+    boardFileAccentSet = o.value(QStringLiteral("boardFileAccentSet")).toBool(false);
+    boardFileFontSize = o.value(QStringLiteral("boardFileFontSize")).toInt(0);
     speechOutputId = o.value(QStringLiteral("speechOutputId")).toString(speechOutputId);
     speechOutputName = o.value(QStringLiteral("speechOutputName")).toString(speechOutputName);
     speechLangFilter = o.value(QStringLiteral("speechLangFilter")).toString(speechLangFilter);
@@ -802,6 +806,16 @@ QJsonObject AppSettings::toJsonObject() const
     o.insert(QStringLiteral("speechSpeed"), copy.speechSpeed);
     o.insert(QStringLiteral("speechPitch"), copy.speechPitch);
     o.insert(QStringLiteral("speechVolume"), copy.speechVolume);
+    if (!copy.boardFileTheme.isEmpty()) {
+        o.insert(QStringLiteral("boardFileTheme"), copy.boardFileTheme);
+    }
+    if (copy.boardFileAccentSet) {
+        o.insert(QStringLiteral("boardFileAccent"), copy.boardFileAccent);
+        o.insert(QStringLiteral("boardFileAccentSet"), true);
+    }
+    if (copy.boardFileFontSize > 0) {
+        o.insert(QStringLiteral("boardFileFontSize"), copy.boardFileFontSize);
+    }
     o.insert(QStringLiteral("speechOutputId"), copy.speechOutputId);
     o.insert(QStringLiteral("speechOutputName"), copy.speechOutputName);
     o.insert(QStringLiteral("speechLangFilter"), copy.speechLangFilter);
