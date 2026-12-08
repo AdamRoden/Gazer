@@ -475,14 +475,18 @@
 
     function speakWithBrowser(phrase, ctx) {
       const {
-        stillCurrent, finishUi, gainSetting, speed, pitch,
+        stillCurrent, finishUi, gainSetting, speed,
         browserVoiceIndex, recordHistory, setPlaybackStarted
       } = ctx;
-      const browserText = Eleven.stripInlineTags(phrase) || phrase;
+      const browserText = Eleven.stripInlineTags(phrase);
+      if (!browserText) {
+        finishUi();
+        return;
+      }
       const utterance = new SpeechSynthesisUtterance(browserText);
       utterance.volume = gainSetting;
       utterance.rate = speed;
-      utterance.pitch = pitch;
+      utterance.pitch = 1;
       const voices = window.speechSynthesis.getVoices();
       const voiceIdx = (browserVoiceIndex !== "" && voices[browserVoiceIndex])
         ? browserVoiceIndex

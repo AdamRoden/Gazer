@@ -263,7 +263,7 @@ html[data-layout="portrait"] .portrait-only { display: flex !important; }
 .voice-column-head { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-md); min-height: var(--touch-min); }
 .voice-column-head label { margin: 0; }
 .voice-style-list { display: flex; flex-direction: column; gap: 2px; flex-shrink: 0; overflow: visible; max-height: none; }
-.voice-style-option { appearance: none; -webkit-appearance: none; width: 100%; text-align: left; background: var(--bg-main); color: var(--text); border: 1px solid transparent; border-radius: var(--radius-md); min-height: var(--touch-min); padding: 6px 10px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
+.voice-style-option { appearance: none; -webkit-appearance: none; width: 100%; text-align: left; background: var(--bg-main); color: var(--text); border: 1px solid transparent; border-radius: var(--radius-md); min-height: var(--touch-min); padding: 6px 10px; font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .voice-style-option[hidden] { display: none !important; }
 .voice-style-option:hover { background: var(--bg-surface-hover); }
 #voice-style-empty[hidden] { display: none !important; }

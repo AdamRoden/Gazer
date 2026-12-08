@@ -143,6 +143,13 @@ struct AppSettings {
     double speechPitch = 1.0;
     /// Playback gain for composer clips (1–5×). SAPI cannot go above 100%.
     double speechVolume = 1.0;
+    /// Last board-file appearance. Empty theme means use the live theme.
+    /// Font size 0 means the file did not set one. Saved so an export writes
+    /// the values back. Existing tag favorites are not rewritten.
+    QString boardFileTheme;
+    QString boardFileAccent;
+    bool boardFileAccentSet = false;
+    int boardFileFontSize = 0;
     /// Empty uses the Windows default playback device. Otherwise an
     /// `AudioOutput::deviceKey` for a connected endpoint.
     QString speechOutputId;
@@ -224,6 +231,7 @@ struct AppSettings {
                                  QStringLiteral("pirate accent")}) {
             SavedSpeechTag t;
             t.name = n;
+            t.favorite = true;
             out.push_back(t);
         }
         return out;

@@ -149,8 +149,10 @@ QJsonObject projectButton(const SoundboardButton& b)
     o.insert(QStringLiteral("label"), b.label);
     o.insert(QStringLiteral("symbol"), b.icon);
     o.insert(QStringLiteral("color"), b.color);
-    o.insert(QStringLiteral("sourceText"), b.sourceText);
-    o.insert(QStringLiteral("utteranceText"), b.utteranceText);
+    o.insert(QStringLiteral("sourceText"),
+             b.sourceText.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(b.sourceText));
+    o.insert(QStringLiteral("utteranceText"),
+             b.utteranceText.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(b.utteranceText));
     o.insert(QStringLiteral("effectsBaked"), b.effectsBaked);
     o.insert(QStringLiteral("col"), b.col);
     o.insert(QStringLiteral("row"), b.row);
@@ -242,7 +244,7 @@ ImportResult importWorkspace(const QJsonObject& doc, const QString& rootDir)
         result.speech.model = ElevenRequest::normalizeModelId(imported.model);
     }
     if (imported.hasSpeed) {
-        result.speech.speed = qBound(0.5, imported.speed, 2.0);
+        result.speech.speed = qBound(0.25, imported.speed, 4.0);
     }
     if (imported.hasPitch) {
         result.speech.pitch = qBound(0.5, imported.pitch, 2.0);
@@ -262,6 +264,15 @@ ImportResult importWorkspace(const QJsonObject& doc, const QString& rootDir)
     }
     if (imported.hasVolume) {
         settings.insert(QStringLiteral("volume"), num(result.speech.volume));
+    }
+    if (imported.hasTheme) {
+        settings.insert(QStringLiteral("theme"), imported.theme);
+    }
+    if (imported.hasAccent) {
+        settings.insert(QStringLiteral("accentColor"), imported.accentColor);
+    }
+    if (imported.hasFontSize) {
+        settings.insert(QStringLiteral("fontSize"), imported.fontSize);
     }
     QJsonObject view;
     view.insert(QStringLiteral("ok"), true);
@@ -304,9 +315,9 @@ QStringList defaultTagNames(QString* error)
         return {};
     }
     const QString body = header.mid(at, ret - at);
-    if (body.contains(QStringLiteral("favorite"))) {
+    if (!body.contains(QStringLiteral("t.favorite = true"))) {
         if (error) {
-            *error = QStringLiteral("defaultSavedSpeechTags now mentions favorite");
+            *error = QStringLiteral("defaultSavedSpeechTags does not star built-in tags");
         }
         return {};
     }
@@ -427,15 +438,24 @@ QJsonObject runCase(const QJsonObject& entry, QString* error)
         const QString phrase = input.value(QStringLiteral("phrase")).toString();
         const QString model = input.value(QStringLiteral("model")).toString();
         const double speed = input.value(QStringLiteral("speed")).toDouble(1);
+        const double pitch = input.value(QStringLiteral("pitch")).toDouble(1);
         const ElevenRequest::Prepared prepared =
-            ElevenRequest::prepareSpeakRequest(phrase, model, speed);
+            ElevenRequest::prepareSpeakRequest(phrase, model, speed, pitch);
         if (op == QLatin1String("prepareSpeak")) {
             QJsonObject out;
             out.insert(QStringLiteral("modelId"), prepared.modelId);
             out.insert(QStringLiteral("text"), prepared.text);
             out.insert(QStringLiteral("speed"), num(prepared.localSpeed));
-            out.insert(QStringLiteral("pitch"), QJsonValue::Null);
-            out.insert(QStringLiteral("body"), QJsonValue::Null);
+            if (prepared.pitchApplies) {
+                out.insert(QStringLiteral("pitch"), num(prepared.localPitch));
+                QJsonObject body;
+                body.insert(QStringLiteral("text"), prepared.text);
+                body.insert(QStringLiteral("modelId"), prepared.modelId);
+                out.insert(QStringLiteral("body"), body);
+            } else {
+                out.insert(QStringLiteral("pitch"), QJsonValue::Null);
+                out.insert(QStringLiteral("body"), QJsonValue::Null);
+            }
             return out;
         }
         const QString voiceId = input.value(QStringLiteral("voiceId")).toString();
@@ -479,12 +499,16 @@ QJsonObject runCase(const QJsonObject& entry, QString* error)
     }
     if (op == QLatin1String("defaultTagFavorites")) {
         QString err;
-        defaultTagNames(&err);
+        const QStringList names = defaultTagNames(&err);
         if (!err.isEmpty() && error) {
             *error = err;
         }
+        QJsonArray arr;
+        for (const QString& name : names) {
+            arr.append(name);
+        }
         QJsonObject out;
-        out.insert(QStringLiteral("favorites"), QJsonArray());
+        out.insert(QStringLiteral("favorites"), arr);
         return out;
     }
     if (op == QLatin1String("normalizeTag")) {
@@ -561,7 +585,7 @@ void lockSources(QStringList* failures)
             failures->push_back(QStringLiteral("source missing: ") + needle);
         }
     };
-    need(settings, QStringLiteral("&AppSettings::speechSpeed, 0.5, 2.0"));
+    need(settings, QStringLiteral("&AppSettings::speechSpeed, 0.25, 4.0"));
     need(settings, QStringLiteral("&AppSettings::speechPitch, 0.5, 2.0"));
     need(settings, QStringLiteral("&AppSettings::speechVolume, 1.0, 5.0"));
     need(settings, QStringLiteral("speechModel = ElevenRequest::normalizeModelId(speechModel);"));

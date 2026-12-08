@@ -214,9 +214,9 @@ void SoundboardStoreTest::assignGrowsRows()
     QVERIFY(s.assignCell(3, 0, seed));
     QCOMPARE(s.activeTopic()->gridRows, 4);
     QVERIFY(s.buttonAt(*s.activeTopic(), 3, 0));
-    QVERIFY(s.assignCell(5, 1, seed));
-    QCOMPARE(s.activeTopic()->gridRows, 6);
-    QVERIFY(!s.assignCell(6, 0, seed));
+    QVERIFY(s.assignCell(SoundboardStore::kMaxRows - 1, 1, seed));
+    QCOMPARE(s.activeTopic()->gridRows, SoundboardStore::kMaxRows);
+    QVERIFY(!s.assignCell(SoundboardStore::kMaxRows, 0, seed));
 }
 
 void SoundboardStoreTest::placeButtonAtLastCell()
@@ -606,10 +606,13 @@ void SoundboardStoreTest::workspaceImportExport()
     QJsonObject wideRoot;
     wideRoot.insert(QStringLiteral("format"), QStringLiteral("gazer-soundboard"));
     wideRoot.insert(QStringLiteral("topics"), QJsonArray{wideTopic});
+    QVERIFY(!imported.importWorkspace(wideRoot, SoundboardStore::WorkspaceMode::Replace, nullptr, &err));
+    QCOMPARE(err, QStringLiteral("Not a Gazer board file"));
+    wideRoot.insert(QStringLiteral("format"), QStringLiteral("aac-workspace"));
     QVERIFY(imported.importWorkspace(wideRoot, SoundboardStore::WorkspaceMode::Replace, nullptr, &err));
-    QVERIFY(imported.activeTopic()->gridCols <= SoundboardStore::kMaxCols);
-    QVERIFY(imported.activeTopic()->gridRows <= SoundboardStore::kMaxRows);
-    QCOMPARE(imported.activeTopic()->buttons[0].colSpan, 1);
+    QCOMPARE(imported.activeTopic()->gridCols, 8);
+    QCOMPARE(imported.activeTopic()->gridRows, 1);
+    QCOMPARE(imported.activeTopic()->buttons[0].colSpan, 3);
     QVERIFY(imported.save());
     QFile boards(imported.boardsPath());
     QVERIFY(boards.open(QIODevice::ReadOnly));

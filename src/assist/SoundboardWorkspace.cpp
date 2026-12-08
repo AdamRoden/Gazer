@@ -59,9 +59,6 @@ bool topicNeedsRepack(const SoundboardTopic& topic)
         if (b.col >= topic.gridCols || b.row >= topic.gridRows) {
             return true;
         }
-        if (b.col + b.colSpan > topic.gridCols || b.row + b.rowSpan > topic.gridRows) {
-            return true;
-        }
     }
     return false;
 }
@@ -71,6 +68,8 @@ void finishTopic(SoundboardTopic* topic)
     if (!topic) {
         return;
     }
+    topic->gridCols = qBound(1, topic->gridCols, SoundboardStore::kMaxCols);
+    topic->gridRows = qBound(1, topic->gridRows, SoundboardStore::kMaxRows);
     if (topicNeedsRepack(*topic)) {
         SoundboardStore::repackSequential(topic);
     } else {
@@ -123,6 +122,9 @@ SoundboardButton ingestWorkspaceButton(const QJsonObject& o)
             b.sourceText = label;
             b.utteranceText = label;
         }
+    }
+    if (b.label.isEmpty()) {
+        b.label = QStringLiteral("Button");
     }
     return b;
 }
@@ -197,6 +199,9 @@ QByteArray SoundboardStore::exportWorkspace(const WorkspaceExportSettings& setti
         speech.insert(QStringLiteral("model"), settings.model);
         speech.insert(QStringLiteral("speed"), settings.speed);
         speech.insert(QStringLiteral("pitch"), settings.pitch);
+        if (settings.fontSize > 0) {
+            speech.insert(QStringLiteral("fontSize"), settings.fontSize);
+        }
         speech.insert(QStringLiteral("volume"),
                       QString::number(qBound(1, settings.volumeStop, 5)));
         root.insert(QStringLiteral("settings"), speech);
@@ -242,9 +247,8 @@ bool SoundboardStore::importWorkspace(const QJsonObject& root, WorkspaceMode mod
         return fail(QStringLiteral("Invalid file"));
     }
     const QString format = root.value(QStringLiteral("format")).toString();
-    if (!format.isEmpty() && format != QLatin1String("aac-workspace")
-        && format != QLatin1String("gazer-soundboard")) {
-        return fail(QStringLiteral("Not an AAC Workspace export file"));
+    if (!format.isEmpty() && format != QLatin1String("aac-workspace")) {
+        return fail(QStringLiteral("Not a Gazer board file"));
     }
     const QJsonValue topicsVal = root.value(QStringLiteral("topics"));
     if (!topicsVal.isArray() || topicsVal.toArray().isEmpty()) {
@@ -254,10 +258,35 @@ bool SoundboardStore::importWorkspace(const QJsonObject& root, WorkspaceMode mod
     WorkspaceImportedSettings parsed;
     if (root.value(QStringLiteral("settings")).isObject()) {
         const QJsonObject speech = root.value(QStringLiteral("settings")).toObject();
-        const QString model = speech.value(QStringLiteral("model")).toString().trimmed();
-        if (!model.isEmpty()) {
+        const QJsonValue modelVal = speech.value(QStringLiteral("model"));
+        if (modelVal.isString() && !modelVal.toString().isEmpty()) {
             parsed.hasModel = true;
-            parsed.model = model;
+            parsed.model = modelVal.toString();
+        }
+        const QString theme = speech.value(QStringLiteral("theme")).toString();
+        if (!theme.isEmpty()) {
+            parsed.hasTheme = true;
+            parsed.theme = theme;
+        }
+        if (speech.contains(QStringLiteral("accentColor"))) {
+            parsed.hasAccent = true;
+            parsed.accentColor = speech.value(QStringLiteral("accentColor")).toString();
+        }
+        const QJsonValue fontVal = speech.value(QStringLiteral("fontSize"));
+        int fontSize = 0;
+        bool fontOk = false;
+        if (fontVal.isDouble()) {
+            fontSize = fontVal.toInt();
+            fontOk = true;
+        } else if (fontVal.isString()) {
+            fontSize = fontVal.toString().toInt(&fontOk);
+        }
+        if (fontOk) {
+            if (fontSize == 0) {
+                fontSize = 28;
+            }
+            parsed.hasFontSize = true;
+            parsed.fontSize = qBound(16, fontSize, 48);
         }
         double number = 0;
         if (looseDouble(speech.value(QStringLiteral("speed")), &number)) {
@@ -306,7 +335,10 @@ bool SoundboardStore::importWorkspace(const QJsonObject& root, WorkspaceMode mod
     };
 
     bool keptOne = false;
+    int topicOrdinal = 0;
     for (const QJsonValue& topicVal : topicsVal.toArray()) {
+        const int ordinal = topicOrdinal;
+        ++topicOrdinal;
         if (!topicVal.isObject()) {
             continue;
         }
@@ -332,9 +364,15 @@ bool SoundboardStore::importWorkspace(const QJsonObject& root, WorkspaceMode mod
             incoming.color = readString(rawTopic, "color");
             incoming.borderColor = readString(rawTopic, "borderColor");
             incoming.gridCols = readInt(rawTopic, "gridCols", 4);
-            incoming.gridRows = readInt(rawTopic, "gridRows", 3);
+            incoming.gridRows = readInt(rawTopic, "gridRows", 2);
             if (incoming.name.isEmpty()) {
-                incoming.name = QStringLiteral("Topic");
+                incoming.name = QStringLiteral("Topic %1").arg(ordinal + 1);
+            }
+            if (incoming.icon.isEmpty()) {
+                incoming.icon = QStringLiteral("folder");
+            }
+            if (incoming.color.isEmpty()) {
+                incoming.color = QStringLiteral("#a0a0a0");
             }
             while (incoming.id.isEmpty() || topicTaken(incoming.id)) {
                 incoming.id = makeId();

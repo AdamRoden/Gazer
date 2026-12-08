@@ -66,11 +66,16 @@ QStringList listBrowser(const QString& dir, const QStringList& patterns)
 
 bool workspaceFileLooksValid(const QJsonObject& root, QString* error)
 {
-    const QString format = root.value(QStringLiteral("format")).toString();
-    if (!format.isEmpty() && format != QLatin1String("aac-workspace")
-        && format != QLatin1String("gazer-soundboard")) {
+    if (root.isEmpty()) {
         if (error) {
-            *error = QStringLiteral("Not an AAC Workspace export file");
+            *error = QStringLiteral("Invalid file");
+        }
+        return false;
+    }
+    const QString format = root.value(QStringLiteral("format")).toString();
+    if (!format.isEmpty() && format != QLatin1String("aac-workspace")) {
+        if (error) {
+            *error = QStringLiteral("Not a Gazer board file");
         }
         return false;
     }

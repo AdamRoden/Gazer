@@ -50,7 +50,9 @@
     const options = spec || {};
     const builtins = Object.freeze((options.builtins || []).slice());
     const defaultFavoriteKeys = new Set((options.defaultFavorites || []).map(keyOf));
-    const nameMax = options.nameMax || STYLE_NAME_MAX;
+    const nameMax = Object.prototype.hasOwnProperty.call(options, "nameMax")
+      ? options.nameMax
+      : STYLE_NAME_MAX;
     const rejectKey = options.rejectKey ? keyOf(options.rejectKey) : "";
 
     function normalizeName(raw) {
@@ -60,7 +62,7 @@
       }
       t = t.replace(/[\[\]]/g, "").replace(/\s+/g, " ").trim();
       if (!t || (rejectKey && keyOf(t) === rejectKey)) return "";
-      if (t.length > nameMax) t = t.slice(0, nameMax).trim();
+      if (nameMax != null && t.length > nameMax) t = t.slice(0, nameMax).trim();
       if (!t || (rejectKey && keyOf(t) === rejectKey)) return "";
       return t;
     }

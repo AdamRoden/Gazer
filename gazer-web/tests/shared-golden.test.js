@@ -155,10 +155,10 @@ function applySettings(raw, state) {
     applied.model = state.model;
   }
   if (raw.speed != null && raw.speed !== "") {
-    const n = rangeSnap(raw.speed, 0.5, 2, 0.1);
-    if (n != null) {
-      state.speed = n;
-      applied.speed = n;
+    const n = typeof raw.speed === "number" ? raw.speed : parseFloat(String(raw.speed));
+    if (Number.isFinite(n)) {
+      state.speed = clamp(n, 0.25, 4);
+      applied.speed = state.speed;
     }
   }
   if (raw.pitch != null && raw.pitch !== "") {
@@ -335,18 +335,37 @@ function loadText(text, caret) {
   textState.caret = caret == null ? textState.text.length : caret;
 }
 
+function isProperName(input) {
+  const names = Array.isArray(input.proper) ? input.proper : [];
+  return (word) => names.indexOf(word) >= 0;
+}
+
+function applyEdit(text, edit, plain) {
+  if (!edit.apply) return plain;
+  return {
+    text: text.slice(0, edit.start) + edit.text + text.slice(edit.end),
+    caret: edit.caret
+  };
+}
+
 function phraseInsert(input) {
   const text = String(input.text || "");
   const caret = input.caret;
   const ch = String(input.ch || "");
-  return { text: text.slice(0, caret) + ch + text.slice(caret), caret: caret + ch.length };
+  const edit = Compose.planPhraseInsert(text, caret, ch, isProperName(input));
+  return applyEdit(text, edit, {
+    text: text.slice(0, caret) + ch + text.slice(caret),
+    caret: caret + ch.length
+  });
 }
 
 function phraseBackspace(input) {
   const text = String(input.text || "");
   const caret = input.caret;
-  if (caret <= 0) return { text, caret: 0 };
-  return { text: text.slice(0, caret - 1) + text.slice(caret), caret: caret - 1 };
+  const edit = Compose.planPhraseBackspace(text, caret, !!input.punctUndo, isProperName(input));
+  return applyEdit(text, edit, caret <= 0
+    ? { text, caret: 0 }
+    : { text: text.slice(0, caret - 1) + text.slice(caret), caret: caret - 1 });
 }
 
 async function speakPlan(input) {
@@ -355,6 +374,7 @@ async function speakPlan(input) {
   const voiceId = input.voiceId || "";
   const prepared = Eleven.prepareSpeakRequest({
     phrase,
+    model: selected,
     speed: input.speed,
     pitch: input.pitch
   });
@@ -365,13 +385,12 @@ async function speakPlan(input) {
     hasElevenApiKey: true
   });
   if (engine.id === "browser") {
-    const stripped = Eleven.stripInlineTags(phrase);
     return {
       route: "browser",
-      modelId: Speech.normalizeModelId(selected),
+      modelId: prepared.modelId,
       voiceId,
       speed: prepared.fx.speed,
-      spokenText: stripped || phrase,
+      spokenText: prepared.text,
       requests: []
     };
   }
@@ -389,6 +408,7 @@ async function speakPlan(input) {
 function prepareSpeak(input) {
   const prepared = Eleven.prepareSpeakRequest({
     phrase: input.phrase,
+    model: input.model,
     speed: input.speed,
     pitch: input.pitch
   });
@@ -397,7 +417,9 @@ function prepareSpeak(input) {
     text: prepared.text,
     speed: prepared.fx.speed,
     pitch: prepared.fx.pitch,
-    body: { text: prepared.body.text, modelId: prepared.body.model_id }
+    body: prepared.body
+      ? { text: prepared.body.text, modelId: prepared.body.model_id }
+      : null
   };
 }
 
@@ -502,7 +524,7 @@ function lockSources() {
   assert.ok(fn.includes("settings.piperVoice is a stale field from older exports. Ignore it."));
   assert.ok(fn.includes("if (settings.model) Voices.setModel(settings.model);"));
   assert.ok(!fn.includes("setModel(settings.piperVoice)"));
-  assert.ok(fn.includes("fireSlider(speedSlider, settings.speed);"));
+  assert.ok(fn.includes("currentSpeechSpeed = clamp(n, 0.25, 4);"));
   assert.ok(fn.includes("fireSlider(pitchSlider, settings.pitch);"));
   assert.ok(fn.includes("clamp(Math.round(n), 1, VOLUME_STOP_COUNT)"));
   assert.ok(fn.includes("Features.importFrom(settings);"));
@@ -511,7 +533,7 @@ function lockSources() {
   assert.ok(appSrc.includes('let customAccentColor = lsGet("aac_accent_color", "") || "";'));
   assert.ok(appSrc.includes("const DEFAULT_GRID_ROWS = 2;"));
   assert.ok(appSrc.includes("const DEFAULT_GRID_COLS_LANDSCAPE = 4;"));
-  assert.ok(htmlSrc.includes('id="speed-slider" min="0.5" max="2.0" step="0.1"'));
+  assert.ok(htmlSrc.includes('id="speed-slider" min="0.25" max="4.0" step="0.1"'));
   assert.ok(htmlSrc.includes('id="pitch-slider" min="0.5" max="2.0" step="0.1"'));
   assert.ok(htmlSrc.includes('id="volume-slider" min="1" max="5" step="1"'));
 }

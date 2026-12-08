@@ -32,7 +32,7 @@
 
   // ---- model: normalize, starters, pack ----
   function installModel(ctx) {
-    function normalizeButton(btn, index = 0) {
+    function normalizeButton(btn, index = 0, gridCols) {
       const defaultCols = ctx.getDefaultGridCols();
       const col = Number.isFinite(btn.col) ? btn.col : (Number.isFinite(btn.x) ? Math.max(0, Math.floor(btn.x / 100)) : (index % defaultCols));
       const row = Number.isFinite(btn.row) ? btn.row : (Number.isFinite(btn.y) ? Math.max(0, Math.floor(btn.y / 80)) : Math.floor(index / defaultCols));
@@ -40,6 +40,9 @@
       const sourceText = ctx.trim(btn.sourceText || explicitUtt || btn.text || btn.label) || null;
       const audioData = explicitUtt ? null : (btn.audioData || null);
       const utteranceText = explicitUtt || (audioData ? null : sourceText);
+      const spanLimit = Number.isFinite(gridCols)
+        ? Math.max(1, gridCols - Math.max(0, col))
+        : 12;
       return {
         id: btn.id || ctx.generateId(),
         label: btn.label || "Button",
@@ -50,7 +53,7 @@
         sourceText,
         effectsBaked: !!btn.effectsBaked,
         col, row,
-        colSpan: ctx.clamp(btn.colSpan || 1, 1, 12),
+        colSpan: ctx.clamp(btn.colSpan || 1, 1, Math.min(12, spanLimit)),
         rowSpan: ctx.clamp(btn.rowSpan || 1, 1, 8)
       };
     }
@@ -120,7 +123,7 @@
         gridCols: ctx.clamp(parseInt(topic.gridCols, 10) || ctx.getDefaultGridCols(), 1, 12),
         gridRows: ctx.clamp(parseInt(topic.gridRows, 10) || ctx.DEFAULT_GRID_ROWS, 1, 8),
         buttons: Array.isArray(topic.buttons)
-          ? topic.buttons.map((btn, bIdx) => normalizeButton(btn, bIdx))
+          ? topic.buttons.map((btn, bIdx) => normalizeButton(btn, bIdx, ctx.clamp(parseInt(topic.gridCols, 10) || ctx.getDefaultGridCols(), 1, 12)))
           : []
       }));
       const byId = new Map(topics.map((topic) => [topic.id, topic]));

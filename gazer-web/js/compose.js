@@ -12,6 +12,144 @@
       .filter(Boolean);
   }
 
+  /** NBSP stays inside a word. Other Unicode spaces still separate tokens. */
+  const WORD_TOKEN_RE = /(?:\S|\u00A0)+/g;
+
+  function isLetter(ch) {
+    return !!ch && ch.toLowerCase() !== ch.toUpperCase();
+  }
+
+  function isLetterOrNumber(ch) {
+    return isLetter(ch) || (!!ch && /\p{N}/u.test(ch));
+  }
+
+  function isSpace(ch) {
+    return !!ch && /\s/u.test(ch);
+  }
+
+  function sentenceEnd(ch) {
+    return ch === "." || ch === "?" || ch === "!";
+  }
+
+  function stuckPunct(ch) {
+    return ch === "." || ch === "," || ch === ";" || ch === ":" || ch === "?" || ch === "!";
+  }
+
+  function wordChar(ch) {
+    return isLetterOrNumber(ch) || ch === "'" || ch === "\u2019";
+  }
+
+  function closer(ch) {
+    return isSpace(ch) || ch === "'" || ch === "\u2019" || stuckPunct(ch);
+  }
+
+  function atSentenceStart(text, caret) {
+    let i = caret;
+    while (i > 0 && isSpace(text[i - 1])) i--;
+    if (i <= 0) return true;
+    return sentenceEnd(text[i - 1]);
+  }
+
+  function letterStart(text, end) {
+    let i = end;
+    while (i > 0 && isLetter(text[i - 1])) i--;
+    return i;
+  }
+
+  function allLower(word) {
+    if (!word) return false;
+    for (let i = 0; i < word.length; i++) {
+      const ch = word[i];
+      if (!isLetter(ch) || ch !== ch.toLowerCase()) return false;
+    }
+    return true;
+  }
+
+  function titleCase(word) {
+    if (!word || !isLetter(word[0]) || word[0] !== word[0].toUpperCase()) return false;
+    for (let i = 1; i < word.length; i++) {
+      const ch = word[i];
+      if (!isLetter(ch) || ch !== ch.toLowerCase()) return false;
+    }
+    return true;
+  }
+
+  function capitalize(word) {
+    if (!word) return "";
+    return word[0].toUpperCase() + word.slice(1);
+  }
+
+  function wantsCapital(text, tokenStart, word, isProper) {
+    if (!allLower(word)) return false;
+    if (word === "i" || atSentenceStart(text, tokenStart)) return true;
+    return word.length >= 3 && typeof isProper === "function" && !!isProper(word);
+  }
+
+  /**
+   * Desktop phrase auto-type. `apply` false means insert or delete one character.
+   * `isProper` receives the lowercase lexicon form.
+   */
+  function planPhraseInsert(text, caret, ch, isProper) {
+    const src = String(text || "");
+    const out = { apply: false, start: 0, end: 0, text: "", caret: caret, punctUndo: false };
+    if (caret < 0 || caret > src.length || !ch || String(ch).length !== 1) return out;
+    const mark = String(ch);
+    const hit = (start, replacement, punctUndo) => {
+      out.apply = true;
+      out.start = start;
+      out.end = caret;
+      out.text = replacement;
+      out.caret = start + replacement.length;
+      out.punctUndo = !!punctUndo;
+    };
+    const wordAt = letterStart(src, caret);
+    const word = src.slice(wordAt, caret);
+    if (stuckPunct(mark) && caret >= 2 && isSpace(src[caret - 1]) && wordChar(src[caret - 2])) {
+      const nameAt = letterStart(src, caret - 1);
+      const name = src.slice(nameAt, caret - 1);
+      const pulled = mark + " ";
+      if (wantsCapital(src, nameAt, name, isProper)) hit(nameAt, capitalize(name) + pulled, true);
+      else hit(caret - 1, pulled, true);
+      return out;
+    }
+    if (mark === " " && word.toLowerCase() === "im") {
+      hit(wordAt, "I'm ", false);
+      return out;
+    }
+    if ((mark === " " || mark === "'") && wantsCapital(src, wordAt, word, isProper)) {
+      hit(wordAt, capitalize(word) + mark, false);
+    }
+    return out;
+  }
+
+  function planPhraseBackspace(text, caret, punctUndo, isProper) {
+    const src = String(text || "");
+    const out = { apply: false, start: 0, end: 0, text: "", caret: caret, punctUndo: false };
+    if (caret <= 0 || caret > src.length) return out;
+    if (punctUndo && caret >= 2 && isSpace(src[caret - 1]) && stuckPunct(src[caret - 2])
+        && (caret < 3 || wordChar(src[caret - 3]))) {
+      out.apply = true;
+      out.start = caret - 2;
+      out.end = caret;
+      out.text = " ";
+      out.caret = caret - 1;
+      return out;
+    }
+    if (!closer(src[caret - 1])) return out;
+    const tokenEnd = caret - 1;
+    const start = letterStart(src, tokenEnd);
+    const word = src.slice(start, tokenEnd);
+    if (!titleCase(word)) return out;
+    const lower = word.toLowerCase();
+    if (!wantsCapital(src, start, lower, isProper)) return out;
+    out.apply = true;
+    out.start = start;
+    out.end = caret;
+    out.text = lower;
+    out.caret = start + lower.length;
+    return out;
+  }
+
   /**
    * Display field helpers: caret, chips, tags, insert/delete, undo/redo history.
    * d.setText is the raw paint path (no history). Use commitText for tracked edits.
@@ -225,7 +363,7 @@
 
     function tokenizeDisplayWords(text) {
       const tokens = [];
-      const re = /\S+/g;
+      const re = new RegExp(WORD_TOKEN_RE.source, "g");
       let m;
       while ((m = re.exec(String(text || ""))) !== null) {
         tokens.push({ text: m[0], start: m.index, end: m.index + m[0].length });
@@ -457,7 +595,15 @@
 
     function bind() {
       // Native hardware typing / delete that bypasses commitText
-      displayInput.addEventListener("beforeinput", () => noteNativeBeforeEdit());
+      displayInput.addEventListener("beforeinput", (e) => {
+        if (e && e.inputType === "deleteContentBackward" && !e.isComposing
+            && typeof d.composeBackspace === "function") {
+          e.preventDefault();
+          d.composeBackspace();
+          return;
+        }
+        noteNativeBeforeEdit();
+      });
       displayInput.addEventListener("input", (e) => onNativeInput(e));
       displayInput.addEventListener("compositionend", () => {
         // Final composed string may not re-fire a meaningful history step if we skipped mid-IME.
@@ -658,5 +804,10 @@
     };
   }
 
-  global.AacCompose = { createDisplay, createActions };
+  global.AacCompose = {
+    createDisplay,
+    createActions,
+    planPhraseInsert,
+    planPhraseBackspace
+  };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -43,8 +43,9 @@ struct SoundboardTopic {
 /// JSON soundboard + on-disk MPEG clips. No UI.
 class SoundboardStore {
 public:
-    static constexpr int kMaxCols = 6;
-    static constexpr int kMaxRows = 6;
+    /// Same board limits as Gazer Web (12 columns, 8 rows).
+    static constexpr int kMaxCols = 12;
+    static constexpr int kMaxRows = 8;
     static constexpr qint64 kMaxTotalBytes = 200ll * 1024 * 1024;
     static constexpr qint64 kMaxClipBytes = 5ll * 1024 * 1024;
     /// Voice `aac-workspace` JSON. Larger exports drop audio and keep phrases.
@@ -57,6 +58,8 @@ public:
         int volumeStop = 1;
         QString theme;
         QString accentColor;
+        /// 0 means the file did not set a font size. Otherwise 16–48.
+        int fontSize = 0;
     };
 
     struct WorkspaceImportedSettings {
@@ -68,6 +71,12 @@ public:
         double pitch = 1.0;
         bool hasVolume = false;
         double volume = 1.0;
+        bool hasTheme = false;
+        QString theme;
+        bool hasAccent = false;
+        QString accentColor;
+        bool hasFontSize = false;
+        int fontSize = 28;
     };
 
     enum class WorkspaceMode { Replace, Merge };
@@ -154,7 +163,7 @@ public:
     static void clampTopic(SoundboardTopic* topic);
     static void repackSequential(SoundboardTopic* topic);
 
-    /// Voice-compatible `aac-workspace` v1. Also accepts `gazer-soundboard`.
+    /// Voice-compatible `aac-workspace` v1. Rejects `gazer-soundboard`.
     /// Does not write `boards.json`. `load` / `save` stay on gazer-soundboard.
     /// `onlyTopicId` writes that one topic. Empty writes every topic.
     [[nodiscard]] QByteArray exportWorkspace(const WorkspaceExportSettings& settings,

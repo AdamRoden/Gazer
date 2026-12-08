@@ -21,10 +21,13 @@ struct Prepared {
     QString modelId; // sapi or eleven_v4_turbo
     QString text;    // audio tags kept for v4 Turbo
     double localSpeed = 1.0;
+    /// Clamped 0.5–2. Pitch 0 and non-finite values become 1. Ignored for SAPI.
+    double localPitch = 1.0;
+    bool pitchApplies = false;
 };
 
-/// Canonical model id. Older Eleven ids (v3, Flash, Multilingual v2, v4) → v4 Turbo.
-/// Unknown (including Voice browser_tts / piper_tts) → sapi.
+/// Canonical model id. Older Eleven ids (v3, Flash, Multilingual v2, v4, Turbo v2
+/// and v2.5) → v4 Turbo. Unknown (including browser_tts / piper_tts) → sapi.
 [[nodiscard]] QString normalizeModelId(QStringView id);
 [[nodiscard]] bool isElevenModel(QStringView id);
 
@@ -52,10 +55,11 @@ struct Prepared {
 [[nodiscard]] QString keyHandoffUrl(QStringView challenge, QStringView state);
 [[nodiscard]] QString keyQuickstartUrl();
 
-/// Build speak pieces. v4 Turbo keeps audio tags. Speed and pitch stay local.
-/// SAPI text has brackets stripped. Desired speed is clamped to 0.25–4.
+/// Build speak pieces. v4 Turbo keeps audio tags and a local pitch. SAPI strips
+/// tags and ignores pitch. Desired speed is clamped to 0.25–4 (0 becomes 0.25).
+/// Pitch 0 means unset and becomes 1, then clamps to 0.5–2.
 [[nodiscard]] Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel,
-                                           double speed);
+                                           double speed, double pitch = 1.0);
 
 /// Text-to-dialogue WebSocket. v4 Turbo is realtime on this route, one voice.
 [[nodiscard]] QString dialogueStreamUrl();

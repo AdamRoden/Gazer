@@ -605,6 +605,23 @@ void ComposeUi::applyImportedSpeech(const SoundboardStore::WorkspaceImportedSett
     if (imported.hasVolume) {
         m_settings.speechVolume = imported.volume;
     }
+    if (imported.hasTheme) {
+        m_settings.boardFileTheme = imported.theme;
+        if (imported.theme == QLatin1String("dark") || imported.theme == QLatin1String("light")) {
+            m_settings.setThemeDark(imported.theme == QLatin1String("dark"));
+        }
+    }
+    if (imported.hasAccent) {
+        m_settings.boardFileAccentSet = true;
+        m_settings.boardFileAccent = imported.accentColor;
+        if (!imported.accentColor.isEmpty()) {
+            m_settings.customPrimaryColor = imported.accentColor;
+            m_settings.applyTheme();
+        }
+    }
+    if (imported.hasFontSize) {
+        m_settings.boardFileFontSize = imported.fontSize;
+    }
     apply();
 }
 

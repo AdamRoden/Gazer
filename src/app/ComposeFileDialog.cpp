@@ -69,9 +69,13 @@ bool ComposeUi::writeWorkspaceFile(const QString& path, QString* error)
     settings.speed = m_settings.speechSpeed;
     settings.pitch = m_settings.speechPitch;
     settings.volumeStop = qBound(1, qRound(m_settings.speechVolume), 5);
-    settings.theme = themeAppearanceIsDark(m_settings.themeAppearance) ? QStringLiteral("dark")
-                                                                        : QStringLiteral("light");
-    settings.accentColor = m_settings.customPrimaryColor;
+    settings.theme = m_settings.boardFileTheme.isEmpty()
+                         ? (themeAppearanceIsDark(m_settings.themeAppearance) ? QStringLiteral("dark")
+                                                                              : QStringLiteral("light"))
+                         : m_settings.boardFileTheme;
+    settings.accentColor = m_settings.boardFileAccentSet ? m_settings.boardFileAccent
+                                                         : m_settings.customPrimaryColor;
+    settings.fontSize = m_settings.boardFileFontSize;
     bool omitted = false;
     const QByteArray bytes = m_board.exportWorkspace(settings, &omitted,
                                                      SoundboardStore::kWorkspaceMaxBytes, onlyTopicId);
