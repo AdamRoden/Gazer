@@ -66,9 +66,6 @@ public:
     void setInputFocusEnabled(bool on);
     void showHost();
     void raiseHost();
-    /// While set, the HWND is the painted pieces, not their bounding rectangle.
-    /// The empty corner is then not part of this window. `commit` applies it.
-    void setPieceClip(bool on);
 
     [[nodiscard]] QString mouseHit(const QPointF& global) const;
     [[nodiscard]] const QVector<PageTarget>& targets() const { return m_targets; }
@@ -133,7 +130,6 @@ private:
     QRectF m_flashRect;
     PageBox m_flashRadii;
     QPoint m_origin;
-    bool m_pieceClip = false;
     QRegion m_appliedClip;
     /// Idle, clipped and waiting for a paint, or painted and waiting for that frame to swap.
     /// A vertical jump (the keyboard opening over the menu) clips the HWND so the

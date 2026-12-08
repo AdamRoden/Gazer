@@ -109,7 +109,6 @@ private slots:
     void findCellMutateDoesNotShareCopy();
     void loadQwertyXml();
     void loadQwertyPadXml();
-    void loadFileKeysXml();
     void layersAttribute();
     void nestedLayersInheritParent();
     void rejectInvalidLayers();
@@ -699,51 +698,6 @@ void PageLoaderTest::loadQwertyPadXml()
     QCOMPARE(esc->actions.at(0).command, QStringLiteral("escape"));
     QCOMPARE(doc.findCell(QStringLiteral("del"))->actions.at(0).command, QStringLiteral("delete"));
     QCOMPARE(doc.findCell(QStringLiteral("enter"))->actions.at(0).command, QStringLiteral("enter"));
-}
-
-void PageLoaderTest::loadFileKeysXml()
-{
-    auto load = [](const char* name, PageDocument* doc) {
-        QString err;
-        const QString path = QStringLiteral(GAZER_SOURCE_DIR) + QStringLiteral("/resources/layouts/")
-                             + QLatin1String(name);
-        return PageLoader::loadFromFile(path, *doc, &err) ? QString() : err;
-    };
-    PageDocument keys;
-    PageDocument file;
-    const QString keyErr = load("qwerty_main.xml", &keys);
-    const QString fileErr = load("qwerty_file.xml", &file);
-    QVERIFY2(keyErr.isEmpty(), qPrintable(keyErr));
-    QVERIFY2(fileErr.isEmpty(), qPrintable(fileErr));
-    QCOMPARE(file.id, QStringLiteral("qwerty_file"));
-    QCOMPARE(file.name, QStringLiteral("File keys"));
-    QCOMPARE(keys.id, QStringLiteral("qwerty_main"));
-
-    struct Walker {
-        static void walk(const PageGrid& grid, QStringList* out)
-        {
-            out->push_back(grid.id);
-            for (const PageCell& cell : grid.cells) {
-                out->push_back(cell.id);
-            }
-            for (const PageGrid& sub : grid.subGrids) {
-                walk(sub, out);
-            }
-        }
-    };
-    QStringList fromKeys;
-    QStringList fromFile;
-    for (const PageGrid& grid : keys.grids) {
-        Walker::walk(grid, &fromKeys);
-    }
-    for (const PageGrid& grid : file.grids) {
-        Walker::walk(grid, &fromFile);
-    }
-    QCOMPARE(fromFile, fromKeys);
-    const PageGrid* board = file.findGrid(QStringLiteral("board"));
-    QVERIFY(board);
-    QCOMPARE(board->anchor, PageAnchor::Bottom);
-    QCOMPARE(file.findGrid(QStringLiteral("vert1"))->anchor, PageAnchor::TopRight);
 }
 
 void PageLoaderTest::layersAttribute()

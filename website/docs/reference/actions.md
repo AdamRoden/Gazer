@@ -493,7 +493,7 @@ While the action’s **source page** is `compose`, `compose_voices_live`, `compo
 | `arrowLeft` / `arrowRight` / `home` / `end` | Move the phrase caret on Speak and the export file-name caret. Without Shift, arrows move one character and clear any selection; Home and End jump to that end. With Shift held, arrows extend or shrink the selection by one character, and Home and End extend it to that end. Repeat on the rapid dwell sequence. No OS inject. |
 | `compose.*` / `speech.*` / `soundboard.*` / `history.*` / `settings.speech.*` / `volume.dec` / `volume.inc` / dwell suspend commands | Run as builtins (not captured). |
 
-`qwerty_main` (and any other non-compose page, including `qwerty_file`) still injects into Windows even if composer is open underneath. Caps on the composer keyboard is `leftShift`, the same cycle as QWERTY.
+`qwerty_main` (and any other non-compose page) still injects into Windows even if composer is open underneath. Caps on the composer keyboard is `leftShift`, the same cycle as QWERTY.
 
 ---
 

@@ -84,7 +84,6 @@ set(GAZER_SOURCES
     src/app/ComposeFiles.cpp
     src/app/ComposeFilesWindow.cpp
     src/app/ComposeFileDialog.cpp
-    src/app/OsFileDialog.cpp
     src/app/ComposeListScroll.cpp
     src/app/ComposePhraseCaret.cpp
     src/app/ComposeStyleChip.cpp

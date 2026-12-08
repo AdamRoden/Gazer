@@ -515,9 +515,7 @@ bool PageSession::openPage(const QString& id, QString* error)
     AttachedPage att;
     att.doc = std::move(doc);
     m_attached.push_back(std::move(att));
-    // An exclusive hold is showing the root on purpose. Collapsing it here
-    // would hide the dock for the rest of that hold.
-    if (m_autoCollapseMain && !m_exclusiveActive) {
+    if (m_autoCollapseMain) {
         hideRootAutoClose(false);
     }
     rebuild();
@@ -609,14 +607,7 @@ void PageSession::rebuild()
     QHash<QString, QString> pageBgTokens;
     const QHash<QString, const PageDocument*> fragments = PageCompose::pointers(m_hosted);
     const bool keepDrawer = m_drawerPhase == DrawerPhase::Dismiss;
-    const bool exclusive = m_exclusiveActive && !m_exclusivePageId.isEmpty();
-    auto shownAttached = [&](const PageDocument& doc) {
-        return !exclusive || doc.id == m_exclusivePageId;
-    };
     for (const AttachedPage& a : m_attached) {
-        if (!shownAttached(a.doc)) {
-            continue;
-        }
         ingest(a.doc, false, m_targets, m_gridPaints, &pageBgTokens, false, &fragments);
     }
     ingest(m_root, true, m_targets, m_gridPaints, &pageBgTokens, keepDrawer, &fragments,
@@ -634,13 +625,8 @@ void PageSession::rebuild()
         };
         addReserved(m_root);
         for (const AttachedPage& a : m_attached) {
-            if (!shownAttached(a.doc)) {
-                continue;
-            }
             addReserved(a.doc);
         }
-        // Before commit, so fitToChrome clips this frame's pieces.
-        m_host->setPieceClip(exclusive);
         stampLivePhases();
         m_host->commit(m_targets, m_gridPaints, m_drawerScale, reserved, pageBgTokens);
     }
