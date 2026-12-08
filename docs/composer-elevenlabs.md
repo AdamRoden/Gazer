@@ -1085,8 +1085,8 @@ Earlier (non-blocking) architecture choices already in Key Decisions: stripped k
 ## References
 
 - Voice UX: `gazer-web/index.html`
-- Voice compose: `gazer-web/js/compose.js` (`DEFAULT_SAVED_TAGS`, undo 80, chips)
-- Voice Eleven policy: `gazer-web/js/eleven.js` (`prepareSpeakRequest`, `splitSpeed` 0.25–4 then 0.7–1.2, 25 s, `xi-api-key`)
+- Voice compose: `gazer-web/js/compose.js` (`tokenizeDisplayWords`, `HISTORY_LIMIT` 80). Default tag names are `DEFAULT_TAGS` in `gazer-web/js/voice-tags.js`.
+- Voice Eleven policy: `gazer-web/js/eleven.js` (`prepareSpeakRequest` clamps speed 0.25–4 and pitch 0.5–2 into `fx`; `createPcmStall` is 20 s; header `xi-api-key`)
 - Voice engines: `gazer-web/js/speech-engines.js`
 - Voice voices/key: `gazer-web/js/voices.js`, `gazer-web/js/eleven-key.js`
 - Voice boards: `gazer-web/js/topics.js`, `gazer-web/js/board-io.js`

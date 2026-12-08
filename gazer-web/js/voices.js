@@ -280,7 +280,6 @@ function defaultLoadKeys(storageKey) {
    * @param {Array<{
    *   id: string,
    *   label: string,
-   *   metaHtml?: string,
    *   selected?: boolean,
    *   favorite?: boolean
    * }>} items
@@ -309,13 +308,12 @@ function defaultLoadKeys(storageKey) {
       const row = document.createElement("div");
       row.className = `voice-item ${item.selected ? "selected" : ""}${fav ? " is-favorite" : ""}`;
       row.dataset.voiceId = String(item.id || "");
-      const meta = item.metaHtml || "";
 
       row.innerHTML = `
         <button type="button" class="voice-fav-btn${fav ? " is-on" : ""}" title="${fav ? "Remove from favorites" : "Add to favorites"}" aria-label="${fav ? "Remove from favorites" : "Add to favorites"}" aria-pressed="${fav ? "true" : "false"}">
           <span class="material-symbols-outlined icon-small">${fav ? "star" : "star_border"}</span>
         </button>
-        <span class="voice-item-name">${escapeHtml(item.label)}${meta}</span>
+        <span class="voice-item-name">${escapeHtml(item.label)}</span>
         <button class="voice-preview-btn" type="button" title="${escapeHtml(opts.previewTitle || "Preview Voice")}">
           <span class="material-symbols-outlined icon-small">play_arrow</span>
         </button>
@@ -348,14 +346,13 @@ function defaultLoadKeys(storageKey) {
   }
 
   /**
-   * Map → filter/sort → optional enrich → render.
+   * Map → filter/sort → render.
    * @param {HTMLElement} listEl
    * @param {{
    *   voices: any[],
    *   toRow: (voice: any, index: number) => object,
    *   filters: { query?: string, langFilter?: string, genderFilter?: string },
    *   filterSort?: (rows: object[], filters: object) => object[],
-   *   enrich?: (rows: object[]) => object[]|Promise<object[]>,
    *   emptySourceHtml?: string,
    *   emptyHtml?: string,
    *   escapeHtml: (s: string) => string,
@@ -377,10 +374,7 @@ function defaultLoadKeys(storageKey) {
 
     const mapped = voices.map((v, i) => opts.toRow(v, i));
     const filterSort = opts.filterSort || filterSortVoiceRows || ((rows) => rows);
-    let rows = filterSort(mapped, opts.filters || {});
-    if (typeof opts.enrich === "function") {
-      rows = await opts.enrich(rows);
-    }
+    const rows = filterSort(mapped, opts.filters || {});
 
     renderVoiceRows(listEl, rows, {
       escapeHtml: opts.escapeHtml,
@@ -497,7 +491,9 @@ function defaultLoadKeys(storageKey) {
         raw = lsGet(LEGACY_MODEL_STORAGE_KEY, "browser_tts");
       }
       const mid = modelId(raw || "browser_tts");
+      // Both keys sync. A stale piper_tts on either one would otherwise go back to the cloud.
       if (lsGet(MODEL_STORAGE_KEY, "") !== mid) lsSet(MODEL_STORAGE_KEY, mid);
+      if (lsGet(LEGACY_MODEL_STORAGE_KEY, "") !== mid) lsSet(LEGACY_MODEL_STORAGE_KEY, mid);
       return mid;
     }
 
@@ -977,7 +973,6 @@ function defaultLoadKeys(storageKey) {
         escapeHtml,
         previewTitle: provider.previewTitle,
         toRow: (voice, index) => provider.toRow(voice, index),
-        enrich: provider.enrich,
         onSelect: (item) => provider.onSelect(item),
         onToggleFavorite: (item) => {
           provider.onToggleFavorite(item);

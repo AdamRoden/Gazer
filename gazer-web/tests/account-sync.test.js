@@ -256,6 +256,29 @@ test("speaker and browser voice index are not synced", () => {
   assert.strictEqual(Sync.isSyncKey("aac_eleven_voice_tag"), true);
 });
 
+test("older profiles that still name a piper voice still decode", () => {
+  assert.strictEqual(Sync.isSyncKey("aac_piper_voice"), false);
+  assert.strictEqual(Sync.isSyncKey("aac_fav_piper_voices"), false);
+  const doc = Sync.encodeProfileDoc({
+    rev: 3,
+    updatedAt: "2026-10-25T00:00:00.000Z",
+    deviceId: "dev",
+    keys: keys({ aac_theme: "dark", aac_voice_model: "browser_tts" }),
+    times: { aac_theme: 4 }
+  });
+  const payload = JSON.parse(doc.fields.payload.stringValue);
+  payload.keys.aac_piper_voice = "en_US-lessac-medium";
+  payload.keys.aac_fav_piper_voices = "[\"en_US-lessac-medium\"]";
+  payload.keys.piperVoice = "en_US-lessac-medium";
+  doc.fields.payload.stringValue = JSON.stringify(payload);
+  const decoded = Sync.decodeProfileDoc(doc);
+  assert.strictEqual(decoded.keys.aac_theme, "dark");
+  assert.strictEqual(decoded.keys.aac_voice_model, "browser_tts");
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(decoded.keys, "aac_piper_voice"), false);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(decoded.keys, "aac_fav_piper_voices"), false);
+  assert.strictEqual(Object.prototype.hasOwnProperty.call(decoded.keys, "piperVoice"), false);
+});
+
 const STYLE_CATALOG = JSON.stringify({
   styles: ["begging", "strict", "flirt", "happy", "indignant", "sing loud"],
   favorites: ["begging", "strict", "flirt", "happy", "indignant", "sing loud"],
