@@ -8,7 +8,7 @@ Historical v1 spec (2026-09-03). Live behavior is `src/app/Commands.md`, `src/ap
 | **Author** | Gazer design |
 | **Date** | 2026-09-03 |
 | **Audience** | Gazer engineers (C++20 / Qt 6) |
-| **Related** | Voice web app at `C:\Users\adamr\source\repos\Voice` (UX prior art, not a stack to port) |
+| **Related** | Voice web app at `gazer-web/` (UX prior art, not a stack to port) |
 
 ---
 
@@ -1084,13 +1084,13 @@ Earlier (non-blocking) architecture choices already in Key Decisions: stripped k
 
 ## References
 
-- Voice UX: `C:\Users\adamr\source\repos\Voice\index.html`
-- Voice compose: `Voice\js\compose.js` (`DEFAULT_SAVED_TAGS`, undo 80, chips)
-- Voice Eleven policy: `Voice\js\eleven.js` (`prepareSpeakRequest`, `splitSpeed` 0.25–4 then 0.7–1.2, 25 s, `xi-api-key`)
-- Voice engines: `Voice\js\speech-engines.js`
-- Voice voices/key: `Voice\js\voices.js`, `Voice\js\eleven-key.js`
-- Voice boards: `Voice\js\topics.js`, `Voice\js\board-io.js`
-- Voice playback: `Voice\js\speech-playback.js` (`playSpeechSource`)
+- Voice UX: `gazer-web/index.html`
+- Voice compose: `gazer-web/js/compose.js` (`tokenizeDisplayWords`, `HISTORY_LIMIT` 80). Default tag names are `DEFAULT_TAGS` in `gazer-web/js/voice-tags.js`.
+- Voice Eleven policy: `gazer-web/js/eleven.js` (`prepareSpeakRequest` clamps speed 0.25–4 and pitch 0.5–2 into `fx`; `createPcmStall` is 20 s; header `xi-api-key`)
+- Voice engines: `gazer-web/js/speech-engines.js`
+- Voice voices/key: `gazer-web/js/voices.js`, `gazer-web/js/eleven-key.js`
+- Voice boards: `gazer-web/js/topics.js`, `gazer-web/js/board-io.js`
+- Voice playback: `gazer-web/js/speech-playback.js` (`playSpeechSource`)
 - Gazer agent map: `AGENTS.md`
 - Page XML: `docs/page-xml.md`, `src/layout/README.md`, `PageHit.cpp` `evalVisibleWhen`
 - Settings: `src/app/README.md`, `AppSettings.h`, `AppSettings.cpp` spec tables, `AppSettingsIo.cpp`
