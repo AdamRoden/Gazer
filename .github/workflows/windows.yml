@@ -3,7 +3,13 @@ name: Windows
 on:
   push:
     branches: [master]
+    paths-ignore:
+      - 'gazer-web/**'
+      - '.github/workflows/web.yml'
   pull_request:
+    paths-ignore:
+      - 'gazer-web/**'
+      - '.github/workflows/web.yml'
 
 permissions:
   contents: read

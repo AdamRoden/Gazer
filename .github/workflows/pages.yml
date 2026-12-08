@@ -6,6 +6,7 @@ on:
     paths:
       - website/**
       - resources/icons/gazer-32.png
+      - gazer-web/**
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -34,6 +35,18 @@ jobs:
       - name: Build
         run: mkdocs build --strict
         working-directory: website
+      - name: Publish Gazer Web
+        run: |
+          set -euo pipefail
+          src="gazer-web"
+          dest="website/site/app"
+          mkdir -p "$dest"
+          cp "$src/index.html" "$src/manifest.webmanifest" "$src/sw.js" \
+            "$src/favicon.ico" "$src/icon.png" "$src/icon-192.png" \
+            "$src/icon-maskable.png" "$src/apple-touch-icon.png" \
+            "$src/LICENSE.txt" "$src/THIRD-PARTY-NOTICES.md" \
+            "$dest/"
+          cp -a "$src/css" "$src/js" "$src/data" "$dest/"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

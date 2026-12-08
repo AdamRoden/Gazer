@@ -8,6 +8,8 @@ Version **0.7.14**. License: [GPL-3.0](LICENSE).
 
 **User manual:** [adamroden.github.io/Gazer](https://adamroden.github.io/Gazer/) (sources in [`website/docs/`](website/docs/)).
 
+**Gazer Web:** the same speech board in the browser, at [adamroden.github.io/Gazer/app/](https://adamroden.github.io/Gazer/app/) (sources in [`gazer-web/`](gazer-web/), MIT). GitHub Pages publishes it next to this manual. It is separate from the Windows gaze app.
+
 Contributors and coding agents: start at [AGENTS.md](AGENTS.md). Bugs and tests: [CONTRIBUTING.md](CONTRIBUTING.md). Page XML schema: [docs/page-xml.md](docs/page-xml.md). Command catalog: [src/app/Commands.md](src/app/Commands.md).
 
 Preview the docs locally:

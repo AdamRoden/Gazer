@@ -1,0 +1,25 @@
+# Third-party notices
+
+The web app in this folder is MIT (`LICENSE.txt`). These pieces are not.
+
+## lamejs
+
+`js/vendor/lame.min.js` is [lamejs](https://github.com/zhuker/lamejs) 1.2.1, a JavaScript port of the LAME MP3 encoder. lamejs is LGPL-3.0. LAME itself is LGPL; see [lame.sourceforge.net](https://lame.sourceforge.net/).
+
+The file is shipped unmodified as its own script (`js/vendor/lame.min.js`), which is how lamejs asks to be linked. Gazer Web does not modify it.
+
+## Word-class lexicon
+
+`data/word-class-10k.json.gz` is built from the lists credited in `data/NOTICE-word-class-10k.txt`:
+
+- Frequency order from [google-10000-english](https://github.com/first20hours/google-10000-english) (`google-10000-english-usa-no-swears.txt`).
+- Part-of-speech tags primarily from Moby Part-of-Speech II (Grady Ward / Moby Project), public domain.
+
+Closed-class labels in that lexicon are curated for this app and take precedence over Moby's multi-tags.
+
+## Loaded at runtime, not vendored
+
+- [Material Symbols Outlined](https://fonts.google.com/icons) from `fonts.googleapis.com`. The symbols are Apache-2.0.
+- Icon Studio reads the public icon catalog at `fonts.google.com/metadata/icons`.
+- Firebase Auth and Firestore for project `voice-1d8a8` (Google). The web config is in `js/firebase-config.js`.
+- ElevenLabs speech API. The app calls it with the user's key. No ElevenLabs SDK is bundled.
