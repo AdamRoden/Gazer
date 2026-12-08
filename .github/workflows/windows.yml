@@ -88,6 +88,8 @@ jobs:
             build/ctest.log
             build/GazerPageTests-suites.txt
             build/GazerPageTests-*.txt
+            build/GazerSpeechTests-suites.txt
+            build/GazerSpeechTests-*.txt
             build/Testing/**
             build/CMakeFiles/CMakeConfigureLog.yaml
             build/CMakeCache.txt

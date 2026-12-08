@@ -1,11 +1,12 @@
 #include "utils/Log.h"
 
 #include <QCoreApplication>
-#include <QDir>
 #include <QFile>
 #include <QStringList>
 #include <QTest>
 #include <QTextStream>
+
+#include <cstdio>
 #include <memory>
 
 Q_LOGGING_CATEGORY(lcGazer, "gazer")
@@ -48,44 +49,60 @@ QStringList argsWithoutDashO(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
+    // ctest captures stdout through a pipe. On Windows that stream is fully
+    // buffered, so a failed suite otherwise leaves an empty log.
+    setvbuf(stdout, nullptr, _IONBF, 0);
+    setvbuf(stderr, nullptr, _IONBF, 0);
+
     QCoreApplication app(argc, argv);
     int status = 0;
-    const QStringList rest = argsWithoutDashO(argc, argv);
-    QFile suiteLog(QDir::temp().filePath(QStringLiteral("GazerSpeechTests-suites.txt")));
+    const QStringList baseArgs = argsWithoutDashO(argc, argv);
+    const QString outDir = QCoreApplication::applicationDirPath();
+    QFile suiteLog(outDir + QStringLiteral("/GazerSpeechTests-suites.txt"));
     (void)suiteLog.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
-    auto runSuite = [&](const char* name, QObject* obj, bool first) {
-        const int s = first ? QTest::qExec(obj, argc, argv) : QTest::qExec(obj, rest);
+    auto runSuite = [&](const char* name, QObject* obj) {
+        const QString report = outDir + QStringLiteral("/GazerSpeechTests-")
+                               + QString::fromLatin1(name) + QStringLiteral(".txt");
+        QStringList args = baseArgs;
+        args << QStringLiteral("-o") << QStringLiteral("-,txt");
+        args << QStringLiteral("-o") << (report + QStringLiteral(",txt"));
+        const int s = QTest::qExec(obj, args);
         QTextStream(&suiteLog) << name << ' ' << s << '\n';
         suiteLog.flush();
+        if (s != 0) {
+            fprintf(stderr, "GazerSpeechTests suite %s failed status=%d report=%s\n", name, s,
+                    qPrintable(report));
+            fflush(stderr);
+        }
         status |= s;
     };
     std::unique_ptr<QObject> req(createElevenRequestTest());
-    runSuite("ElevenRequestTest", req.get(), true);
+    runSuite("ElevenRequestTest", req.get());
     std::unique_ptr<QObject> styles(createVoiceStylesTest());
-    runSuite("VoiceStylesTest", styles.get(), false);
+    runSuite("VoiceStylesTest", styles.get());
     std::unique_ptr<QObject> buf(createComposeBufferTest());
-    runSuite("ComposeBufferTest", buf.get(), false);
+    runSuite("ComposeBufferTest", buf.get());
     std::unique_ptr<QObject> voices(createVoiceCatalogTest());
-    runSuite("VoiceCatalogTest", voices.get(), false);
+    runSuite("VoiceCatalogTest", voices.get());
     std::unique_ptr<QObject> board(createSoundboardStoreTest());
-    runSuite("SoundboardStoreTest", board.get(), false);
+    runSuite("SoundboardStoreTest", board.get());
     std::unique_ptr<QObject> hist(createSpeechHistoryTest());
-    runSuite("SpeechHistoryTest", hist.get(), false);
+    runSuite("SpeechHistoryTest", hist.get());
     std::unique_ptr<QObject> gain(createAudioGainTest());
-    runSuite("AudioGainTest", gain.get(), false);
+    runSuite("AudioGainTest", gain.get());
     std::unique_ptr<QObject> output(createAudioOutputTest());
-    runSuite("AudioOutputTest", output.get(), false);
+    runSuite("AudioOutputTest", output.get());
     std::unique_ptr<QObject> volume(createSystemVolumeTest());
-    runSuite("SystemVolumeTest", volume.get(), false);
+    runSuite("SystemVolumeTest", volume.get());
     std::unique_ptr<QObject> stream(createSpeechStreamTest());
-    runSuite("SpeechStreamTest", stream.get(), false);
+    runSuite("SpeechStreamTest", stream.get());
     std::unique_ptr<QObject> fx(createPcmFxTest());
-    runSuite("PcmFxTest", fx.get(), false);
+    runSuite("PcmFxTest", fx.get());
     std::unique_ptr<QObject> harper(createHarperLintTest());
-    runSuite("HarperLintTest", harper.get(), false);
+    runSuite("HarperLintTest", harper.get());
     std::unique_ptr<QObject> typing(createComposeAutoTypeTest());
-    runSuite("ComposeAutoTypeTest", typing.get(), false);
+    runSuite("ComposeAutoTypeTest", typing.get());
     std::unique_ptr<QObject> golden(createSharedGoldenTest());
-    runSuite("SharedGoldenTest", golden.get(), false);
+    runSuite("SharedGoldenTest", golden.get());
     return status;
 }

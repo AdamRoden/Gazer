@@ -214,9 +214,9 @@ void SoundboardStoreTest::assignGrowsRows()
     QVERIFY(s.assignCell(3, 0, seed));
     QCOMPARE(s.activeTopic()->gridRows, 4);
     QVERIFY(s.buttonAt(*s.activeTopic(), 3, 0));
-    QVERIFY(s.assignCell(5, 1, seed));
-    QCOMPARE(s.activeTopic()->gridRows, 6);
-    QVERIFY(!s.assignCell(6, 0, seed));
+    QVERIFY(s.assignCell(SoundboardStore::kMaxRows - 1, 1, seed));
+    QCOMPARE(s.activeTopic()->gridRows, SoundboardStore::kMaxRows);
+    QVERIFY(!s.assignCell(SoundboardStore::kMaxRows, 0, seed));
 }
 
 void SoundboardStoreTest::placeButtonAtLastCell()
