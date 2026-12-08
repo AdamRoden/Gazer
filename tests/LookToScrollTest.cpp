@@ -1,6 +1,7 @@
 #include "assist/ComboMouseHit.h"
 #include "assist/LookToMap.h"
 #include "assist/LtsMenu.h"
+#include "ui/LookToPiePreview.h"
 #include "assist/LtsScrollMode.h"
 #include "assist/LtsSpeed.h"
 #include "input/PixelScroller.h"
@@ -19,6 +20,8 @@ private slots:
     void scrollModeCycle();
     void pieActionsFromHit();
     void ltsRegionOrders();
+    void pieLayoutCountAndOrder();
+    void piePreviewPlaces();
     void wheelLeftoverQuantize();
     void highResWheelClassNames();
     void analogGainRings();
@@ -116,38 +119,38 @@ void LookToScrollTest::pieActionsFromHit()
         return ComboMouseHit::hit(QPointF(x, y), o, 40, 70, 120);
     };
     const auto top = at(0, -100);
-    QCOMPARE(ltsMenuActionFromHit(top.band, top.slice), LtsMenuAction::Faster);
+    QCOMPARE(ltsMenuActionFromHit(top.band, top.wedge), LtsMenuAction::Faster);
     const auto right = at(100, 40);
-    QCOMPARE(ltsMenuActionFromHit(right.band, right.slice), LtsMenuAction::Reset);
+    QCOMPARE(ltsMenuActionFromHit(right.band, right.wedge), LtsMenuAction::Reset);
     const auto bottom = at(0, 100);
-    QCOMPARE(ltsMenuActionFromHit(bottom.band, bottom.slice), LtsMenuAction::Quit);
+    QCOMPARE(ltsMenuActionFromHit(bottom.band, bottom.wedge), LtsMenuAction::Quit);
     const auto left = at(-100, 0);
-    QCOMPARE(ltsMenuActionFromHit(left.band, left.slice), LtsMenuAction::CycleMode);
+    QCOMPARE(ltsMenuActionFromHit(left.band, left.wedge), LtsMenuAction::CycleMode);
     const auto topLeft = at(-70, -70);
-    QCOMPARE(ltsMenuActionFromHit(topLeft.band, topLeft.slice), LtsMenuAction::Slower);
-    QCOMPARE(ltsMenuActionFromHit(ComboMouseHit::Band::Deadzone, ComboMouseHit::Slice::Right),
-             LtsMenuAction::None);
-    QCOMPARE(ltsMenuActionFromHit(ComboMouseHit::Band::Drift, ComboMouseHit::Slice::Right),
-             LtsMenuAction::None);
-    QCOMPARE(ltsMenuActionFromHit(ComboMouseHit::Band::None, ComboMouseHit::Slice::Right),
-             LtsMenuAction::None);
+    QCOMPARE(ltsMenuActionFromHit(topLeft.band, topLeft.wedge), LtsMenuAction::Slower);
+    QCOMPARE(ltsMenuActionFromHit(ComboMouseHit::Band::Deadzone, 0), LtsMenuAction::None);
+    QCOMPARE(ltsMenuActionFromHit(ComboMouseHit::Band::Drift, 0), LtsMenuAction::None);
+    QCOMPARE(ltsMenuActionFromHit(ComboMouseHit::Band::None, 0), LtsMenuAction::None);
     QCOMPARE(QLatin1String(ltsMenuActionId(LtsMenuAction::Resume)), QLatin1String("resume"));
+    QCOMPARE(QLatin1String(ltsMenuActionId(LtsMenuAction::Edit)), QLatin1String("edit"));
     QCOMPARE(ltsMenuActionFromId(QStringLiteral("cycle")), LtsMenuAction::CycleMode);
+    QCOMPARE(ltsMenuActionFromId(QStringLiteral("edit")), LtsMenuAction::Edit);
     QCOMPARE(ltsMenuActionFromId(QStringLiteral("nope")), LtsMenuAction::None);
 
-    const char* icons[ComboMouseHit::kSliceCount] = {};
-    fillLtsSliceIcons(LtsScrollMode::Horizontal, icons);
+    const LookToPieLayout pie = defaultLookToPieLayout();
+    const char* icons[ComboMouseHit::kMaxWedgeCount] = {};
+    fillLtsSliceIcons(LtsScrollMode::Horizontal, pie, icons);
     int cycle = -1;
     int quit = -1;
     int reset = -1;
-    for (int i = 0; i < ComboMouseHit::kSliceCount; ++i) {
-        if (kLtsSliceActions[i] == LtsMenuAction::CycleMode) {
+    for (int i = 0; i < pie.count; ++i) {
+        if (pie.buttons[i] == LtsMenuAction::CycleMode) {
             cycle = i;
         }
-        if (kLtsSliceActions[i] == LtsMenuAction::Quit) {
+        if (pie.buttons[i] == LtsMenuAction::Quit) {
             quit = i;
         }
-        if (kLtsSliceActions[i] == LtsMenuAction::Reset) {
+        if (pie.buttons[i] == LtsMenuAction::Reset) {
             reset = i;
         }
     }
@@ -155,6 +158,10 @@ void LookToScrollTest::pieActionsFromHit()
     QCOMPARE(QLatin1String(icons[cycle]), QLatin1String("lookToScrollHorizontal"));
     QCOMPARE(QLatin1String(icons[quit]), QLatin1String("close"));
     QCOMPARE(QLatin1String(icons[reset]), QLatin1String("cycle"));
+    QCOMPARE(QLatin1String(ltsMenuActionIcon(LtsMenuAction::Resume, LtsScrollMode::Both)),
+             QLatin1String("playArrow"));
+    QCOMPARE(QLatin1String(ltsMenuActionIcon(LtsMenuAction::Edit, LtsScrollMode::Both)),
+             QLatin1String("editSquare"));
 }
 
 void LookToScrollTest::ltsRegionOrders()
@@ -162,98 +169,159 @@ void LookToScrollTest::ltsRegionOrders()
     const QRectF screen(0, 0, 1920, 1080);
     const double dead = 60;
     const double ring = 120;
-    const double pie = 200;
-    using S = ComboMouseHit::Slice;
+    const double pieR = 200;
     using A = LtsMenuAction;
+    const LookToPieLayout pie = defaultLookToPieLayout();
     struct Case {
         QPointF o;
         double fillStart;
         bool clockwise;
         double span;
         double outer;
-        S order[ComboMouseHit::kSliceCount];
-        A actions[ComboMouseHit::kSliceCount];
     };
     const Case cases[] = {
-        {{960, 540},
-         0.0,
-         true,
-         360.0,
-         pie,
-         {S::Right, S::Move, S::Cancel, S::Drag, S::Left},
-         {A::Faster, A::Reset, A::Quit, A::CycleMode, A::Slower}},
-        {{0, 540},
-         0.0,
-         true,
-         180.0,
-         pie,
-         {S::Left, S::Right, S::Drag, S::Move, S::Cancel},
-         {A::Slower, A::Faster, A::CycleMode, A::Reset, A::Quit}},
-        {{1919, 540},
-         180.0,
-         true,
-         180.0,
-         pie,
-         {S::Cancel, S::Move, S::Left, S::Right, S::Drag},
-         {A::Quit, A::Reset, A::Slower, A::Faster, A::CycleMode}},
-        {{960, 0},
-         90.0,
-         true,
-         180.0,
-         pie,
-         {S::Cancel, S::Move, S::Drag, S::Right, S::Left},
-         {A::Quit, A::Reset, A::CycleMode, A::Faster, A::Slower}},
-        {{960, 1079},
-         270.0,
-         true,
-         180.0,
-         pie,
-         {S::Left, S::Right, S::Drag, S::Move, S::Cancel},
-         {A::Slower, A::Faster, A::CycleMode, A::Reset, A::Quit}},
-        {{0, 0},
-         90.0,
-         true,
-         90.0,
-         pie * 2.0,
-         {S::Cancel, S::Move, S::Drag, S::Right, S::Left},
-         {A::Quit, A::Reset, A::CycleMode, A::Faster, A::Slower}},
-        {{1919, 0},
-         180.0,
-         true,
-         90.0,
-         pie * 2.0,
-         {S::Cancel, S::Move, S::Drag, S::Right, S::Left},
-         {A::Quit, A::Reset, A::CycleMode, A::Faster, A::Slower}},
-        {{1919, 1079},
-         270.0,
-         true,
-         90.0,
-         pie * 2.0,
-         {S::Left, S::Right, S::Drag, S::Move, S::Cancel},
-         {A::Slower, A::Faster, A::CycleMode, A::Reset, A::Quit}},
-        {{0, 1079},
-         0.0,
-         true,
-         90.0,
-         pie * 2.0,
-         {S::Left, S::Right, S::Drag, S::Move, S::Cancel},
-         {A::Slower, A::Faster, A::CycleMode, A::Reset, A::Quit}},
+        {{960, 540}, 0.0, true, 360.0, pieR},
+        {{0, 540}, 0.0, true, 180.0, pieR},
+        {{1919, 540}, 180.0, true, 180.0, pieR},
+        {{960, 0}, 90.0, true, 180.0, pieR},
+        {{960, 1079}, 270.0, true, 180.0, pieR},
+        {{0, 0}, 90.0, true, 90.0, pieR * 2.0},
+        {{1919, 0}, 180.0, true, 90.0, pieR * 2.0},
+        {{1919, 1079}, 270.0, true, 90.0, pieR * 2.0},
+        {{0, 1079}, 0.0, true, 90.0, pieR * 2.0},
     };
+    const A actions[kLookToPieDefaultButtons] = {A::Faster, A::Reset, A::Quit, A::CycleMode,
+                                                 A::Slower};
     for (const auto& c : cases) {
-        const auto L = makeLtsLayout(c.o, screen, dead, ring, pie);
+        const auto L = makeLtsLayout(c.o, screen, dead, ring, pieR, pie);
         QCOMPARE(L.arcSpanDeg, c.span);
         QCOMPARE(L.pieOuter, c.outer);
-        QCOMPARE(L.wedgeCount, ComboMouseHit::kSliceCount);
-        const double sliceDeg = c.span / double(ComboMouseHit::kSliceCount);
+        QCOMPARE(L.wedgeCount, pie.count);
+        const double sliceDeg = c.span / double(pie.count);
         const double r = (L.ringOuter + L.pieOuter) * 0.5;
-        for (int i = 0; i < ComboMouseHit::kSliceCount; ++i) {
+        for (int i = 0; i < pie.count; ++i) {
             const double cw = c.clockwise ? c.fillStart + (double(i) + 0.5) * sliceDeg
                                           : c.fillStart - (double(i) + 0.5) * sliceDeg;
             const auto h = ComboMouseHit::hit(ComboMouseHit::pointOnRay(c.o, cw, r), c.o, L);
             QCOMPARE(h.band, ComboMouseHit::Band::Slice);
-            QCOMPARE(h.slice, c.order[i]);
-            QCOMPARE(ltsMenuActionFromHit(h.band, h.slice), c.actions[i]);
+            QCOMPARE(h.wedge, i);
+            QCOMPARE(ltsMenuActionFromHit(h.band, h.wedge, pie), actions[i]);
         }
+    }
+}
+
+void LookToScrollTest::pieLayoutCountAndOrder()
+{
+    LookToPieLayout p = defaultLookToPieLayout();
+    QCOMPARE(p.count, 5);
+    QCOMPARE(p.buttons[0], LtsMenuAction::Faster);
+    QCOMPARE(p.buttons[4], LtsMenuAction::Slower);
+
+    lookToPieSetCount(p, 6);
+    QCOMPARE(p.count, 6);
+    QCOMPARE(p.buttons[5], LtsMenuAction::Resume);
+    QVERIFY(!lookToPieContains(p, LtsMenuAction::Edit, p.count));
+
+    lookToPieSetCount(p, 7);
+    QCOMPARE(p.count, 7);
+    QCOMPARE(p.buttons[5], LtsMenuAction::Resume);
+    QCOMPARE(p.buttons[6], LtsMenuAction::Edit);
+
+    lookToPieSetCount(p, 4);
+    QCOMPARE(p.count, 4);
+    QCOMPARE(p.buttons[0], LtsMenuAction::Faster);
+    QCOMPARE(p.buttons[3], LtsMenuAction::CycleMode);
+
+    lookToPieSetCount(p, 3);
+    QCOMPARE(p.count, 3);
+    QCOMPARE(p.buttons[0], LtsMenuAction::Faster);
+    QCOMPARE(p.buttons[1], LtsMenuAction::Reset);
+    QCOMPARE(p.buttons[2], LtsMenuAction::Quit);
+    lookToPieSetCount(p, 2);
+    QCOMPARE(p.count, kLookToPieMinButtons);
+
+    p = defaultLookToPieLayout();
+    p.buttons[0] = LtsMenuAction::None;
+    p.buttons[1] = LtsMenuAction::Faster;
+    p.buttons[2] = LtsMenuAction::Faster;
+    clampLookToPieLayout(p);
+    QCOMPARE(p.buttons[0], LtsMenuAction::Faster);
+    QVERIFY(p.buttons[1] != LtsMenuAction::Faster);
+    QVERIFY(p.buttons[2] != p.buttons[1]);
+
+    LookToPieLayout custom = defaultLookToPieLayout();
+    lookToPieSetCount(custom, 6);
+    custom.buttons[0] = LtsMenuAction::Resume;
+    custom.buttons[1] = LtsMenuAction::Edit;
+    custom.buttons[2] = LtsMenuAction::Quit;
+    custom.buttons[3] = LtsMenuAction::Faster;
+    custom.buttons[4] = LtsMenuAction::Slower;
+    custom.buttons[5] = LtsMenuAction::Reset;
+    clampLookToPieLayout(custom);
+    const QRectF screen(0, 0, 1920, 1080);
+    const QPointF o(960, 540);
+    const auto L = makeLtsLayout(o, screen, 60, 120, 200, custom);
+    QCOMPARE(L.wedgeCount, 6);
+    const double r = (L.ringOuter + L.pieOuter) * 0.5;
+    const double sliceDeg = 360.0 / 6.0;
+    const LtsMenuAction expect[6] = {LtsMenuAction::Resume, LtsMenuAction::Edit,
+                                     LtsMenuAction::Quit,   LtsMenuAction::Faster,
+                                     LtsMenuAction::Slower, LtsMenuAction::Reset};
+    for (int i = 0; i < 6; ++i) {
+        const auto h =
+            ComboMouseHit::hit(ComboMouseHit::pointOnRay(o, (double(i) + 0.5) * sliceDeg, r), o, L);
+        QCOMPARE(h.band, ComboMouseHit::Band::Slice);
+        QCOMPARE(ltsMenuActionFromHit(h.band, h.wedge, custom), expect[i]);
+    }
+
+    LookToPieLayout seven = defaultLookToPieLayout();
+    lookToPieSetCount(seven, kLookToPieMaxButtons);
+    const auto L7 = makeLtsLayout(o, screen, 60, 120, 200, seven);
+    QCOMPARE(L7.wedgeCount, kLookToPieMaxButtons);
+    const double slice7 = 360.0 / double(kLookToPieMaxButtons);
+    const double r7 = (L7.ringOuter + L7.pieOuter) * 0.5;
+    const auto hLast = ComboMouseHit::hit(
+        ComboMouseHit::pointOnRay(o, (double(kLookToPieMaxButtons) - 0.5) * slice7, r7), o, L7);
+    QCOMPARE(hLast.band, ComboMouseHit::Band::Slice);
+    QCOMPARE(hLast.wedge, kLookToPieMaxButtons - 1);
+    QCOMPARE(ltsMenuActionFromHit(hLast.band, hLast.wedge, seven), LtsMenuAction::Edit);
+}
+
+void LookToScrollTest::piePreviewPlaces()
+{
+    const QRectF cell(0, 0, 800, 800);
+    const LookToPieLayout pie = defaultLookToPieLayout();
+    struct Case {
+        ComboMouseHit::Region place;
+        double start;
+        double span;
+    };
+    const Case cases[] = {
+        {ComboMouseHit::Region::Full, 0.0, 360.0},   {ComboMouseHit::Region::Left, 0.0, 180.0},
+        {ComboMouseHit::Region::Right, 180.0, 180.0}, {ComboMouseHit::Region::Top, 90.0, 180.0},
+        {ComboMouseHit::Region::Bottom, 270.0, 180.0}, {ComboMouseHit::Region::TL, 90.0, 90.0},
+        {ComboMouseHit::Region::TR, 180.0, 90.0},     {ComboMouseHit::Region::BR, 270.0, 90.0},
+        {ComboMouseHit::Region::BL, 0.0, 90.0},
+    };
+    for (const Case& c : cases) {
+        QPointF origin;
+        const ComboMouseHit::Layout L = lookToPiePreviewLayout(cell, c.place, pie, &origin);
+        QVERIFY(qAbs(L.arcStartDeg - c.start) < 0.01);
+        QVERIFY(qAbs(L.arcSpanDeg - c.span) < 0.01);
+        QCOMPARE(L.wedgeCount, pie.count);
+        const double mid = c.start + c.span / double(pie.count) * 0.5;
+        const double radius = (L.ringOuter + L.pieOuter) * 0.5;
+        const ComboMouseHit::Result h =
+            ComboMouseHit::hit(ComboMouseHit::pointOnRay(origin, mid, radius), origin, L);
+        QCOMPARE(h.band, ComboMouseHit::Band::Slice);
+        QCOMPARE(h.wedge, 0);
+        LookToPiePreviewCaption parsed;
+        const QString caption =
+            lookToPiePreviewCaption(c.place, 2, pie, LtsScrollMode::Both);
+        QVERIFY(lookToPiePreviewFromCaption(caption, parsed));
+        QCOMPARE(parsed.place, c.place);
+        QCOMPARE(parsed.selected, 2);
+        QCOMPARE(parsed.icons.size(), pie.count);
     }
 }
 

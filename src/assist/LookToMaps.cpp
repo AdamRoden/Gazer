@@ -51,6 +51,8 @@ void LookToMaps::connectMap(LookToDest dest)
         m_placingDest = dest;
         emit placeOriginRequested(dest);
     });
+    connect(m, &LookToScroll::editorRequested, this,
+            [this, dest]() { emit editorRequested(dest); });
 }
 
 void LookToMaps::setInput(InputService* input)

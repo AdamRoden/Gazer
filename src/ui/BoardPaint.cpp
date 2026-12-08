@@ -1,5 +1,7 @@
 #include "ui/BoardPaint.h"
 
+#include "assist/PieOverlay.h"
+#include "ui/LookToPiePreview.h"
 #include "ui/KeySymbols.h"
 #include "ui/MaterialIcons.h"
 #include "ui/PhraseLayout.h"
@@ -10,6 +12,7 @@
 #include "ui/ScrollBar.h"
 #include "ui/SliderTrack.h"
 
+#include <QByteArray>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QPainter>
@@ -796,6 +799,43 @@ void paintTarget(QPainter& p, const PageTarget& t, const QRectF& r, const ThemeC
             live.curvePoints.isEmpty() ? PoseChart::parseCaption(t.caption) : live.curvePoints;
         PoseChart::paintCurve(p, r, theme, pts, live.curveSelected, live.curveLiveIn,
                               live.curveLiveOn);
+    } else if (role == QLatin1String("piepreview")) {
+        paintSurface(p, r, t.chrome, theme, glass, false, false, false, false, canvas);
+        LookToPiePreviewCaption spec;
+        if (!lookToPiePreviewFromCaption(t.caption, spec)) {
+            return;
+        }
+        LookToPieLayout pie;
+        pie.count = qBound(1, spec.icons.size(), kLookToPieMaxButtons);
+        QPointF origin;
+        const ComboMouseHit::Layout layout =
+            lookToPiePreviewLayout(QRectF(0, 0, r.width(), r.height()), spec.place, pie, &origin);
+        PieOverlay::Appearance a;
+        a.layout = layout;
+        a.theme = theme;
+        a.accent = theme.accent.isValid() ? theme.accent : ThemeColors::defaultProgressColor();
+        QVector<QByteArray> iconBytes;
+        iconBytes.reserve(pie.count);
+        for (int i = 0; i < pie.count; ++i) {
+            iconBytes.push_back(spec.icons.at(i).toUtf8());
+        }
+        for (int i = 0; i < pie.count; ++i) {
+            a.sliceIcons[i] = iconBytes.at(i).constData();
+        }
+        if (spec.selected >= 0 && spec.selected < pie.count) {
+            a.armed = true;
+            a.armedWedge = spec.selected;
+        }
+        if (live.pieHoverSlice >= 0 && live.pieHoverSlice < pie.count) {
+            a.band = ComboMouseHit::Band::Slice;
+            a.wedge = live.pieHoverSlice;
+            a.dwellProg = live.pieHoverProg;
+        }
+        p.save();
+        p.setClipRect(r, Qt::IntersectClip);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        paintPieAppearance(p, r.topLeft() + origin, a);
+        p.restore();
     } else if (role == QLatin1String("tab")) {
         paintTab(p, t, r, theme, canvas, hovered, active || t.actions.isEmpty(), progress);
     } else if (role == QLatin1String("face")) {

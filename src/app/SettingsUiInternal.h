@@ -18,6 +18,7 @@ constexpr auto kLiveSpeechKey = "settings_speech_key_live";
 constexpr auto kLiveHarperKeys = "settings_harper_keys_live";
 constexpr auto kLiveSpeechLink = "settings_speech_link_live";
 constexpr auto kLiveLookToMap = "lookto_map_live";
+constexpr auto kLiveLookToPie = "lookto_pie_live";
 
 constexpr int kMaxArraySteps = AppSettings::kMaxDwellSequenceSteps;
 constexpr int kStepNudge = 50;

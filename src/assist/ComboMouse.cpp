@@ -135,7 +135,7 @@ void ComboMouse::pushOverlay(const ComboMouseHit::Layout& L, ComboMouseHit::Band
     PieOverlay::Appearance a;
     a.layout = L;
     a.band = band;
-    a.slice = slice;
+    a.wedge = int(slice);
     a.dwellProg = dwellProg;
     a.accent = m_accent;
     a.theme = m_theme;
@@ -147,7 +147,7 @@ void ComboMouse::pushOverlay(const ComboMouseHit::Layout& L, ComboMouseHit::Band
     a.innerActive = band == ComboMouseHit::Band::Drift;
     a.driftDir = dir;
     a.armed = isDragHeld();
-    a.armedSlice = ComboMouseHit::Slice::Drag;
+    a.armedWedge = int(ComboMouseHit::Slice::Drag);
     m_overlay->setAppearance(a);
     m_overlay->place(m_origin, screenRect());
 }
@@ -318,7 +318,7 @@ QString ComboMouse::hitId(const ComboMouseHit::Result& h)
         return QStringLiteral("ring");
     }
     if (h.band == ComboMouseHit::Band::Slice) {
-        return QStringLiteral("slice.%1").arg(int(h.slice));
+        return QStringLiteral("slice.%1").arg(h.wedge);
     }
     return {};
 }
@@ -392,7 +392,7 @@ void ComboMouse::onGaze(const GazePoint& point, bool pauseInput)
     if (!m_wheelVisible) {
         return;
     }
-    pushOverlay(L, h.band, h.slice, m_dwell.progress(), m_nudgeDir);
+    pushOverlay(L, h.band, ComboMouseHit::Slice(h.wedge), m_dwell.progress(), m_nudgeDir);
 }
 
 } // namespace gazer

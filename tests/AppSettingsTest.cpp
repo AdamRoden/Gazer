@@ -772,6 +772,14 @@ void AppSettingsTest::lookToMapsRoundTripAndLegacyMigrate()
     s.lookToRightStick.chrome(LookToPart::Max).fill = false;
     s.lookToRightStick.chrome(LookToPart::Outer).fill = false;
     s.lookToRightStick.chrome(LookToPart::Inner).border = true;
+    lookToPieSetCount(s.lookToMouse.pie, 6);
+    s.lookToMouse.pie.buttons[0] = LtsMenuAction::Resume;
+    s.lookToMouse.pie.buttons[1] = LtsMenuAction::Edit;
+    s.lookToMouse.pie.buttons[2] = LtsMenuAction::Quit;
+    s.lookToMouse.pie.buttons[3] = LtsMenuAction::Faster;
+    s.lookToMouse.pie.buttons[4] = LtsMenuAction::Slower;
+    s.lookToMouse.pie.buttons[5] = LtsMenuAction::Reset;
+    clampLookToPieLayout(s.lookToMouse.pie);
 
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -787,6 +795,12 @@ void AppSettingsTest::lookToMapsRoundTripAndLegacyMigrate()
     QCOMPARE(b.lookToMouse.outerDeadzonePx, 600);
     QVERIFY(!b.lookToMouse.hubEnabled);
     QCOMPARE(b.lookToMouse.maxSpeed, 100.0);
+    QCOMPARE(b.lookToMouse.pie.count, 6);
+    QCOMPARE(b.lookToMouse.pie.buttons[0], LtsMenuAction::Resume);
+    QCOMPARE(b.lookToMouse.pie.buttons[1], LtsMenuAction::Edit);
+    QCOMPARE(b.lookToMouse.pie.buttons[5], LtsMenuAction::Reset);
+    QCOMPARE(b.lookToScroll.pie.count, kLookToPieDefaultButtons);
+    QCOMPARE(b.lookToScroll.pie.buttons[0], LtsMenuAction::Faster);
     QCOMPARE(b.lookToLeftStick.axisMode, LtsScrollMode::Horizontal);
     QVERIFY(!b.lookToRightStick.chrome(LookToPart::Inner).fill);
     QVERIFY(!b.lookToRightStick.chrome(LookToPart::Outer).fill);

@@ -64,6 +64,7 @@ set(GAZER_SOURCES
     src/app/SettingsCommands.cpp
     src/app/SettingsHeadPose.cpp
     src/app/SettingsLookTo.cpp
+    src/app/SettingsLookToPie.cpp
     src/app/SettingsHarper.cpp
     src/app/CommandRegistry.cpp
     src/app/InboundActions.cpp

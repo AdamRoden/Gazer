@@ -327,6 +327,15 @@ bool AppSettings::applyJsonObject(const QJsonObject& o)
         c.centerDwellMs = mo.value(QStringLiteral("centerDwellMs")).toInt(c.centerDwellMs);
         c.axisMode =
             ltsScrollModeFromInt(mo.value(QStringLiteral("axisMode")).toInt(int(c.axisMode)));
+        if (mo.value(QStringLiteral("pieButtons")).isArray()) {
+            const QJsonArray pie = mo.value(QStringLiteral("pieButtons")).toArray();
+            c.pie.count = pie.size();
+            for (int i = 0; i < kLookToPieMaxButtons; ++i) {
+                if (i < pie.size()) {
+                    c.pie.buttons[i] = ltsMenuActionFromId(pie.at(i).toString());
+                }
+            }
+        }
         bool perPart = false;
         for (const LookToPartSpec& spec : kLookToParts) {
             if (mo.contains(QLatin1String(spec.borderJson))
@@ -698,6 +707,11 @@ QJsonObject AppSettings::toJsonObject() const
         mo.insert(QStringLiteral("accelPerSec"), c.accelPerSec);
         mo.insert(QStringLiteral("centerDwellMs"), c.centerDwellMs);
         mo.insert(QStringLiteral("axisMode"), int(c.axisMode));
+        QJsonArray pie;
+        for (int i = 0; i < c.pie.count; ++i) {
+            pie.append(QLatin1String(ltsMenuActionId(c.pie.buttons[i])));
+        }
+        mo.insert(QStringLiteral("pieButtons"), pie);
         for (const LookToPartSpec& spec : kLookToParts) {
             const LookToPartChrome& ch = c.chrome(spec.part);
             mo.insert(QLatin1String(spec.borderJson), ch.border);

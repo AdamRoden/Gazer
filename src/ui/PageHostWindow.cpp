@@ -638,6 +638,20 @@ void PageHostWindow::setCurve(QVector<HeadPoseCurvePoint> points, int selected, 
     }
 }
 
+void PageHostWindow::setPieHover(int slice, double progress)
+{
+    progress = qBound(0.0, progress, 1.0);
+    if (m_live.pieHoverSlice == slice && qAbs(m_live.pieHoverProg - progress) < 0.02
+        && progress < 0.999) {
+        return;
+    }
+    m_live.pieHoverSlice = slice;
+    m_live.pieHoverProg = progress;
+    if (m_board) {
+        m_board->update();
+    }
+}
+
 void PageHostWindow::applyPhraseProof()
 {
     if (m_phraseProof.isEmpty()) {

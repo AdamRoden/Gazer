@@ -522,6 +522,7 @@ QString friendlyCommandLabel(const QString& commandId)
         {QStringLiteral("lookToMouse"), QStringLiteral("Look to mouse")},
         {QStringLiteral("lookToLeftStick"), QStringLiteral("Look to left stick")},
         {QStringLiteral("lookToRightStick"), QStringLiteral("Look to right stick")},
+        {QStringLiteral("lookTo.map.pie.edit"), QStringLiteral("Edit look-to pie buttons")},
         {QStringLiteral("toggleComboMouse"), QStringLiteral("ComboMouse")},
         {QStringLiteral("toggleGazeReticle"), QStringLiteral("Gaze reticle")},
         {QStringLiteral("toggleGazeMouseFollow"), QStringLiteral("Cursor follows gaze")},

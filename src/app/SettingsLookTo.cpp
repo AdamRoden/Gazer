@@ -1,5 +1,6 @@
 #include "app/SettingsUi.h"
 #include "app/CommandRegistry.h"
+#include "app/SettingsLookToBuild.h"
 #include "app/SettingsPageBuild.h"
 #include "app/SettingsUiInternal.h"
 #include "assist/LookToMap.h"
@@ -12,6 +13,11 @@
 
 namespace gazer {
 
+using LookToPage::addLookToChrome;
+using LookToPage::choiceRow;
+using LookToPage::groupBox;
+using LookToPage::pxRow;
+using LookToPage::segmentStyle;
 using SettingsPageBuild::adoptCallerBoard;
 using SettingsPageBuild::cell;
 using SettingsPageBuild::initGrid;
@@ -19,35 +25,6 @@ using SettingsPageBuild::makeNested;
 using SettingsUiInternal::kLiveLookToMap;
 
 namespace {
-
-void addSettingsChrome(PageDocument& doc)
-{
-    auto put = [&](const char* id, const char* bg, const PageBox& radius) {
-        PageChrome c;
-        c.background.token = QLatin1String(bg);
-        c.thickness = PageBox::all(0.0);
-        c.radius = radius;
-        doc.styles.insert(QLatin1String(id), c);
-    };
-    put("group", "bg95", PageBox::all(16.0));
-    put("row", "transparent", PageBox::all(0.0));
-    put("plain", "transparent", PageBox::all(0.0));
-    put("join", "transparent", PageBox::all(0.0));
-    put("joinLeft", "transparent", PageBox::of(10.0, 0.0, 0.0, 10.0));
-    put("joinRight", "transparent", PageBox::of(0.0, 10.0, 10.0, 0.0));
-    put("button", "transparent", PageBox::all(10.0));
-}
-
-const char* segmentStyle(int index, int count)
-{
-    if (count > 1 && index == 0) {
-        return "joinLeft";
-    }
-    if (count > 1 && index == count - 1) {
-        return "joinRight";
-    }
-    return "join";
-}
 
 PageGrid stepper(const QString& id, const QString& value, const QString& caption,
                  const QString& decCmd, const QString& incCmd, const QString& editCmd)
@@ -95,19 +72,14 @@ PageGrid oneToggle(const QString& id, const QString& label, const QString& comma
     return g;
 }
 
-PageGrid choiceRow(const QString& id, const char* const* ids, const char* const* labs, int n,
-                   const QString& cmdPrefix, const QString& activePrefix)
+PageGrid oneButton(const QString& id, const QString& label, const QString& command,
+                   const QString& icon)
 {
-    PageGrid g = makeNested(id, 0, 0, 1, n, 0);
+    PageGrid g = makeNested(id, 0, 0, 1, 1, 0);
     g.styleId = QStringLiteral("row");
-    for (int i = 0; i < n; ++i) {
-        const QString stem = QLatin1String(ids[i]);
-        PageCell c = cell(id + QStringLiteral("_") + stem, QLatin1String(labs[i]), 0, i,
-                          cmdPrefix + stem, {}, 1, QStringLiteral("choice"));
-        c.activeState = activePrefix + stem;
-        c.styleId = QLatin1String(segmentStyle(i, n));
-        g.cells.push_back(c);
-    }
+    PageCell t = cell(id + QStringLiteral("_t"), label, 0, 0, command, {}, 1, {}, {}, icon);
+    t.styleId = QStringLiteral("button");
+    g.cells.push_back(t);
     return g;
 }
 
@@ -124,29 +96,6 @@ PageGrid partToggles(const QString& id, bool border)
         c.styleId = QLatin1String(segmentStyle(i, kLookToPartCount));
         g.cells.push_back(c);
         ++i;
-    }
-    return g;
-}
-
-PageGrid groupBox(const QString& id, const QString& title, QVector<PageGrid> rows)
-{
-    PageGrid g = makeNested(id, 0, 0, rows.size() + 1, 1, 6);
-    g.styleId = QStringLiteral("group");
-    g.marginPx = 6;
-    QVector<double> weights;
-    weights.push_back(1.0);
-    for (int i = 0; i < rows.size(); ++i) {
-        weights.push_back(2.0);
-    }
-    g.rowTracks = starTracks(weights);
-    PageCell h = cell(id + QStringLiteral("_h"), title, 0, 0, {}, {}, 1, QStringLiteral("label"));
-    h.textStyle = QStringLiteral("section");
-    h.styleId = QStringLiteral("plain");
-    g.cells.push_back(h);
-    for (int i = 0; i < rows.size(); ++i) {
-        rows[i].row = i + 1;
-        rows[i].col = 0;
-        g.subGrids.push_back(std::move(rows[i]));
     }
     return g;
 }
@@ -201,6 +150,7 @@ void SettingsUi::syncLookToPreview()
 
 void SettingsUi::closeLookToEditor()
 {
+    closeLookToPieEditor();
     if (m_lookTo) {
         m_lookTo->clearPreview();
     }
@@ -388,7 +338,7 @@ PageDocument SettingsUi::buildLookToEditor() const
     doc.name = QLatin1String(lookToDestLabel(m_lookToDest));
     const ThemeColors theme = m_settings.resolvedTheme();
     initGrid(doc, 16, 2, 1080, 900, 6, 12, theme);
-    addSettingsChrome(doc);
+    addLookToChrome(doc);
     PageGrid& grid = doc.grids[0];
     adoptCallerBoard(grid, m_pages.pageBehind(QLatin1String(kLiveLookToMap)));
     grid.rows = 2;
@@ -418,7 +368,7 @@ PageDocument SettingsUi::buildLookToEditor() const
     const char* modeIds[] = {"vertical", "horizontal", "both"};
     const char* modeLabs[] = {"V", "H", "Both"};
     body.subGrids.push_back(columnOf(
-        QStringLiteral("left"), 0, {9.0, 7.0},
+        QStringLiteral("left"), 0, {11.0, 7.0},
         {groupBox(QStringLiteral("sec_map"), QStringLiteral("Map"),
                   {labeled(QStringLiteral("en"), QStringLiteral("Enable"),
                            QStringLiteral("Place origin, then look to drive this map."),
@@ -430,7 +380,7 @@ PageDocument SettingsUi::buildLookToEditor() const
                                      QStringLiteral("lookTo.map.preview.toggle"),
                                      QStringLiteral("lookTo.map.preview"))),
                    labeled(QStringLiteral("hub"), QStringLiteral("Hub"),
-                           QStringLiteral("Center pie: speed, place, direction, close."),
+                           QStringLiteral("Center pie of command buttons."),
                            oneToggle(QStringLiteral("hub_t"), QStringLiteral("On"),
                                      QStringLiteral("lookTo.map.hub.toggle"),
                                      QStringLiteral("lookTo.map.hub"))),
@@ -441,7 +391,13 @@ PageDocument SettingsUi::buildLookToEditor() const
                                    QStringLiteral("ms"),
                                    QStringLiteral("lookTo.map.nudge.centerDwell.dec"),
                                    QStringLiteral("lookTo.map.nudge.centerDwell.inc"),
-                                   QStringLiteral("lookTo.map.edit.centerDwell")))}),
+                                   QStringLiteral("lookTo.map.edit.centerDwell"))),
+                   labeled(QStringLiteral("dials"), QStringLiteral("Dials"),
+                           QStringLiteral("%1 buttons, clockwise from 12 o'clock.")
+                               .arg(m->pie.count),
+                           oneButton(QStringLiteral("dials_t"), QStringLiteral("Edit layout"),
+                                     QStringLiteral("lookTo.map.pie.edit"),
+                                     QStringLiteral("editSquare")))}),
          groupBox(QStringLiteral("sec_out"), QStringLiteral("Output"),
                   {labeled(QStringLiteral("spd"), QStringLiteral("Speed"),
                            QStringLiteral("Peak at 100%."),
@@ -647,6 +603,8 @@ void SettingsUi::registerLookToCommands()
         m_commands.registerBuiltin(QLatin1String(spec.fillState) + QStringLiteral(".toggle"),
                                    togglePart(spec.part, false));
     }
+
+    registerLookToPieCommands();
 }
 
 } // namespace gazer

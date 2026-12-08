@@ -31,8 +31,9 @@ inline constexpr double kLtsPlusDismissGraceSec = 0.18;
 
 /// Analog gaze disk: look away from an origin to drive scroll, mouse, or a
 /// stick. Four instances can run at once (`LookToMaps`). Circular deadzone,
-/// 0–100% ramp, 100% outside the ramp until an optional outer deadzone. Optional hub pie for
-/// speed, place, axis, and quit. Hub radius is `LookToMapSettings::hubPx`.
+/// 0–100% ramp, 100% outside the ramp until an optional outer deadzone. Optional hub pie
+/// (3–7 buttons) for speed, place, axis, quit, resume, and the ring editor.
+/// Hub radius is `LookToMapSettings::hubPx`.
 /// Look-to-mouse keeps the deadzone center on the pointer.
 class LookToScroll final : public QObject {
     Q_OBJECT
@@ -98,6 +99,8 @@ signals:
     void scrollModeChanged(LtsScrollMode mode);
     /// Reset on the plus menu: host should arm mouse Move-to to pick a new origin.
     void placeScrollPointRequested();
+    /// Pie Editor button: open this map's ring editor.
+    void editorRequested();
     void scrolled(int deltaV, int deltaH);
 
 public slots:
@@ -114,8 +117,8 @@ private:
     void openPlus();
     void closePlus();
     void updatePausedMenu(const GazePoint& point);
-    void pushPlusOverlay(const ComboMouseHit::Layout& L, ComboMouseHit::Band band,
-                         ComboMouseHit::Slice slice, double dwellProg);
+    void pushPlusOverlay(const ComboMouseHit::Layout& L, ComboMouseHit::Band band, int wedge,
+                         double dwellProg);
     void firePlusAction(LtsMenuAction action);
     void applyOutput(double nx, double ny, double gain, double sampleDt);
     void liftOutput();
@@ -127,7 +130,7 @@ private:
     /// Look-to-mouse: deadzone center is the current pointer.
     void followPointerOrigin();
     [[nodiscard]] double hubRadiusPx() const;
-    [[nodiscard]] static QString plusHitId(ComboMouseHit::Band band, ComboMouseHit::Slice slice);
+    [[nodiscard]] QString plusHitId(ComboMouseHit::Band band, int wedge) const;
     [[nodiscard]] QString hubSpeedLabel() const;
 
     LookToDest m_dest = LookToDest::Scroll;
@@ -164,7 +167,7 @@ private:
     DwellStateMachine m_plusDwell;
     ComboMouseHit::Layout m_plusLayout;
     ComboMouseHit::Band m_plusBand = ComboMouseHit::Band::Deadzone;
-    ComboMouseHit::Slice m_plusSlice = ComboMouseHit::Slice::Right;
+    int m_plusWedge = -1;
 
     InputService* m_input = nullptr;
     NotifyFn m_notify;

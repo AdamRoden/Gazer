@@ -403,7 +403,7 @@ inline constexpr int kTrackLockMs = 400;
 }
 
 /// label / value / display / face / slider / preview / scrollbar / colorfield /
-/// headpreview / curvefield are not dwell targets (slider/curvefield with actions are).
+/// headpreview / curvefield / piepreview are not dwell targets (slider/curvefield with actions are).
 /// `face` paints like a board button, including its icon.
 [[nodiscard]] inline bool pageRoleIsPassive(QStringView role)
 {
@@ -413,7 +413,8 @@ inline constexpr int kTrackLockMs = 400;
            || r == QLatin1String("slider")
            || r == QLatin1String("preview") || r == QLatin1String("scrollbar")
            || r == QLatin1String("colorfield")
-           || r == QLatin1String("headpreview") || r == QLatin1String("curvefield");
+           || r == QLatin1String("headpreview") || r == QLatin1String("curvefield")
+           || r == QLatin1String("piepreview");
 }
 
 /// How a grid lays out its children. `Mesh` is the row/column grid. `Card` lays out as a column.

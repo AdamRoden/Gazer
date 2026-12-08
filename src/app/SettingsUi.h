@@ -37,7 +37,8 @@ class VigemInstaller;
 /// Implementations: SettingsUi.cpp (shared), SettingsNumpad, SettingsArrayEditor,
 /// SettingsColorPicker, SettingsHexEditor, SettingsSpeechKey, SettingsSpeechOutput,
 /// SettingsSliderGaze, SettingsScroll,
-/// SettingsCommands, SettingsHeadPose, SettingsDefaults, SettingsDefaultsEdit.
+/// SettingsCommands, SettingsHeadPose, SettingsLookTo, SettingsLookToPie,
+/// SettingsDefaults, SettingsDefaultsEdit.
 
 /// One group card per settings page on the View defaults scroller.
 /// Tracks are name, default, current, edit, and select.
@@ -67,7 +68,11 @@ public:
     void setLookToMaps(LookToMaps* maps) { m_lookTo = maps; }
     [[nodiscard]] LookToDest lookToEditorDest() const { return m_lookToDest; }
     [[nodiscard]] bool lookToEditorOpen() const { return m_lookToMap.active; }
+    [[nodiscard]] bool lookToPieEditorOpen() const { return m_lookToPie.active; }
+    [[nodiscard]] int lookToPieSlot() const { return m_lookToPieSlot; }
+    [[nodiscard]] ComboMouseHit::Region lookToPiePlace() const { return m_lookToPiePlace; }
     [[nodiscard]] bool lookToPreviewOn() const { return m_lookToMap.active && m_lookToPreview; }
+    [[nodiscard]] bool openLookToEditor(LookToDest dest, QString* error = nullptr);
     [[nodiscard]] HeadPoseAxis headChartAxis() const { return m_headChartAxis; }
     [[nodiscard]] QString headChartMapId() const { return m_headChartMapId; }
     [[nodiscard]] QString headMapSourceId() const;
@@ -231,10 +236,22 @@ private:
     QStringList headPoseCommandCatalog() const;
 
     void registerLookToCommands();
-    [[nodiscard]] bool openLookToEditor(LookToDest dest, QString* error = nullptr);
+    void registerLookToPieCommands();
     void refreshLookToEditor();
     [[nodiscard]] PageDocument buildLookToEditor() const;
     void closeLookToEditor();
+    [[nodiscard]] bool openLookToPieEditor(QString* error = nullptr);
+    void refreshLookToPieEditor();
+    [[nodiscard]] PageDocument buildLookToPieEditor() const;
+    void closeLookToPieEditor();
+    void lookToSetPieCount(int count);
+    void lookToSetPiePlace(ComboMouseHit::Region place);
+    void lookToSelectPieSlot(int slot);
+    void feedLookToPieGaze(const GazePoint& point);
+    void pushLookToPieHover();
+    void lookToAssignPieAction(LtsMenuAction action);
+    void lookToMovePieSlot(int dir);
+    void lookToResetPieLayout();
     LookToMapSettings* lookToDraft();
     const LookToMapSettings* lookToDraft() const;
     void commitLookToDraft(const LookToMapSettings& c, bool persist = true);
@@ -372,9 +389,16 @@ private:
     LookToMaps* m_lookTo = nullptr;
     HeadPoseAxis m_headChartAxis = HeadPoseAxis::Yaw;
     LiveBoard m_lookToMap;
+    LiveBoard m_lookToPie;
     LookToDest m_lookToDest = LookToDest::Scroll;
     LookToRing m_lookToRing = LookToRing::Deadzone;
     bool m_lookToPreview = false;
+    int m_lookToPieSlot = -1;
+    ComboMouseHit::Region m_lookToPiePlace = ComboMouseHit::Region::Full;
+    int m_lookToPieHover = -1;
+    double m_lookToPieHoverProg = 0.0;
+    qint64 m_lookToPieHoverMs = -1;
+    InvalidGazeGrace m_lookToPieGazeGrace;
     QString m_lookToNumpadField;
 
     enum class HeadPoseColumn { Axes, Edit, Outputs, Commands };

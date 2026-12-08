@@ -237,6 +237,12 @@ bool GazerServices::initialize(const QString& layoutsDir, const QString& mapping
     connect(m_updater.get(), &AppUpdater::statusMessage, this,
             [this](const QString& msg) { notifyStatus(msg); });
     m_settingsUi->setLookToMaps(m_lookToMaps.get());
+    connect(m_lookToMaps.get(), &LookToMaps::editorRequested, this, [this](LookToDest dest) {
+        QString err;
+        if (!m_settingsUi->openLookToEditor(dest, &err) && !err.isEmpty()) {
+            notifyStatus(err);
+        }
+    });
     m_headPose->setRunCommand(
         [this](const QString& name, QString* error) { return m_commands->run(name, error); });
     m_headPose->setNotifyFn([this](const QString& msg) { notifyStatus(msg); });

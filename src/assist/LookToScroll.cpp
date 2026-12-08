@@ -68,7 +68,7 @@ void LookToScroll::setConfig(const LookToMapSettings& cfg)
             closePlus();
             hidePlus();
         } else {
-            pushPlusOverlay(m_plusLayout, m_plusBand, m_plusSlice, m_plusDwell.progress());
+            pushPlusOverlay(m_plusLayout, m_plusBand, m_plusWedge, m_plusDwell.progress());
         }
     }
 }
@@ -171,7 +171,7 @@ void LookToScroll::nudgeMaxSpeed(int dir)
     GAZER_INFO << lookToDestLabel(m_dest) << "speed" << m_cfg.maxSpeed;
     emit maxNotchesPerSecChanged(m_cfg.maxSpeed);
     if (m_plusOpen) {
-        pushPlusOverlay(m_plusLayout, m_plusBand, m_plusSlice, m_plusDwell.progress());
+        pushPlusOverlay(m_plusLayout, m_plusBand, m_plusWedge, m_plusDwell.progress());
     }
 }
 
@@ -185,7 +185,7 @@ void LookToScroll::setScrollMode(LtsScrollMode mode)
     GAZER_INFO << lookToDestLabel(m_dest) << "mode" << ltsScrollModeName(m_cfg.axisMode);
     emit scrollModeChanged(m_cfg.axisMode);
     if (m_plusOpen) {
-        pushPlusOverlay(m_plusLayout, m_plusBand, m_plusSlice, m_plusDwell.progress());
+        pushPlusOverlay(m_plusLayout, m_plusBand, m_plusWedge, m_plusDwell.progress());
     }
 }
 
@@ -274,7 +274,7 @@ void LookToScroll::setRadii(int innerPx, int sharedPx, int outerPx)
     m_sharedPx = shared;
     m_outerPx = outer;
     if (m_plusOpen) {
-        pushPlusOverlay(plusLayout(), m_plusBand, m_plusSlice, m_plusDwell.progress());
+        pushPlusOverlay(plusLayout(), m_plusBand, m_plusWedge, m_plusDwell.progress());
     }
 }
 
@@ -287,7 +287,7 @@ void LookToScroll::setAnnulusColors(const QColor& inner, const QColor& outer)
         m_outerColor = outer;
     }
     if (m_plusOpen) {
-        pushPlusOverlay(m_plusLayout, m_plusBand, m_plusSlice, m_plusDwell.progress());
+        pushPlusOverlay(m_plusLayout, m_plusBand, m_plusWedge, m_plusDwell.progress());
     }
 }
 
@@ -343,8 +343,8 @@ void LookToScroll::openPlus()
     const ComboMouseHit::Layout L = plusLayout();
     m_plusLayout = L;
     m_plusBand = ComboMouseHit::Band::Deadzone;
-    m_plusSlice = ComboMouseHit::Slice::Right;
-    pushPlusOverlay(L, m_plusBand, m_plusSlice, 0.0);
+    m_plusWedge = -1;
+    pushPlusOverlay(L, m_plusBand, m_plusWedge, 0.0);
 }
 
 void LookToScroll::closePlus()
@@ -364,7 +364,8 @@ QRectF LookToScroll::plusScreenRect() const
 
 ComboMouseHit::Layout LookToScroll::plusLayout() const
 {
-    return makeLtsLayout(QPointF(originPoint()), plusScreenRect(), m_innerPx, m_sharedPx, m_outerPx);
+    return makeLtsLayout(QPointF(originPoint()), plusScreenRect(), m_innerPx, m_sharedPx, m_outerPx,
+                         m_cfg.pie);
 }
 
 QString LookToScroll::hubSpeedLabel() const
@@ -373,32 +374,32 @@ QString LookToScroll::hubSpeedLabel() const
 }
 
 void LookToScroll::pushPlusOverlay(const ComboMouseHit::Layout& L, ComboMouseHit::Band band,
-                                   ComboMouseHit::Slice slice, double dwellProg)
+                                   int wedge, double dwellProg)
 {
     if (!m_plus || !m_plusOpen) {
         return;
     }
     m_plusLayout = L;
     m_plusBand = band;
-    m_plusSlice = slice;
+    m_plusWedge = wedge;
     PieOverlay::Appearance a;
     a.layout = L;
     a.band = band;
-    a.slice = slice;
+    a.wedge = wedge;
     a.dwellProg = dwellProg;
     a.accent = m_accent;
     a.theme = m_theme;
     a.innerColor = m_innerColor;
     a.outerColor = m_outerColor;
-    fillLtsSliceIcons(m_cfg.axisMode, a.sliceIcons);
+    fillLtsSliceIcons(m_cfg.axisMode, m_cfg.pie, a.sliceIcons);
     a.hubLabel = hubSpeedLabel();
     m_plus->setAppearance(a);
     m_plus->place(originPoint(), plusScreenRect());
 }
 
-QString LookToScroll::plusHitId(ComboMouseHit::Band band, ComboMouseHit::Slice slice)
+QString LookToScroll::plusHitId(ComboMouseHit::Band band, int wedge) const
 {
-    return QLatin1String(ltsMenuActionId(ltsMenuActionFromHit(band, slice)));
+    return QLatin1String(ltsMenuActionId(ltsMenuActionFromHit(band, wedge, m_cfg.pie)));
 }
 
 void LookToScroll::firePlusAction(LtsMenuAction action)
@@ -421,6 +422,10 @@ void LookToScroll::firePlusAction(LtsMenuAction action)
         break;
     case LtsMenuAction::CycleMode:
         cycleScrollMode();
+        break;
+    case LtsMenuAction::Edit:
+        closePlus();
+        emit editorRequested();
         break;
     case LtsMenuAction::None:
         break;
@@ -469,18 +474,18 @@ void LookToScroll::updatePausedMenu(const GazePoint& point)
             m_lookAwaySec = 0.0;
             pinCursorToOrigin();
             const auto h = ComboMouseHit::hit(gp.toPointF(), QPointF(originPoint()), L);
-            const QString id = plusHitId(h.band, h.slice);
+            const QString id = plusHitId(h.band, h.wedge);
             m_plusDwell.onGazeSample(gp, id);
             if (!m_plusOpen) {
                 return;
             }
-            pushPlusOverlay(L, h.band, h.slice, m_plusDwell.progress());
+            pushPlusOverlay(L, h.band, h.wedge, m_plusDwell.progress());
             return;
         }
         m_plusDwell.leave();
         m_lookAwaySec += sampleDt;
         if (m_lookAwaySec < kLtsPlusDismissGraceSec) {
-            pushPlusOverlay(L, ComboMouseHit::Band::None, ComboMouseHit::Slice::Right, 0.0);
+            pushPlusOverlay(L, ComboMouseHit::Band::None, -1, 0.0);
             return;
         }
         closePlus();

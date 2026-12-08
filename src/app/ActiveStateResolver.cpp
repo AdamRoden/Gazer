@@ -210,6 +210,30 @@ bool resolveActiveState(const ActiveStateContext& ctx, const QString& key)
         if (key == QLatin1String("lookTo.map.mode.both")) {
             return draft.axisMode == LtsScrollMode::Both;
         }
+        if (ctx.settingsUi->lookToPieEditorOpen()) {
+            if (key.startsWith(QLatin1String("lookTo.map.pie.count."))) {
+                const int n =
+                    key.mid(int(QLatin1String("lookTo.map.pie.count.").size())).toInt();
+                return draft.pie.count == n;
+            }
+            if (key.startsWith(QLatin1String("lookTo.map.pie.place."))) {
+                const QString id =
+                    key.mid(int(QLatin1String("lookTo.map.pie.place.").size()));
+                return id == QLatin1String(lookToPiePlaceSpec(ctx.settingsUi->lookToPiePlace()).id);
+            }
+            if (key.startsWith(QLatin1String("lookTo.map.pie.slot."))) {
+                const int slot =
+                    key.mid(int(QLatin1String("lookTo.map.pie.slot.").size())).toInt();
+                return ctx.settingsUi->lookToPieSlot() == slot;
+            }
+            if (key.startsWith(QLatin1String("lookTo.map.pie.action."))) {
+                const LtsMenuAction a =
+                    ltsMenuActionFromId(key.mid(int(QLatin1String("lookTo.map.pie.action.").size())));
+                const int slot = ctx.settingsUi->lookToPieSlot();
+                return a != LtsMenuAction::None && slot >= 0 && slot < draft.pie.count
+                       && draft.pie.buttons[slot] == a;
+            }
+        }
         for (const LookToPartSpec& spec : kLookToParts) {
             if (key == QLatin1String(spec.borderState)) {
                 return draft.chrome(spec.part).border;

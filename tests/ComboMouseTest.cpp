@@ -45,23 +45,23 @@ void ComboMouseTest::slicesClockwiseFromTop()
 
     const auto top = at(0, -100);
     QCOMPARE(top.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(top.slice, ComboMouseHit::Slice::Right);
+    QCOMPARE(top.wedge, int(ComboMouseHit::Slice::Right));
 
     const auto right = at(100, 40);
     QCOMPARE(right.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(right.slice, ComboMouseHit::Slice::Move);
+    QCOMPARE(right.wedge, int(ComboMouseHit::Slice::Move));
 
     const auto bottom = at(0, 100);
     QCOMPARE(bottom.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(bottom.slice, ComboMouseHit::Slice::Cancel);
+    QCOMPARE(bottom.wedge, int(ComboMouseHit::Slice::Cancel));
 
     const auto left = at(-100, 0);
     QCOMPARE(left.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(left.slice, ComboMouseHit::Slice::Drag);
+    QCOMPARE(left.wedge, int(ComboMouseHit::Slice::Drag));
 
     const auto topLeft = at(-70, -70);
     QCOMPARE(topLeft.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(topLeft.slice, ComboMouseHit::Slice::Left);
+    QCOMPARE(topLeft.wedge, int(ComboMouseHit::Slice::Left));
 }
 
 void ComboMouseTest::packingEdgesAndCorners()
@@ -153,8 +153,8 @@ void ComboMouseTest::comboRegionOrders()
                                           : c.fillStart - (double(i) + 0.5) * sliceDeg;
             const auto h = ComboMouseHit::hit(ComboMouseHit::pointOnRay(c.o, cw, r), c.o, L);
             QCOMPARE(h.band, ComboMouseHit::Band::Slice);
-            QCOMPARE(h.slice, c.order[i]);
-            QCOMPARE(L.wedges[i].id, c.order[i]);
+            QCOMPARE(h.wedge, int(c.order[i]));
+            QCOMPARE(L.wedges[i].id, int(c.order[i]));
             QCOMPARE(L.wedges[i].inner, ring);
             QCOMPARE(L.wedges[i].outer, c.outer);
         }
@@ -174,15 +174,15 @@ void ComboMouseTest::halfLeftKeepsFiveSlices()
 
     const auto up = at(20, 540 - 180);
     QCOMPARE(up.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(up.slice, ComboMouseHit::Slice::Left);
+    QCOMPARE(up.wedge, int(ComboMouseHit::Slice::Left));
 
     const auto right = at(180, 540);
     QCOMPARE(right.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(right.slice, ComboMouseHit::Slice::Drag);
+    QCOMPARE(right.wedge, int(ComboMouseHit::Slice::Drag));
 
     const auto down = at(20, 540 + 180);
     QCOMPARE(down.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(down.slice, ComboMouseHit::Slice::Cancel);
+    QCOMPARE(down.wedge, int(ComboMouseHit::Slice::Cancel));
 
     QCOMPARE(at(o.x() + 10, o.y()).band, ComboMouseHit::Band::Deadzone);
     QCOMPARE(at(o.x() + 90, o.y()).band, ComboMouseHit::Band::Drift);
@@ -208,7 +208,7 @@ void ComboMouseTest::offScreenHoleAndRingStillHit()
     const double r = (L.ringOuter + L.pieOuter) * 0.5;
     const auto slice = ComboMouseHit::hit(ComboMouseHit::pointOnRay(o, 171.0, r), o, L);
     QCOMPARE(slice.band, ComboMouseHit::Band::Slice);
-    QCOMPARE(slice.slice, ComboMouseHit::Slice::Left);
+    QCOMPARE(slice.wedge, int(ComboMouseHit::Slice::Left));
 }
 
 void ComboMouseTest::overlayRectStaysOnScreen()
@@ -238,8 +238,8 @@ void ComboMouseTest::radiiStayAsGiven()
     QCOMPARE(corner.deadzone, 50.0);
     QCOMPARE(corner.ringOuter, 110.0);
     QCOMPARE(corner.pieOuter, 420.0);
-    const auto* right = ComboMouseHit::wedgeById(corner, ComboMouseHit::Slice::Right);
-    const auto* move = ComboMouseHit::wedgeById(corner, ComboMouseHit::Slice::Move);
+    const auto* right = ComboMouseHit::wedgeById(corner, int(ComboMouseHit::Slice::Right));
+    const auto* move = ComboMouseHit::wedgeById(corner, int(ComboMouseHit::Slice::Move));
     QVERIFY(right && move);
     QCOMPARE(right->inner, 110.0);
     QCOMPARE(right->outer, 420.0);

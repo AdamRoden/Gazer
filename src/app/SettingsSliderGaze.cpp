@@ -8,6 +8,9 @@ void SettingsUi::onGaze(const GazePoint& point)
         feedCurveGaze(point);
         return;
     }
+    if (lookToPieEditorOpen()) {
+        feedLookToPieGaze(point);
+    }
     feedSettingsScroll(point);
 }
 

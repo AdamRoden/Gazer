@@ -68,6 +68,7 @@ signals:
     void maxSpeedChanged(LookToDest dest, double speed);
     void axisModeChanged(LookToDest dest, LtsScrollMode mode);
     void placeOriginRequested(LookToDest dest);
+    void editorRequested(LookToDest dest);
 
 private:
     void connectMap(LookToDest dest);

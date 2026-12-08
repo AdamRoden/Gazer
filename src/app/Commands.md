@@ -15,6 +15,7 @@ AHK / CLI / Python is not this table. `Gazer.exe --action …` (and the `Gazer` 
 | `SettingsCommands.cpp` | `settings.*` live boards, including `settings.speech.*` |
 | `SettingsHeadPose.cpp` | `headPose.*` analog maps |
 | `SettingsLookTo.cpp` | `lookTo.edit.*` / `lookTo.map.*` ring editors |
+| `SettingsLookToPie.cpp` | `lookTo.map.pie.*` dial layout popup |
 | `ComposeCommands.cpp` | `compose.*` (prefix `compose.removeWord.` / `compose.acceptPrediction.`) |
 
 When adding a command: register it and add a row here.
@@ -73,7 +74,11 @@ When adding a command: register it and add a row here.
 | `lts.cycleMode` | Scroll map axes: vertical → horizontal → both |
 | `lookTo.mouse.*` / `lookTo.leftStick.*` / `lookTo.rightStick.*` | Same pie actions for the other maps (`.resume` / `.quit` / `.reset` / `.speed.*` / `.cycleMode`) |
 | `lookTo.edit.scroll` / `.mouse` / `.leftStick` / `.rightStick` | Open that map’s ring editor |
-| `lookTo.map.*` | Ring editor: preview, hub on/off, hub size, radii, speed, direction, per-part border and fill |
+| `lookTo.map.*` | Ring editor: preview, hub on/off, hub size, radii, speed, direction, per-part border and fill, dial layout |
+| `lookTo.map.pie.edit` | Open the hub pie button layout popup from the ring editor |
+| `lookTo.map.pie.count.3` … `.7` | Set how many pie buttons |
+| `lookTo.map.pie.place.tl` / `.top` / `.tr` / `.left` / `.full` / `.right` / `.bl` / `.bottom` / `.br` | Dial layout: which screen position the preview draws |
+| `lookTo.map.pie.select.<n>` / `.assign.<id>` / `.move.left` / `.move.right` / `.reset` / `.done` | Dial layout: pick a slice, assign Faster/Slower/Reset/Quit/Direction/Resume/Editor, restore default. `.move.left` / `.move.right` swap with the neighbor along the arc |
 | `toggleMagnifier` | Live lens (exclusive with reticle) |
 | `toggleGazeReticle` | Gaze marker (exclusive with magnifier) |
 | `toggleGazeMouseFollow` | Cursor follows gaze |

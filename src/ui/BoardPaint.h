@@ -29,6 +29,9 @@ struct Live {
     int curveSelected = -1;
     double curveLiveIn = 0.0;
     bool curveLiveOn = false;
+    /// Dial-editor pie. -1 means no wedge is under the gaze.
+    int pieHoverSlice = -1;
+    double pieHoverProg = 0.0;
 };
 
 [[nodiscard]] QString segoeFamily();

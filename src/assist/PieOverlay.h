@@ -10,6 +10,8 @@
 #include <QRectF>
 #include <QString>
 
+class QPainter;
+
 namespace gazer {
 
 /// Shared ComboMouse / LTS command pie: wedges, inner ring, optional hub label.
@@ -18,18 +20,20 @@ public:
     struct Appearance {
         ComboMouseHit::Layout layout;
         ComboMouseHit::Band band = ComboMouseHit::Band::None;
-        ComboMouseHit::Slice slice = ComboMouseHit::Slice::Right;
+        /// Wedge id under the gaze. Meaningful when `band` is Slice.
+        int wedge = -1;
         double dwellProg = 0.0;
         QColor accent;
         ThemeColors theme = ThemeColors::darkPreset();
         QColor innerColor = ComboMouseHit::kDefaultInnerFill;
         QColor outerColor = ComboMouseHit::kDefaultOuterFill;
-        const char* sliceIcons[ComboMouseHit::kSliceCount] = {};
+        const char* sliceIcons[ComboMouseHit::kMaxWedgeCount] = {};
         QString hubLabel;
         bool innerActive = false;
         QPointF driftDir;
         bool armed = false;
-        ComboMouseHit::Slice armedSlice = ComboMouseHit::Slice::Drag;
+        /// Wedge id drawn as the selected slice. -1 when nothing is armed.
+        int armedWedge = -1;
     };
 
     PieOverlay();
@@ -41,13 +45,11 @@ protected:
     void paintEvent(QPaintEvent*) override;
 
 private:
-    void paintCommands(QPainter& p, const QPointF& c, const QColor& cyan);
-    void paintWedge(QPainter& p, const QPointF& c, const QColor& cyan, const ComboMouseHit::Wedge& w);
-    void paintInnerRing(QPainter& p, const QPointF& c, const QColor& cyan);
-    void paintHubLabel(QPainter& p, const QPointF& c);
-
     Appearance m_a;
     QPointF m_originLocal;
 };
+
+/// Draw `a` with its origin at `origin`. The dial editor uses this inside a cell.
+void paintPieAppearance(QPainter& p, const QPointF& origin, const PieOverlay::Appearance& a);
 
 } // namespace gazer

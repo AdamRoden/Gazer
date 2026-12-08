@@ -98,7 +98,11 @@ After any of them, a **500 ms** hold runs before a new dwell can start. `suspend
 | `lts.cycleMode` | Scroll axes: vertical → horizontal → both. |
 | `lookTo.mouse.*` / `lookTo.leftStick.*` / `lookTo.rightStick.*` | Same pie actions (`.resume` / `.quit` / `.reset` / `.speed.*` / `.cycleMode`). |
 | `lookTo.edit.scroll` / `.mouse` / `.leftStick` / `.rightStick` | Open that map’s ring editor. |
-| `lookTo.map.*` | Ring editor: preview, hub on/off, hub size, radii, speed, direction, per-part border and fill. |
+| `lookTo.map.*` | Ring editor: preview, hub on/off, hub size, radii, speed, direction, per-part border and fill, dial layout. |
+| `lookTo.map.pie.edit` | Open the hub pie button layout popup from the ring editor. |
+| `lookTo.map.pie.count.3` … `.7` | Set how many pie buttons. |
+| `lookTo.map.pie.place.tl` / `.top` / `.tr` / `.left` / `.full` / `.right` / `.bl` / `.bottom` / `.br` | Dial layout: which screen position the preview draws. |
+| `lookTo.map.pie.select.<n>` / `.assign.<id>` / `.move.left` / `.move.right` / `.reset` / `.done` | Dial layout: pick a slice, assign Faster/Slower/Reset/Quit/Direction/Resume/Editor, restore default. `.move.left` / `.move.right` swap with the neighbor along the arc. |
 | `toggleComboMouse` | Arm ComboMouse place, or disable. |
 | `mouseMoveToGaze` | Toggle dwell-to-warp cursor. |
 | `mouseMoveToGazeClickLoop` | Sticky dwell-move then click until stopped. |

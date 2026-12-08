@@ -47,5 +47,7 @@ Composition root, settings, command dispatch.
 | `SettingsCommands.cpp` | `settings.*` builtins. Calls `registerDefaultsCommands` and `registerUpdateCommands` |
 | `SettingsHeadPose.cpp` | Head-pose axis list and in-column editor (`headPose.*`) |
 | `SettingsLookTo.cpp` | Look-to map ring editor (`lookTo.edit.*` / `lookTo.map.*`) |
+| `SettingsLookToPie.cpp` | Dial layout popup (`lookTo.map.pie.*`) |
+| `SettingsLookToBuild.h` | Shared look-to board helpers (chrome, group boxes, choice rows) |
 | `SettingsPageBuild.h` | Cell/grid helpers for live boards |
 | `SettingsUiInternal.h` | Shared ids / color-axis helpers (SettingsUi TUs only) |

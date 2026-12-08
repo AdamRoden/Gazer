@@ -1,6 +1,7 @@
 #pragma once
 
 #include "assist/LtsIndicator.h"
+#include "assist/LtsMenu.h"
 #include "assist/LtsScrollMode.h"
 #include "assist/LtsSpeed.h"
 
@@ -85,6 +86,8 @@ struct LookToMapSettings {
     double accelPerSec = kLtsAccelDefault;
     int centerDwellMs = 700;
     LtsScrollMode axisMode = LtsScrollMode::Both;
+    /// Hub pie buttons (3–7), clockwise from 12 o'clock on a full pie.
+    LookToPieLayout pie;
     /// Outline and fill for pause, inner, max, and outer. A part is drawn when either is on.
     LookToPartChrome part[kLookToPartCount]{};
 
@@ -280,6 +283,7 @@ inline void clampLookToMapSettings(LookToDest dest, LookToMapSettings& c)
     c.centerDwellMs = qBound(200, c.centerDwellMs, 2500);
     c.axisMode = ltsScrollModeFromInt(int(c.axisMode));
     c.maxSpeed = snapLookToSpeed(dest, c.maxSpeed);
+    clampLookToPieLayout(c.pie);
 }
 
 /// 0 inside the deadzone, 0–1 across the ramp, 1 outside the ramp, then 0 past

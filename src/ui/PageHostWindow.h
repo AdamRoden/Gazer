@@ -55,6 +55,8 @@ public:
     void releaseSliderScrub(const QString& id);
     void setHeadPreviewImage(QImage image);
     void setCurve(QVector<HeadPoseCurvePoint> points, int selected, double liveIn, bool liveOn);
+    /// Wedge under the gaze on the dial-editor preview. `slice` -1 clears it.
+    void setPieHover(int slice, double progress);
     void setTargetPhase(const QString& targetKey, int phaseIndex);
     /// Caret and selection on one painted target. Does not rebuild the page.
     void setTargetCaret(const QString& targetKey, int caret, int caretLine, int selectionStart,

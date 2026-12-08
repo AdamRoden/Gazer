@@ -326,7 +326,7 @@ EditorGlyph glyphForLeaf(const PageLeaf& leaf, bool zone)
     const QString role = leaf.role.trimmed().toLower();
     if (role == QLatin1String("label") || role == QLatin1String("value")
         || role == QLatin1String("display") || role == QLatin1String("preview")
-        || role == QLatin1String("headpreview")) {
+        || role == QLatin1String("headpreview") || role == QLatin1String("piepreview")) {
         return EditorGlyph::Label;
     }
     if (role == QLatin1String("toggle") || role == QLatin1String("choice")

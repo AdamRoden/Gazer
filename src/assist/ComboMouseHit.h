@@ -11,6 +11,8 @@ namespace gazer {
 namespace ComboMouseHit {
 
 inline constexpr int kSliceCount = 5;
+/// Slots in one Layout. ComboMouse fills `kSliceCount`. Look-to fills up to its pie max.
+inline constexpr int kMaxWedgeCount = 7;
 inline constexpr double kSliceDeg = 360.0 / double(kSliceCount);
 inline constexpr double kCornerOuterScale = 2.0;
 /// Defaults: inner drift-ring radius, shared radius, outer command-pie radius.
@@ -31,19 +33,21 @@ inline constexpr double kMinOuterThicknessPx = 40.0;
 inline const QColor kDefaultInnerFill{255, 196, 40, 51};  // 20%
 inline const QColor kDefaultOuterFill{12, 14, 18, 153};   // 60%
 
-/// Command ids. ComboMouse visual order is per-region in makeComboLayout.
+/// ComboMouse command ids. Look-to pies do not use this type; their wedge id is a slot index.
 enum class Slice { Right = 0, Move, Cancel, Drag, Left };
 
 enum class Band { None, Deadzone, Drift, Slice };
 
 struct Result {
     Band band = Band::None;
-    Slice slice = Slice::Right;
+    /// `Wedge::id` when `band` is Slice. ComboMouse stores `int(Slice)`. Look-to stores the slot.
+    int wedge = 0;
 };
 
 /// One command button: polar annulus sector, clockwise from 12 o'clock.
 struct Wedge {
-    Slice id = Slice::Right;
+    /// Caller identity. ComboMouse stores `int(Slice)`. Look-to stores the slot index.
+    int id = 0;
     double inner = 0.0;
     double outer = 0.0;
     double startCw = 0.0;
@@ -58,7 +62,7 @@ struct Layout {
     double arcStartDeg = 0.0;
     double arcSpanDeg = 360.0;
     int wedgeCount = 0;
-    Wedge wedges[kSliceCount];
+    Wedge wedges[kMaxWedgeCount];
 };
 
 [[nodiscard]] inline double wrap360(double deg)
@@ -130,7 +134,7 @@ inline void clampRadii(double& inner, double& shared, double& outer)
     }
 }
 
-[[nodiscard]] inline const Wedge* wedgeById(const Layout& L, Slice id)
+[[nodiscard]] inline const Wedge* wedgeById(const Layout& L, int id)
 {
     for (int i = 0; i < L.wedgeCount; ++i) {
         if (L.wedges[i].id == id) {
@@ -140,19 +144,23 @@ inline void clampRadii(double& inner, double& shared, double& outer)
     return nullptr;
 }
 
-inline void addWedge(Layout& L, Slice id, double inner, double outer, double startCw, double spanDeg)
+inline void addWedge(Layout& L, int id, double inner, double outer, double startCw, double spanDeg)
 {
-    if (L.wedgeCount >= kSliceCount) {
+    if (L.wedgeCount >= kMaxWedgeCount) {
         return;
     }
     L.wedges[L.wedgeCount++] = Wedge{id, inner, outer, startCw, spanDeg};
 }
 
 inline void fillBand(Layout& L, double inner, double outer, double startCw, double spanDeg,
-                     bool clockwise, const Slice order[kSliceCount])
+                     bool clockwise, const int* order, int count)
 {
-    const double slice = spanDeg / double(kSliceCount);
-    for (int i = 0; i < kSliceCount; ++i) {
+    if (!order) {
+        return;
+    }
+    const int n = qBound(1, count, kMaxWedgeCount);
+    const double slice = spanDeg / double(n);
+    for (int i = 0; i < n; ++i) {
         double start = clockwise ? startCw + double(i) * slice
                                  : startCw - double(i + 1) * slice;
         // Exclusive-end hit-test: nudge CCW wedges so fill origin sits inside [start, start+span).
@@ -165,9 +173,13 @@ inline void fillBand(Layout& L, double inner, double outer, double startCw, doub
 
 inline void fillClockwiseBand(Layout& L, double inner, double outer, double startCw, double spanDeg)
 {
-    const Slice order[kSliceCount] = {Slice::Right, Slice::Move, Slice::Cancel, Slice::Drag,
-                                      Slice::Left};
-    fillBand(L, inner, outer, startCw, spanDeg, true, order);
+    const Slice commands[kSliceCount] = {Slice::Right, Slice::Move, Slice::Cancel, Slice::Drag,
+                                         Slice::Left};
+    int order[kSliceCount];
+    for (int i = 0; i < kSliceCount; ++i) {
+        order[i] = int(commands[i]);
+    }
+    fillBand(L, inner, outer, startCw, spanDeg, true, order, kSliceCount);
 }
 
 enum class Region : int { Full = 0, Left, Right, Top, Bottom, TL, TR, BR, BL };
@@ -273,7 +285,12 @@ inline Region initSector(Layout& L, QPointF origin, const QRectF& screen, double
     const Region r = initSector(L, origin, screen, deadzone, ringOuter, fullPieOuter);
     const ComboPack& pack = packs[int(r)];
     L.pieOuter = fullPieOuter * pack.outerScale;
-    fillBand(L, ringOuter, L.pieOuter, pack.fillStartDeg, L.arcSpanDeg, pack.clockwise, pack.order);
+    int ids[kSliceCount];
+    for (int i = 0; i < kSliceCount; ++i) {
+        ids[i] = int(pack.order[i]);
+    }
+    fillBand(L, ringOuter, L.pieOuter, pack.fillStartDeg, L.arcSpanDeg, pack.clockwise, ids,
+             kSliceCount);
     return L;
 }
 
@@ -329,7 +346,7 @@ inline Region initSector(Layout& L, QPointF origin, const QRectF& screen, double
     for (int i = 0; i < L.wedgeCount; ++i) {
         if (inWedge(dist, deg, L.wedges[i], L.pieOuter)) {
             r.band = Band::Slice;
-            r.slice = L.wedges[i].id;
+            r.wedge = L.wedges[i].id;
             return r;
         }
     }
