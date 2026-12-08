@@ -6,7 +6,7 @@
     "providers": {
       "emailPassword": true,
       "googleSignIn": {
-        "oAuthBrandDisplayName": "Voice",
+        "oAuthBrandDisplayName": "Gazer",
         "supportEmail": "adam.roden@gmail.com",
         "authorizedRedirectUris": [
           "http://localhost",

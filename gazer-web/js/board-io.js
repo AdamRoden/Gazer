@@ -1,5 +1,5 @@
 /**
- * Board export / import (AAC Workspace JSON).
+ * Board export / import (Gazer board file).
  * Takes a Topics port + settings hooks — no getter/setter mirror layer.
  */
 (function (global) {
@@ -222,7 +222,7 @@
       const importMode = mode || "replace";
       if (!data || typeof data !== "object") throw new Error("Invalid file");
       if (data.format && data.format !== BOARD_EXPORT_FORMAT) {
-        throw new Error("Not an AAC Workspace export file");
+        throw new Error("Not a Gazer board file");
       }
       const rawTopics = Array.isArray(data.topics) ? data.topics : null;
       if (!rawTopics || !rawTopics.length) throw new Error("Export has no topics");

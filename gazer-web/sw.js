@@ -1,5 +1,5 @@
-/* AAC Workspace service worker — offline shell + app assets */
-const CACHE_NAME = "aac-workspace-v121";
+/* Gazer web service worker — offline shell + app assets */
+const CACHE_NAME = "gazer-web-v1";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -59,8 +59,10 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.map((key) => {
-        if (key === CACHE_NAME || key.indexOf("aac-piper-") === 0) return null;
-        if (key.indexOf("aac-workspace-") === 0) return caches.delete(key);
+        // Previous shells of this app only. The Voice app's aac-workspace-* caches share this origin.
+        if (key.indexOf("gazer-web-") === 0 && key !== CACHE_NAME) return caches.delete(key);
+        // Piper models are unused. Return that Cache Storage to the device.
+        if (key === "aac-piper-models-v1") return caches.delete(key);
         return null;
       }))
     ).then(() => self.clients.claim())

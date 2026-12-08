@@ -1,7 +1,7 @@
 {
-  "name": "AAC Speech & Audio Workspace",
-  "short_name": "AAC Speak",
-  "description": "AAC speech board with browser and ElevenLabs voices",
+  "name": "Gazer",
+  "short_name": "Gazer",
+  "description": "Gazer speech board with browser and ElevenLabs voices",
   "start_url": "./index.html",
   "scope": "./",
   "id": "./index.html",
