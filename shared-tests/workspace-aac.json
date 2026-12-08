@@ -1,0 +1,1200 @@
+{
+  "area": "workspace-aac",
+  "cases": [
+    {
+      "id": "round-trip-v1",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "everyday",
+        "topics": [
+          {
+            "id": "everyday",
+            "name": "Everyday",
+            "icon": "chat",
+            "color": "#8AB4F8",
+            "thread": "all",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Yes",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": "yes",
+                "utteranceText": "yes",
+                "col": 0,
+                "row": 0,
+                "colSpan": 1,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ],
+        "settings": {
+          "model": "eleven_v4_turbo",
+          "speed": 1,
+          "pitch": 1,
+          "volume": 2
+        }
+      },
+      "expect": {
+        "ok": true,
+        "activeTopicId": "everyday",
+        "topics": [
+          {
+            "id": "everyday",
+            "name": "Everyday",
+            "icon": "chat",
+            "color": "#8AB4F8",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Yes",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": "yes",
+                "utteranceText": "yes",
+                "effectsBaked": false,
+                "col": 0,
+                "row": 0,
+                "colSpan": 1,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ],
+        "settings": {
+          "model": "eleven_v4_turbo",
+          "speed": 1,
+          "pitch": 1,
+          "volume": 2
+        }
+      }
+    },
+    {
+      "id": "version-ignored",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 99,
+        "activeTopicId": "everyday",
+        "topics": [
+          {
+            "id": "everyday",
+            "name": "Everyday",
+            "icon": "chat",
+            "color": "#8AB4F8",
+            "thread": "all",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {}
+      },
+      "expect": {
+        "ok": true,
+        "activeTopicId": "everyday",
+        "topics": [
+          {
+            "id": "everyday",
+            "name": "Everyday",
+            "icon": "chat",
+            "color": "#8AB4F8",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {}
+      }
+    },
+    {
+      "id": "legacy-text-and-xy",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "thread": "all",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Hello",
+                "symbol": "chat",
+                "color": "#ffffff",
+                "text": "Hello there",
+                "x": 100,
+                "y": 80
+              }
+            ]
+          }
+        ]
+      },
+      "expect": {
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Hello",
+                "symbol": "chat",
+                "color": "#ffffff",
+                "sourceText": "Hello there",
+                "utteranceText": "Hello there",
+                "effectsBaked": false,
+                "col": 1,
+                "row": 1,
+                "colSpan": 1,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ],
+        "settings": {}
+      }
+    },
+    {
+      "id": "ignored-legacy-fields",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {
+          "piperVoice": "en_US-lessac-medium",
+          "fontSize": "nope",
+          "speed": "",
+          "extraSetting": 1
+        }
+      },
+      "expect": {
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {}
+      }
+    },
+    {
+      "id": "slider-clamps",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "speed": "3", "pitch": "0.1", "volume": "9" }
+      },
+      "expect": {
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "speed": 2, "pitch": 0.5, "volume": 5 }
+      }
+    },
+    {
+      "id": "string-numbers",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "speed": "1.5", "pitch": "1.5", "volume": "1.6" }
+      },
+      "expect": {
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "speed": 1.5, "pitch": 1.5, "volume": 2 }
+      }
+    },
+    {
+      "id": "empty-topics",
+      "op": "importReplace",
+      "input": { "format": "aac-workspace", "version": 1, "topics": [] },
+      "expect": { "ok": false, "error": "Export has no topics" }
+    },
+    {
+      "id": "missing-topics",
+      "op": "importReplace",
+      "input": { "format": "aac-workspace", "extra": 1 },
+      "expect": { "ok": false, "error": "Export has no topics" }
+    },
+    {
+      "id": "bad-format",
+      "op": "importReplace",
+      "input": {
+        "format": "nope",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ]
+      },
+      "note": "Both reject an unknown format. The sentences differ.",
+      "intended": "both",
+      "expect": {
+        "web": { "ok": false, "error": "Not a Gazer board file" },
+        "desktop": { "ok": false, "error": "Not an AAC Workspace export file" }
+      }
+    },
+    {
+      "id": "empty-object",
+      "op": "importReplace",
+      "input": {},
+      "note": "Desktop treats a completely empty object as an invalid file. Web reports that it has no topics.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "ok": false, "error": "Export has no topics" },
+        "desktop": { "ok": false, "error": "Invalid file" }
+      }
+    },
+    {
+      "id": "legacy-gazer-soundboard",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "gazer-soundboard",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": "eleven_v4_turbo" }
+      },
+      "note": "Desktop still accepts the older gazer-soundboard format. Web only accepts aac-workspace.",
+      "intended": "desktop",
+      "expect": {
+        "web": { "ok": false, "error": "Not a Gazer board file" },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "eleven_v4_turbo" }
+        }
+      }
+    },
+    {
+      "id": "model-piper",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": "piper_tts" }
+      },
+      "note": "Imported piper_tts becomes browser TTS on the web and SAPI on the desktop.",
+      "intended": "both",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "browser_tts" }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "sapi" }
+        }
+      }
+    },
+    {
+      "id": "model-piper-with-piperVoice",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": "piper_tts", "piperVoice": "en_US-lessac-medium" }
+      },
+      "note": "piperVoice is ignored on both sides. The result matches model-piper, which has no piperVoice field.",
+      "intended": "both",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "browser_tts" }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "sapi" }
+        }
+      }
+    },
+    {
+      "id": "model-browser",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": "browser_tts" }
+      },
+      "note": "Web stores browser_tts. Desktop maps that id to SAPI.",
+      "intended": "both",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "browser_tts" }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "sapi" }
+        }
+      }
+    },
+    {
+      "id": "model-turbo-v2",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": "eleven_turbo_v2" }
+      },
+      "note": "Web keeps this on Eleven as v4 Turbo. Desktop stores SAPI.",
+      "intended": "web",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "eleven_v4_turbo" }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "sapi" }
+        }
+      }
+    },
+    {
+      "id": "model-padded",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": " eleven_v4_turbo " }
+      },
+      "note": "Desktop trims the model id, then maps it to v4 Turbo. Web does not trim, misses the alias, and stores browser TTS.",
+      "intended": "desktop",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "browser_tts" }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "eleven_v4_turbo" }
+        }
+      }
+    },
+    {
+      "id": "model-blank",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "model": "   " }
+      },
+      "note": "A whitespace model is truthy on the web and misses every alias, so it becomes browser TTS. Desktop trims it to empty and leaves the model unset.",
+      "intended": "desktop",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "browser_tts" }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": {}
+        }
+      }
+    },
+    {
+      "id": "speed-step",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": { "speed": 1.26 }
+      },
+      "note": "The web speed slider steps by 0.1, so 1.26 becomes 1.3. Desktop stores 1.26; its settings clamp does not snap to the step.",
+      "intended": "unclear",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "speed": 1.3 }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "speed": 1.26 }
+        }
+      }
+    },
+    {
+      "id": "appearance-fields",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {
+          "theme": "dark",
+          "accentColor": "#112233",
+          "fontSize": 100,
+          "model": "eleven_v4_turbo"
+        }
+      },
+      "note": "Web applies theme, accent, and font size (font size clamps to 16–48). Desktop workspace import keeps only model, speed, pitch, and volume.",
+      "intended": "web",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": {
+            "theme": "dark",
+            "accentColor": "#112233",
+            "fontSize": 48,
+            "model": "eleven_v4_turbo"
+          }
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": { "model": "eleven_v4_turbo" }
+        }
+      }
+    },
+    {
+      "id": "wide-grid",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 8,
+            "gridRows": 7,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Yes",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": "yes",
+                "utteranceText": "yes",
+                "col": 1,
+                "row": 0,
+                "colSpan": 1,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ]
+      },
+      "note": "Web allows 12 columns and 8 rows, so 8×7 and column 1 stay. Desktop's board max is 6, so this grid is repacked to 6×6 and the button moves to 0,0.",
+      "intended": "both",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 8,
+              "gridRows": 7,
+              "buttons": [
+                {
+                  "id": "b1",
+                  "label": "Yes",
+                  "symbol": "check",
+                  "color": "#81C995",
+                  "sourceText": "yes",
+                  "utteranceText": "yes",
+                  "effectsBaked": false,
+                  "col": 1,
+                  "row": 0,
+                  "colSpan": 1,
+                  "rowSpan": 1
+                }
+              ]
+            }
+          ],
+          "settings": {}
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 6,
+              "gridRows": 6,
+              "buttons": [
+                {
+                  "id": "b1",
+                  "label": "Yes",
+                  "symbol": "check",
+                  "color": "#81C995",
+                  "sourceText": "yes",
+                  "utteranceText": "yes",
+                  "effectsBaked": false,
+                  "col": 0,
+                  "row": 0,
+                  "colSpan": 1,
+                  "rowSpan": 1
+                }
+              ]
+            }
+          ],
+          "settings": {}
+        }
+      }
+    },
+    {
+      "id": "span-wider-than-grid",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "label": "Yes",
+                "symbol": "check",
+                "color": "#81C995",
+                "sourceText": "yes",
+                "utteranceText": "yes",
+                "col": 0,
+                "row": 0,
+                "colSpan": 20,
+                "rowSpan": 1
+              }
+            ]
+          }
+        ]
+      },
+      "note": "Web caps colSpan at 12 and leaves it wider than the 4-column grid. Desktop repacks the cell to a 1×1 span.",
+      "intended": "unclear",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": [
+                {
+                  "id": "b1",
+                  "label": "Yes",
+                  "symbol": "check",
+                  "color": "#81C995",
+                  "sourceText": "yes",
+                  "utteranceText": "yes",
+                  "effectsBaked": false,
+                  "col": 0,
+                  "row": 0,
+                  "colSpan": 12,
+                  "rowSpan": 1
+                }
+              ]
+            }
+          ],
+          "settings": {}
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": [
+                {
+                  "id": "b1",
+                  "label": "Yes",
+                  "symbol": "check",
+                  "color": "#81C995",
+                  "sourceText": "yes",
+                  "utteranceText": "yes",
+                  "effectsBaked": false,
+                  "col": 0,
+                  "row": 0,
+                  "colSpan": 1,
+                  "rowSpan": 1
+                }
+              ]
+            }
+          ],
+          "settings": {}
+        }
+      }
+    },
+    {
+      "id": "missing-label",
+      "op": "importReplace",
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": [
+              {
+                "id": "b1",
+                "symbol": "check",
+                "color": "#81C995",
+                "col": 0,
+                "row": 0
+              }
+            ]
+          }
+        ]
+      },
+      "note": "Web names a missing label Button and leaves the phrase null. Desktop keeps an empty label and empty phrase strings. Not round-tripped: web's second import fills the phrase from the defaulted label.",
+      "intended": "web",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": [
+                {
+                  "id": "b1",
+                  "label": "Button",
+                  "symbol": "check",
+                  "color": "#81C995",
+                  "sourceText": null,
+                  "utteranceText": null,
+                  "effectsBaked": false,
+                  "col": 0,
+                  "row": 0,
+                  "colSpan": 1,
+                  "rowSpan": 1
+                }
+              ]
+            }
+          ],
+          "settings": {}
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Talk",
+              "icon": "chat",
+              "color": "#ffffff",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": [
+                {
+                  "id": "b1",
+                  "label": "",
+                  "symbol": "check",
+                  "color": "#81C995",
+                  "sourceText": "",
+                  "utteranceText": "",
+                  "effectsBaked": false,
+                  "col": 0,
+                  "row": 0,
+                  "colSpan": 1,
+                  "rowSpan": 1
+                }
+              ]
+            }
+          ],
+          "settings": {}
+        }
+      }
+    },
+    {
+      "id": "sparse-topic",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [{ "id": "t1" }]
+      },
+      "note": "Missing topic fields use each app's defaults: web Topic 1, folder, the first palette color, 4×2; desktop Topic, blank icon and color, 4×3.",
+      "intended": "both",
+      "expect": {
+        "web": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Topic 1",
+              "icon": "folder",
+              "color": "#a0a0a0",
+              "gridCols": 4,
+              "gridRows": 2,
+              "buttons": []
+            }
+          ],
+          "settings": {}
+        },
+        "desktop": {
+          "ok": true,
+          "activeTopicId": "t1",
+          "topics": [
+            {
+              "id": "t1",
+              "name": "Topic",
+              "icon": "",
+              "color": "",
+              "gridCols": 4,
+              "gridRows": 3,
+              "buttons": []
+            }
+          ],
+          "settings": {}
+        }
+      }
+    }
+  ]
+}

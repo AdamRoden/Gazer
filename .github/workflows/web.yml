@@ -5,10 +5,12 @@ on:
     branches: [master]
     paths:
       - 'gazer-web/**'
+      - 'shared-tests/**'
       - '.github/workflows/web.yml'
   pull_request:
     paths:
       - 'gazer-web/**'
+      - 'shared-tests/**'
       - '.github/workflows/web.yml'
 
 permissions:

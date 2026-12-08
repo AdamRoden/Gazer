@@ -23,6 +23,7 @@ QObject* createSpeechStreamTest();
 QObject* createPcmFxTest();
 QObject* createHarperLintTest();
 QObject* createComposeAutoTypeTest();
+QObject* createSharedGoldenTest();
 
 namespace {
 
@@ -84,5 +85,7 @@ int main(int argc, char** argv)
     runSuite("HarperLintTest", harper.get(), false);
     std::unique_ptr<QObject> typing(createComposeAutoTypeTest());
     runSuite("ComposeAutoTypeTest", typing.get(), false);
+    std::unique_ptr<QObject> golden(createSharedGoldenTest());
+    runSuite("SharedGoldenTest", golden.get(), false);
     return status;
 }

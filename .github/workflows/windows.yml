@@ -3,10 +3,12 @@ name: Windows
 on:
   push:
     branches: [master]
+    # shared-tests/** is not ignored: fixture edits must run this job as well as Web.
     paths-ignore:
       - 'gazer-web/**'
       - '.github/workflows/web.yml'
   pull_request:
+    # shared-tests/** is not ignored: fixture edits must run this job as well as Web.
     paths-ignore:
       - 'gazer-web/**'
       - '.github/workflows/web.yml'
