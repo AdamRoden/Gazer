@@ -696,7 +696,7 @@
       if (saved !== null) el.value = saved;
       if (storeKey === "elevenlabs_speed") {
         const n = parseFloat(saved != null ? saved : el.value);
-        currentSpeechSpeed = Number.isFinite(n) ? clamp(n, 0.5, 2) : 1;
+        currentSpeechSpeed = Number.isFinite(n) ? clamp(n, 0.25, 4) : 1;
       }
       const paint = () => {
         valEl.textContent = isFloat ? parseFloat(el.value).toFixed(2) : el.value;
@@ -920,7 +920,7 @@
       if (settings.speed != null && settings.speed !== "") {
         const n = typeof settings.speed === "number" ? settings.speed : parseFloat(settings.speed);
         if (Number.isFinite(n)) {
-          currentSpeechSpeed = clamp(n, 0.5, 2);
+          currentSpeechSpeed = clamp(n, 0.25, 4);
           lsSet("elevenlabs_speed", String(currentSpeechSpeed));
           if (speedSlider) speedSlider.value = String(currentSpeechSpeed);
           if (valSpeed) valSpeed.textContent = currentSpeechSpeed.toFixed(2);

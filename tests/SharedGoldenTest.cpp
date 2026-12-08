@@ -244,7 +244,7 @@ ImportResult importWorkspace(const QJsonObject& doc, const QString& rootDir)
         result.speech.model = ElevenRequest::normalizeModelId(imported.model);
     }
     if (imported.hasSpeed) {
-        result.speech.speed = qBound(0.5, imported.speed, 2.0);
+        result.speech.speed = qBound(0.25, imported.speed, 4.0);
     }
     if (imported.hasPitch) {
         result.speech.pitch = qBound(0.5, imported.pitch, 2.0);
@@ -585,7 +585,7 @@ void lockSources(QStringList* failures)
             failures->push_back(QStringLiteral("source missing: ") + needle);
         }
     };
-    need(settings, QStringLiteral("&AppSettings::speechSpeed, 0.5, 2.0"));
+    need(settings, QStringLiteral("&AppSettings::speechSpeed, 0.25, 4.0"));
     need(settings, QStringLiteral("&AppSettings::speechPitch, 0.5, 2.0"));
     need(settings, QStringLiteral("&AppSettings::speechVolume, 1.0, 5.0"));
     need(settings, QStringLiteral("speechModel = ElevenRequest::normalizeModelId(speechModel);"));

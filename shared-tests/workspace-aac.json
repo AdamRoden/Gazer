@@ -261,7 +261,7 @@
           }
         ],
         "settings": {
-          "speed": 2,
+          "speed": 3,
           "pitch": 0.5,
           "volume": 5
         }
@@ -787,7 +787,7 @@
           "speed": 1.26
         }
       },
-      "note": "Board speed is stored exactly. It is only clamped to 0.5–2. The pitch slider still steps by 0.1.",
+      "note": "Board speed is stored exactly. It is only clamped to 0.25–4, the speak range. The pitch slider still steps by 0.1.",
       "expect": {
         "ok": true,
         "activeTopicId": "t1",
@@ -804,6 +804,49 @@
         ],
         "settings": {
           "speed": 1.26
+        }
+      }
+    },
+    {
+      "id": "speed-min",
+      "op": "importReplace",
+      "roundTrip": true,
+      "input": {
+        "format": "aac-workspace",
+        "version": 1,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {
+          "speed": 0.25
+        }
+      },
+      "note": "The speak minimum is a legal board speed and round-trips unchanged.",
+      "expect": {
+        "ok": true,
+        "activeTopicId": "t1",
+        "topics": [
+          {
+            "id": "t1",
+            "name": "Talk",
+            "icon": "chat",
+            "color": "#ffffff",
+            "gridCols": 4,
+            "gridRows": 3,
+            "buttons": []
+          }
+        ],
+        "settings": {
+          "speed": 0.25
         }
       }
     },
