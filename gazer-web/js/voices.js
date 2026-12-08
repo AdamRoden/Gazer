@@ -7,32 +7,6 @@
   "use strict";
 
   // ========== FILTERS ==========
-/** Known Piper single-speaker name → gender. */
-  const PIPER_NAME_GENDER = {
-    amy: "female", lessac: "female", alba: "female", cori: "female",
-    jenny_dioco: "female", hfc_female: "female", kathleen: "female",
-    kristin: "female", ljspeech: "female", southern_english_female: "female",
-    alan: "male", ryan: "male", joe: "male", john: "male", danny: "male",
-    hfc_male: "male", kusal: "male", northern_english_male: "male",
-    bryce: "male", norman: "male", reza_ibrahim: "male", sam: "male",
-    upc_ona: "female", upc_pau: "male", eva_k: "female", karlsson: "male",
-    kerstin: "female", pavoque: "male", ramona: "female", thorsten: "male",
-    thorsten_emotional: "male", rapunzelina: "female", jirka: "male",
-    carlfm: "male", davefx: "male", ald: "male", claude: "male",
-    amir: "male", gyro: "male", harri: "male", gilles: "male",
-    siwis: "female", tom: "male", anna: "female", berta: "female",
-    imre: "male", bui: "male", salka: "female", steinn: "male",
-    ugla: "female", paola: "female", riccardo: "male", natia: "female",
-    iseke: "male", raya: "female", marylux: "female", nathalie: "female",
-    rdh: "male", pim: "male", ronnie: "male", darkman: "male",
-    gosia: "female", cadu: "male", edresson: "male", faber: "male",
-    jeff: "male", mihai: "male", denis: "male", dmitri: "male",
-    irina: "female", ruslan: "male", lili: "female", artur: "male",
-    lisa: "female", lada: "female", huayan: "female", pratham: "male",
-    priyamvada: "female", arjun: "male", meera: "female", daniela: "female",
-    fahrettin: "male", fettah: "male", aivars: "male"
-  };
-
   const LANG_NAME_TO_CODE = {
     english: "en", spanish: "es", french: "fr", german: "de",
     italian: "it", portuguese: "pt", polish: "pl", dutch: "nl",
@@ -98,15 +72,6 @@
     return normalizeLangKey(s) || languageFamily(s) || "";
   }
 
-  function piperVoiceLangKey(voice) {
-    if (!voice) return "";
-    if (voice.language && voice.language.code) return normalizeLangKey(voice.language.code);
-    const key = String(voice.key || "");
-    const m = key.match(/^([a-z]{2}_[A-Z]{2})-/);
-    if (m) return normalizeLangKey(m[1]);
-    return "";
-  }
-
   function matchesLanguageFilter(voiceLangKey, filter) {
     if (!filter || filter === "all") return true;
     const v = normalizeLangKey(voiceLangKey);
@@ -134,18 +99,6 @@
       return "male";
     }
     return "unknown";
-  }
-
-  function guessPiperGender(voice) {
-    if (!voice) return "unknown";
-    const key = String(voice.key || "");
-    const name = String(voice.name || "");
-    const parsed = key.match(/^[a-z]{2}_[A-Z]{2}-(.+)-(?:low|medium|high|x_low)$/);
-    const slug = (parsed ? parsed[1] : name).toLowerCase().replace(/\s+/g, "_");
-    if (PIPER_NAME_GENDER[slug]) return PIPER_NAME_GENDER[slug];
-    if (/_female\b|female_|_woman\b|southern_english_female/.test(slug)) return "female";
-    if (/_male\b|male_|_man\b|northern_english_male/.test(slug)) return "male";
-    return guessGenderFromText(`${name} ${slug} ${key}`);
   }
 
   function guessBrowserGender(voice) {
@@ -255,10 +208,8 @@
     languageLabel,
     browserVoiceLangKey,
     elevenVoiceLangKey,
-    piperVoiceLangKey,
     matchesLanguageFilter,
     guessGenderFromText,
-    guessPiperGender,
     guessBrowserGender,
     guessElevenGender,
     matchesGenderFilter,
@@ -266,8 +217,7 @@
     getLanguageFilterValue,
     rebuildLanguageFilterOptions,
     compareVoicesByFavoriteThenName,
-    filterSortVoiceRows,
-    PIPER_NAME_GENDER
+    filterSortVoiceRows
   };
 
   // ========== PANEL ==========
@@ -289,7 +239,7 @@ function defaultLoadKeys(storageKey) {
   }
 
   /**
-   * One favorite store per provider (browser / eleven / piper).
+   * One favorite store per provider (browser / eleven).
    * @param {string} storageKey
    * @param {{
    *   load?: (key: string) => Set<string>,
@@ -340,7 +290,6 @@ function defaultLoadKeys(storageKey) {
    *   onSelect: (item: object, row: HTMLElement) => void,
    *   onToggleFavorite?: (item: object) => void,
    *   onPreview?: (item: object, previewBtn: HTMLElement) => void|Promise<void>,
-   *   onDownload?: (item: object, downloadBtn: HTMLElement) => void|Promise<void>,
    *   previewTitle?: string
    * }} opts
    */
@@ -357,46 +306,16 @@ function defaultLoadKeys(storageKey) {
 
     items.forEach((item) => {
       const fav = !!item.favorite;
-      const downloading = !!item.downloading;
-      const cached = !!item.cached;
-      const showDownloadUi = !!item.piperDownloadUi;
-      const ready = cached && !downloading;
       const row = document.createElement("div");
-      const stateClass = !showDownloadUi
-        ? ""
-        : (downloading
-          ? " is-downloading"
-          : (ready ? " is-ready" : " needs-download"));
-      row.className = `voice-item ${item.selected ? "selected" : ""}${fav ? " is-favorite" : ""}${stateClass}`;
+      row.className = `voice-item ${item.selected ? "selected" : ""}${fav ? " is-favorite" : ""}`;
       row.dataset.voiceId = String(item.id || "");
       const meta = item.metaHtml || "";
-
-      let downloadHtml = "";
-      if (showDownloadUi) {
-        if (ready) {
-          downloadHtml = `
-        <button type="button" class="voice-download-btn is-ready" disabled title="Voice model downloaded" aria-label="Voice model downloaded">
-          <span class="material-symbols-outlined icon-small">check_circle</span>
-        </button>`;
-        } else if (downloading) {
-          downloadHtml = `
-        <button type="button" class="voice-download-btn is-downloading" disabled title="Downloading voice model…" aria-label="Downloading voice model" aria-busy="true">
-          <span class="material-symbols-outlined icon-small">hourglass_top</span>
-        </button>`;
-        } else {
-          downloadHtml = `
-        <button type="button" class="voice-download-btn" title="Download voice model" aria-label="Download voice model">
-          <span class="material-symbols-outlined icon-small">download</span>
-        </button>`;
-        }
-      }
 
       row.innerHTML = `
         <button type="button" class="voice-fav-btn${fav ? " is-on" : ""}" title="${fav ? "Remove from favorites" : "Add to favorites"}" aria-label="${fav ? "Remove from favorites" : "Add to favorites"}" aria-pressed="${fav ? "true" : "false"}">
           <span class="material-symbols-outlined icon-small">${fav ? "star" : "star_border"}</span>
         </button>
         <span class="voice-item-name">${escapeHtml(item.label)}${meta}</span>
-        ${downloadHtml}
         <button class="voice-preview-btn" type="button" title="${escapeHtml(opts.previewTitle || "Preview Voice")}">
           <span class="material-symbols-outlined icon-small">play_arrow</span>
         </button>
@@ -412,14 +331,6 @@ function defaultLoadKeys(storageKey) {
         if (typeof opts.onToggleFavorite === "function") opts.onToggleFavorite(item);
       });
 
-      const downloadBtn = row.querySelector(".voice-download-btn");
-      if (downloadBtn && !downloadBtn.classList.contains("is-ready") && !downloadBtn.classList.contains("is-downloading")) {
-        downloadBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (typeof opts.onDownload === "function") opts.onDownload(item, downloadBtn);
-        });
-      }
-
       const previewBtn = row.querySelector(".voice-preview-btn");
       previewBtn?.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -434,7 +345,6 @@ function defaultLoadKeys(storageKey) {
     const root = doc || document;
     root.getElementById("voice-list-browser")?.classList.toggle("active", mode === "browser");
     root.getElementById("voice-list-eleven")?.classList.toggle("active", mode === "eleven");
-    root.getElementById("voice-list-piper")?.classList.toggle("active", mode === "piper");
   }
 
   /**
@@ -452,8 +362,7 @@ function defaultLoadKeys(storageKey) {
    *   previewTitle?: string,
    *   onSelect: function,
    *   onToggleFavorite?: function,
-   *   onPreview?: function,
-   *   onDownload?: function
+   *   onPreview?: function
    * }} opts
    */
   async function renderCatalog(listEl, opts) {
@@ -479,45 +388,14 @@ function defaultLoadKeys(storageKey) {
       previewTitle: opts.previewTitle,
       onSelect: opts.onSelect,
       onToggleFavorite: opts.onToggleFavorite,
-      onPreview: opts.onPreview,
-      onDownload: opts.onDownload
+      onPreview: opts.onPreview
     });
-  }
-
-  /**
-   * Piper size/cached/downloading meta span for a voice row.
-   */
-  function piperMetaHtml(voice, state, Piper, escapeHtml) {
-    const esc = escapeHtml || ((s) => String(s ?? ""));
-    const st = typeof state === "boolean"
-      ? { cached: state, downloading: false }
-      : (state || {});
-    const cached = !!st.cached;
-    const downloading = !!st.downloading;
-    const sizeBytes = Piper && Piper.getVoiceSizeBytes ? Piper.getVoiceSizeBytes(voice) : null;
-    const sizeLabel = sizeBytes && Piper.formatBytes ? Piper.formatBytes(sizeBytes) : "";
-    const metaParts = [];
-    if (sizeLabel) metaParts.push(sizeLabel);
-    if (downloading) metaParts.push("downloading…");
-    else if (cached) metaParts.push("ready");
-    else metaParts.push("not downloaded");
-    if (!metaParts.length) return "";
-    const sizeTitle = sizeBytes
-      ? `Download size: ${sizeLabel} (${sizeBytes.toLocaleString()} bytes)`
-      : "Download size unknown";
-    let metaTitle = sizeTitle;
-    if (downloading) metaTitle = `${sizeTitle} · Download in progress`;
-    else if (cached) metaTitle = `${sizeTitle} · Ready on this device`;
-    else metaTitle = `${sizeTitle} · Download required before use`;
-    const cls = downloading ? " downloading" : (cached ? " cached" : " not-cached");
-    return `<span class="voice-item-meta${cls}" title="${esc(metaTitle)}">${esc(metaParts.join(" · "))}</span>`;
   }
 
   global.AacVoicesPanel = {
     createFavoriteStore,
     renderVoiceRows,
     renderCatalog,
-    piperMetaHtml,
     setActiveList
   };
 
@@ -536,7 +414,6 @@ function defaultLoadKeys(storageKey) {
   const DEFAULT_VOICE_LANG_FILTER = "en";
   const FAV_BROWSER_KEY = "aac_fav_browser_voices";
   const FAV_ELEVEN_KEY = "aac_fav_eleven_voices";
-  const FAV_PIPER_KEY = "aac_fav_piper_voices";
   const PREVIEW_TEXT = "This is a preview.";
   const VOICE_TAG_STORAGE_KEY = "aac_eleven_voice_tag";
   const VOICE_STYLES_STORAGE_KEY = "aac_voice_styles";
@@ -549,7 +426,6 @@ function defaultLoadKeys(storageKey) {
    *   escapeHtml: (s: string) => string,
    *   modelSelect: HTMLSelectElement|null,
    *   SpeechEngines: object,
-   *   Piper: object,
    *   Eleven: object,
    *   ElevenKey: object,
    *   VoicesFilters: object,
@@ -579,14 +455,13 @@ function defaultLoadKeys(storageKey) {
     const escapeHtml = d.escapeHtml;
     const modelSelect = d.modelSelect;
     const SpeechEngines = d.SpeechEngines;
-    const Piper = d.Piper;
     const Eleven = d.Eleven;
     const ElevenKey = d.ElevenKey;
     const VF = d.VoicesFilters;
     const Panel = d.VoicesPanel;
 
-    if (!SpeechEngines || !VF || !Panel || !Piper || !Eleven || !ElevenKey) {
-      throw new Error("AacVoicesController requires SpeechEngines, Piper, Eleven, ElevenKey, VoicesFilters, VoicesPanel");
+    if (!SpeechEngines || !VF || !Panel || !Eleven || !ElevenKey) {
+      throw new Error("AacVoicesController requires SpeechEngines, Eleven, ElevenKey, VoicesFilters, VoicesPanel");
     }
     if (typeof d.playElevenPreview !== "function") {
       throw new Error("AacVoicesController requires playElevenPreview");
@@ -599,25 +474,11 @@ function defaultLoadKeys(storageKey) {
       return Number.isNaN(n) ? "" : n;
     })();
 
-    let piperVoiceId = Piper.normalizeVoiceId(
-      lsGet("aac_piper_voice", "") || Piper.DEFAULT_VOICE_ID
-    );
-    lsSet("aac_piper_voice", piperVoiceId);
-
     let elevenVoiceId = lsGet("elevenlabs_voice", "") || "";
     let elevenVoicesCache = [];
     let elevenLoadError = false;
-    let piperVoicesCache = [];
     let languageFilterSource = "";
     let voiceSearchTimeout = null;
-    let piperPreviewAudio = null;
-    /** Voice id currently driving the shared download progress bar (for size label). */
-    let piperProgressVoiceId = "";
-    const piperDownloadProgress = Piper.createProgressController({
-      getExpectedBytes: () => Piper.getVoiceSizeBytes(piperProgressVoiceId),
-      formatBytes: Piper.formatBytes.bind(Piper)
-    });
-    try { piperDownloadProgress.hide(); } catch (_) {}
 
     const favBrowser = Panel.createFavoriteStore(FAV_BROWSER_KEY, {
       keyOf: (voice) => (voice ? `${voice.name || ""}\u0000${voice.lang || ""}` : "")
@@ -625,41 +486,9 @@ function defaultLoadKeys(storageKey) {
     const favEleven = Panel.createFavoriteStore(FAV_ELEVEN_KEY, {
       keyOf: (id) => String(id || "")
     });
-    const favPiper = Panel.createFavoriteStore(FAV_PIPER_KEY, {
-      keyOf: (id) => String(id || "")
-    });
 
     function modelId(id) {
       return SpeechEngines.normalizeModelId(id);
-    }
-
-    function isPiperAvailable() {
-      return !!(Piper && typeof Piper.isSupported === "function" && Piper.isSupported());
-    }
-
-    /** Coerce piper → browser when this runtime cannot run Piper reliably. */
-    function coerceAvailableModel(id) {
-      const mid = modelId(id);
-      if (mid === "piper_tts" && !isPiperAvailable()) return "browser_tts";
-      return mid;
-    }
-
-    /** Hide Piper from the model picker when unsupported (e.g. iPhone Safari). */
-    function applyPiperModelOptionVisibility() {
-      if (!modelSelect) return;
-      const opt = modelSelect.querySelector('option[value="piper_tts"]');
-      if (!opt) return;
-      if (isPiperAvailable()) {
-        opt.hidden = false;
-        opt.disabled = false;
-        opt.removeAttribute("aria-hidden");
-      } else {
-        opt.hidden = true;
-        opt.disabled = true;
-        opt.setAttribute("aria-hidden", "true");
-        // Remove so it cannot be chosen via keyboard/UI on picky mobile browsers.
-        try { opt.remove(); } catch (_) {}
-      }
     }
 
     function readStoredModel() {
@@ -667,13 +496,13 @@ function defaultLoadKeys(storageKey) {
       if (raw == null || raw === "") {
         raw = lsGet(LEGACY_MODEL_STORAGE_KEY, "browser_tts");
       }
-      const mid = coerceAvailableModel(raw || "browser_tts");
+      const mid = modelId(raw || "browser_tts");
       if (lsGet(MODEL_STORAGE_KEY, "") !== mid) lsSet(MODEL_STORAGE_KEY, mid);
       return mid;
     }
 
     function persistModel(mid) {
-      const id = coerceAvailableModel(mid);
+      const id = modelId(mid);
       lsSet(MODEL_STORAGE_KEY, id);
       lsSet(LEGACY_MODEL_STORAGE_KEY, id);
       return id;
@@ -715,7 +544,7 @@ function defaultLoadKeys(storageKey) {
 
     /** Apply UI model without always persisting (used while API-key sheet is open). */
     function applyModelUi(mid, { persist = true } = {}) {
-      const id = coerceAvailableModel(mid);
+      const id = modelId(mid);
       if (persist) persistModel(id);
       if (modelSelect) modelSelect.value = id;
       syncSelectedVoiceSummary();
@@ -742,23 +571,8 @@ function defaultLoadKeys(storageKey) {
     function modelLabelForSummary(model) {
       const mid = modelId(model);
       if (mid === "browser_tts") return "Browser";
-      if (mid === "piper_tts") return "Piper";
       if (SpeechEngines.isElevenModel(mid)) return "v4 Turbo";
       return "Voice";
-    }
-
-    function piperVoiceLabel() {
-      const id = piperVoiceId || Piper.DEFAULT_VOICE_ID;
-      const fromCache = (piperVoicesCache || []).find((v) => v.key === id);
-      const curated = (Piper.CURATED_VOICES || []).find((v) => v.key === id);
-      const voice = fromCache || curated;
-      let label = voice && Piper.displayName ? Piper.displayName(voice) : id;
-      if (Piper.getVoiceSizeBytes && Piper.formatBytes) {
-        const bytes = Piper.getVoiceSizeBytes(voice || id);
-        const size = Piper.formatBytes(bytes);
-        if (size) label = `${label} · ${size}`;
-      }
-      return label;
     }
 
     /** Empty and the word "none" both mean no standing tag. */
@@ -906,8 +720,6 @@ function defaultLoadKeys(storageKey) {
           ? voices[browserVoiceIndex]
           : voices[0];
         voicePart = v ? v.name : "Select voice…";
-      } else if (group === "piper") {
-        voicePart = piperVoiceLabel();
       } else {
         const selected = (elevenVoicesCache || []).find((v) => v.voice_id === elevenVoiceId);
         voicePart = selected
@@ -960,26 +772,11 @@ function defaultLoadKeys(storageKey) {
       }
     }
 
-    function stopPiperSamplePreview() {
-      if (piperPreviewAudio) {
-        try { piperPreviewAudio.pause(); } catch (_) {}
-        try { piperPreviewAudio.removeAttribute("src"); piperPreviewAudio.load(); } catch (_) {}
-        piperPreviewAudio = null;
-      }
-      document.querySelectorAll("#voice-list-piper .voice-preview-btn").forEach((btn) => {
-        btn.dataset.playing = "0";
-        btn.disabled = false;
-        const icon = btn.querySelector(".material-symbols-outlined");
-        if (icon) icon.textContent = "play_arrow";
-      });
-    }
-
     function closeVoicesPanel(opts) {
       const panel = $("voices-panel");
       if (!panel || !panel.classList.contains("open")) return;
       panel.classList.remove("open");
       panel.setAttribute("aria-hidden", "true");
-      stopPiperSamplePreview();
       if (opts && opts.focus === false) return;
       const voiceForm = $("voice-form");
       if (voiceForm && !voiceForm.hidden) {
@@ -1039,166 +836,6 @@ function defaultLoadKeys(storageKey) {
           utterance.volume = d.getVolumeGain();
           utterance.pitch = d.getSpeechPitch();
           window.speechSynthesis.speak(utterance);
-        }
-      },
-
-      piper: {
-        listId: "voice-list-piper",
-        source: "piper",
-        previewTitle: "Play sample preview (no full model download)",
-        async loadVoices(listEl) {
-          if (piperVoicesCache.length) return piperVoicesCache;
-          setLoading(listEl, "Loading Piper voices...");
-          try {
-            piperVoicesCache = await Piper.listVoices();
-          } catch (_) {
-            piperVoicesCache = Piper.CURATED_VOICES || [];
-          }
-          piperVoiceId = Piper.normalizeVoiceId(piperVoiceId);
-          lsSet("aac_piper_voice", piperVoiceId);
-          return piperVoicesCache;
-        },
-        langKey: (v) => VF.piperVoiceLangKey(v),
-        toRow: (voice) => ({
-          voice,
-          id: voice.key,
-          label: Piper.displayName ? Piper.displayName(voice) : (voice.name || voice.key),
-          favorite: favPiper.has(voice.key),
-          selected: piperVoiceId === voice.key,
-          langKey: VF.piperVoiceLangKey(voice),
-          gender: VF.guessPiperGender(voice),
-          searchText: `${voice.name || ""} ${voice.key || ""} ${voice.language?.code || ""}`,
-          sortName: voice.name || voice.key,
-          piperDownloadUi: true
-        }),
-        enrich: async (rows) => {
-          const flags = await Promise.all(
-            rows.map((row) => Piper.isVoiceStored(row.voice.key).catch(() => false))
-          );
-          return rows.map((row, idx) => {
-            const cached = !!flags[idx];
-            const downloading = !!(Piper.isVoiceDownloading
-              && Piper.isVoiceDownloading(row.voice.key));
-            return {
-              ...row,
-              cached,
-              downloading,
-              needsDownload: !cached,
-              showDownload: true,
-              piperDownloadUi: true,
-              // Only highlight as selected when ready — undownloaded cannot be used yet.
-              selected: cached && piperVoiceId === row.voice.key,
-              metaHtml: Panel.piperMetaHtml(
-                row.voice,
-                { cached, downloading },
-                Piper,
-                escapeHtml
-              )
-            };
-          });
-        },
-        onSelect: (item) => {
-          if (!item.cached) {
-            alert("Download this Piper voice first. Tap the download button on the right.");
-            return;
-          }
-          if (item.downloading) {
-            alert("This voice is still downloading. Wait until it finishes before selecting it.");
-            return;
-          }
-          selectVoice(() => {
-            piperVoiceId = Piper.normalizeVoiceId(item.voice.key);
-            lsSet("aac_piper_voice", piperVoiceId);
-          });
-        },
-        onToggleFavorite: (item) => favPiper.toggle(item.voice.key),
-        onDownload: async (item, downloadBtn) => {
-          const voiceId = Piper.normalizeVoiceId(item.voice.key);
-          // Never start a second download for the same voice.
-          if (Piper.isVoiceDownloading && Piper.isVoiceDownloading(voiceId)) {
-            return;
-          }
-          if (item.cached) return;
-
-          piperProgressVoiceId = voiceId;
-          const session = piperDownloadProgress.beginSession();
-          const icon = downloadBtn && downloadBtn.querySelector(".material-symbols-outlined");
-          if (downloadBtn) {
-            downloadBtn.disabled = true;
-            downloadBtn.classList.add("is-downloading");
-            downloadBtn.title = "Downloading voice model…";
-            downloadBtn.setAttribute("aria-busy", "true");
-          }
-          if (icon) icon.textContent = "hourglass_top";
-
-          // Kick off download first so inflight state is set before list re-render.
-          const downloadPromise = Piper.downloadVoice(voiceId, session.onDownloadProgress);
-          if (isVoicesPanelOpen() && currentVoiceGroup() === "piper") {
-            renderProviderCatalog("piper");
-          }
-
-          try {
-            await downloadPromise;
-            session.finish();
-            // Prefer the freshly downloaded voice.
-            piperVoiceId = voiceId;
-            lsSet("aac_piper_voice", piperVoiceId);
-            syncSelectedVoiceSummary();
-            if (isVoicesPanelOpen() && currentVoiceGroup() === "piper") {
-              await renderProviderCatalog("piper");
-            }
-          } catch (_) {
-            session.finish();
-            alert("Failed to download Piper voice. Check your connection and try again.");
-            if (isVoicesPanelOpen() && currentVoiceGroup() === "piper") {
-              await renderProviderCatalog("piper");
-            }
-          } finally {
-            piperProgressVoiceId = "";
-          }
-        },
-        onPreview: async (item, previewBtn) => {
-          const icon = previewBtn.querySelector(".material-symbols-outlined");
-          if (previewBtn.dataset.playing === "1" && piperPreviewAudio) {
-            stopPiperSamplePreview();
-            return;
-          }
-          const resetPreview = () => {
-            if (icon) icon.textContent = "play_arrow";
-            previewBtn.disabled = false;
-            previewBtn.dataset.playing = "0";
-          };
-          stopPiperSamplePreview();
-          if (icon) icon.textContent = "hourglass_top";
-          previewBtn.disabled = true;
-          previewBtn.dataset.playing = "0";
-          try {
-            const sampleUrl = Piper.getSampleUrl(item.voice.key);
-            const audio = new Audio(sampleUrl);
-            piperPreviewAudio = audio;
-            audio.volume = Math.min(1, d.getVolumeGain());
-            const cleanup = () => {
-              if (piperPreviewAudio === audio) piperPreviewAudio = null;
-              resetPreview();
-            };
-            audio.onended = cleanup;
-            audio.onerror = () => {
-              cleanup();
-              alert("Sample preview unavailable for this voice (network or missing sample).");
-            };
-            if (typeof d.applyOutputSink === "function" && await d.applyOutputSink(audio) === false) {
-              piperPreviewAudio = null;
-              resetPreview();
-              return;
-            }
-            await audio.play();
-            if (icon) icon.textContent = "stop_circle";
-            previewBtn.disabled = false;
-            previewBtn.dataset.playing = "1";
-          } catch (_) {
-            alert("Could not play sample preview. Check your connection.");
-            resetPreview();
-          }
         }
       },
 
@@ -1346,10 +983,7 @@ function defaultLoadKeys(storageKey) {
           provider.onToggleFavorite(item);
           renderProviderCatalog(mode);
         },
-        onPreview: (item, btn) => provider.onPreview(item, btn),
-        onDownload: provider.onDownload
-          ? (item, btn) => provider.onDownload(item, btn)
-          : undefined
+        onPreview: (item, btn) => provider.onPreview(item, btn)
       });
     }
 
@@ -1380,7 +1014,6 @@ function defaultLoadKeys(storageKey) {
     }
 
     function activeListMode() {
-      if ($("voice-list-piper")?.classList.contains("active")) return "piper";
       if ($("voice-list-eleven")?.classList.contains("active")) return "eleven";
       if ($("voice-list-browser")?.classList.contains("active")) return "browser";
       return currentVoiceGroup();
@@ -1433,7 +1066,6 @@ function defaultLoadKeys(storageKey) {
     }
 
     function bind() {
-      applyPiperModelOptionVisibility();
       const savedModel = readStoredModel();
       if (modelSelect) modelSelect.value = savedModel;
 
@@ -1463,7 +1095,7 @@ function defaultLoadKeys(storageKey) {
 
       modelSelect?.addEventListener("change", (e) => {
         const previousModel = readStoredModel();
-        const mid = coerceAvailableModel(e.target.value);
+        const mid = modelId(e.target.value);
         // Do not persist Eleven until a key is present (or validated via modal).
         if (SpeechEngines.isElevenModel(mid) && !hasElevenApiKey()) {
           applyModelUi(mid, { persist: false });
@@ -1505,15 +1137,7 @@ function defaultLoadKeys(storageKey) {
       notifyVoiceContextChanged();
     }
 
-    function setPiperVoiceId(id) {
-      piperVoiceId = Piper.normalizeVoiceId(id || Piper.DEFAULT_VOICE_ID);
-      lsSet("aac_piper_voice", piperVoiceId);
-      syncSelectedVoiceSummary();
-      return piperVoiceId;
-    }
-
     function setModel(id) {
-      applyPiperModelOptionVisibility();
       const mid = persistModel(id);
       if (modelSelect) {
         modelSelect.value = mid;
@@ -1529,7 +1153,6 @@ function defaultLoadKeys(storageKey) {
     return {
       bind,
       setModel,
-      setPiperVoiceId,
       syncSelectedVoiceSummary,
       updateApiKeyStatus,
       onElevenKeyStateChanged,
@@ -1544,10 +1167,8 @@ function defaultLoadKeys(storageKey) {
       closeVoicesPanel,
       hasElevenApiKey,
       getBrowserVoiceIndex: () => browserVoiceIndex,
-      getPiperVoiceId: () => piperVoiceId,
       getElevenVoiceId: () => elevenVoiceId,
       getStandingVoiceTag,
-      stopPiperSamplePreview,
       closeVoiceStyles
     };
   }

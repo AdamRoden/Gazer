@@ -125,7 +125,6 @@
     const Eleven = window.AacEleven;
     const ElevenHandoffApi = window.AacElevenHandoff;
     const ElevenKeyApi = window.AacElevenKey;
-    const Piper = window.AacPiper;
     const SpeechEngines = window.AacSpeechEngines;
     const VoiceStylesApi = window.AacVoiceStyles;
     const VoiceTagsApi = window.AacVoiceTags;
@@ -154,7 +153,6 @@
     requireModule("AacEleven", Eleven);
     requireModule("AacElevenHandoff", ElevenHandoffApi);
     requireModule("AacElevenKey", ElevenKeyApi);
-    requireModule("AacPiper", Piper);
     requireModule("AacVoiceStyles", VoiceStylesApi);
     requireModule("AacVoiceTags", VoiceTagsApi);
     requireModule("AacVoicesFilters", VoicesFilters);
@@ -860,7 +858,7 @@
         applyDisplayFontSize();
       }
       if (settings.model) Voices.setModel(settings.model);
-      if (settings.piperVoice) Voices.setPiperVoiceId(settings.piperVoice);
+      // settings.piperVoice is a stale field from older exports. Ignore it.
       const fireSlider = (el, value) => {
         if (!el || value == null || value === "") return;
         el.value = value;
@@ -893,7 +891,6 @@
         accentColor: customAccentColor || "",
         fontSize: currentFontSize,
         model: modelSelect?.value || "browser_tts",
-        piperVoice: Voices ? Voices.getPiperVoiceId() || "" : "",
         speed: speedSlider?.value || "1",
         pitch: pitchSlider?.value || "1",
         volume: volumeSlider?.value || "1",
@@ -920,7 +917,6 @@
     Speech = SpeechPlaybackApi.create({
       AudioFx,
       Eleven,
-      Piper,
       SpeechEngines,
       Output,
       speakBtn,
@@ -938,12 +934,10 @@
       getSpeakText,
       getVoiceSelection: () => (Voices
         ? {
-          piperVoiceId: Voices.getPiperVoiceId(),
           elevenVoiceId: Voices.getElevenVoiceId(),
           browserVoiceIndex: Voices.getBrowserVoiceIndex()
         }
         : {
-          piperVoiceId: Piper.DEFAULT_VOICE_ID,
           elevenVoiceId: "",
           browserVoiceIndex: 0
         }),
@@ -955,7 +949,6 @@
       getUtteranceText,
       focusDisplayInput,
       announceLive,
-      stopPiperPreview: () => Voices?.stopPiperSamplePreview?.(),
       onSpeakClick: () => primarySpeak(),
       onAfterSpeakLearn: (text) => {
         if (window.VoicePredict && typeof VoicePredict.learnText === "function") {
@@ -1003,7 +996,6 @@
       escapeHtml,
       modelSelect,
       SpeechEngines,
-      Piper,
       Eleven,
       ElevenKey,
       VoicesFilters,

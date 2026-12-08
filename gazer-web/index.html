@@ -81,7 +81,7 @@
 
     <div class="offline-banner" id="offline-banner" role="status">
       <span class="material-symbols-outlined icon-medium">wifi_off</span>
-      <span>Offline — browser voice still works. Cached Piper voices work offline; ElevenLabs needs a connection.</span>
+      <span>Offline — browser voice still works. ElevenLabs needs a connection.</span>
     </div>
     <div class="account-banner" id="account-banner" role="status">
       <span class="material-symbols-outlined icon-medium">cloud_sync</span>
@@ -160,15 +160,6 @@
             <span class="status-btn-text" id="selected-voice-summary">Select Voice...</span>
             <span class="material-symbols-outlined icon-small">chevron_right</span>
           </button>
-          <div class="piper-progress" id="piper-download-progress" hidden>
-            <div class="piper-progress-meta">
-              <span class="piper-progress-label" id="piper-download-label">Downloading voice model…</span>
-              <span class="piper-progress-pct" id="piper-download-pct">0%</span>
-            </div>
-            <div class="piper-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="piper-download-track">
-              <div class="piper-progress-bar" id="piper-download-bar"></div>
-            </div>
-          </div>
         </div>
 
         <div class="voice-columns" id="voice-columns">
@@ -238,7 +229,6 @@
           <label class="voices-panel-model-label" for="model-select">Voice model</label>
           <select id="model-select" title="Voice model" aria-label="Voice model">
             <option value="browser_tts">Local Browser (Utterance)</option>
-            <option value="piper_tts">Piper (Local Neural)</option>
             <option value="eleven_v4_turbo">ElevenLabs v4 Turbo</option>
           </select>
         </div>
@@ -264,7 +254,6 @@
         </div>
         <div id="voice-list-browser" class="voice-list"></div>
         <div id="voice-list-eleven" class="voice-list"></div>
-        <div id="voice-list-piper" class="voice-list"></div>
       </div>
     </section>
     <section class="settings-form" id="history-form" hidden tabindex="-1" aria-labelledby="history-form-title">
@@ -911,7 +900,6 @@
   <script src="js/eleven.js" defer></script>
   <script src="js/eleven-handoff.js" defer></script>
   <script src="js/eleven-key.js" defer></script>
-  <script src="js/piper.js" defer></script>
   <script src="js/output-device.js" defer></script>
   <script src="js/speech-playback.js" defer></script>
   <script src="js/voice-styles.js" defer></script>

@@ -1,5 +1,5 @@
 /**
- * Speech playback: bake/play and speakPhrase (browser | piper | eleven).
+ * Speech playback: bake/play and speakPhrase (browser | eleven).
  * Speaker choice lives in AacOutputDevice.
  */
 (function (global) {
@@ -9,7 +9,6 @@
    * @param {{
    *   AudioFx: object,
    *   Eleven: object,
-   *   Piper: object,
    *   SpeechEngines: object,
    *   Output: { context: Function, prepare: Function, applyElement: Function, watch: Function },
    *   speakBtn?: HTMLElement|null,
@@ -26,7 +25,6 @@
    *   blobToDataUrl: (blob: Blob) => Promise<string>,
    *   getSpeakText: () => string,
    *   getVoiceSelection: () => {
-   *     piperVoiceId: string,
    *     elevenVoiceId: string,
    *     browserVoiceIndex: number|string
    *   },
@@ -50,17 +48,16 @@
     const d = deps || {};
     const AudioFx = d.AudioFx;
     const Eleven = d.Eleven;
-    const Piper = d.Piper;
     const SpeechEngines = d.SpeechEngines;
     const Output = d.Output;
     const speakBtn = d.speakBtn;
     const modelSelect = d.modelSelect;
     const VOLUME_GAIN_MAX = d.volumeGainMax;
 
-    if (!AudioFx || !Eleven || !Piper || !SpeechEngines || !Output
+    if (!AudioFx || !Eleven || !SpeechEngines || !Output
       || typeof Output.context !== "function"
       || typeof Output.prepare !== "function") {
-      throw new Error("AacSpeechPlayback requires AudioFx, Eleven, Piper, SpeechEngines, and Output");
+      throw new Error("AacSpeechPlayback requires AudioFx, Eleven, SpeechEngines, and Output");
     }
 
     const lsGet = typeof d.lsGet === "function"
@@ -130,9 +127,6 @@
       try { window.speechSynthesis.cancel(); } catch (_) {}
       stopActiveBufferSources();
       revokeActiveObjectUrls();
-      if (typeof d.stopPiperPreview === "function") {
-        try { d.stopPiperPreview(); } catch (_) {}
-      }
       return speakGeneration;
     }
 
@@ -529,7 +523,6 @@
       const hasSpeechBody = Eleven.hasNonTagSpeechContent(phrase);
       const apiKey = lsGet("elevenlabs_key", "");
       const sel = d.getVoiceSelection() || {};
-      const piperVoiceId = sel.piperVoiceId;
       const elevenVoiceId = sel.elevenVoiceId;
       const browserVoiceIndex = sel.browserVoiceIndex;
       const hasElevenApiKey = !!(apiKey && String(apiKey).trim());
@@ -550,11 +543,8 @@
         engine = await SpeechEngines.resolveEngine({
           selectedModel,
           offline,
-          piperVoiceId,
           elevenVoiceId,
-          hasElevenApiKey,
-          Piper,
-          Eleven
+          hasElevenApiKey
         });
       } catch (_) {
         if (alertOnError && stillCurrent()) alert("Failed to generate speech.");
@@ -563,18 +553,8 @@
       }
       if (!stillCurrent()) return;
 
-      if (engine.reason === "offline_piper_uncached") {
-        d.announceLive("Offline — Piper voice not cached; using browser voice");
-      } else if (engine.reason === "offline_eleven" || engine.reason === "offline_piper_error") {
+      if (engine.reason === "offline_eleven") {
         d.announceLive("Offline — using browser voice");
-      } else if (engine.reason === "piper_unsupported") {
-        d.announceLive("Piper is not available in this browser; using browser voice");
-      } else if (engine.missingDownload || engine.reason === "piper_not_downloaded") {
-        const msg = "Download this Piper voice in Settings before speaking.";
-        d.announceLive(msg);
-        if (alertOnError) alert(msg);
-        finishUi();
-        return;
       }
 
       // Missing key → fall back and continue this speak with browser.
@@ -638,17 +618,9 @@
           return;
         }
 
-        if (engine.id === "piper" || engine.id === "eleven") {
-          if (engine.missingDownload) {
-            const msg = "Download this Piper voice in Settings before speaking.";
-            d.announceLive(msg);
-            if (alertOnError) alert(msg);
-            finishUi();
-            d.focusDisplayInput();
-            return;
-          }
+        if (engine.id === "eleven") {
           try {
-            if (engine.id === "eleven" && !fxChangesSound(speed, pitch)) {
+            if (!fxChangesSound(speed, pitch)) {
               await runEleven({
                 phrases: elevenSends(),
                 voiceId: engine.voiceId || elevenVoiceId,
@@ -681,24 +653,14 @@
               });
               return;
             }
-            const voiceId = engine.id === "eleven"
-              ? (engine.voiceId || elevenVoiceId)
-              : (engine.voiceId || piperVoiceId);
-            const out = engine.id === "eleven"
-              ? await produceElevenClip({
-                phrases: elevenSends(),
-                voiceId,
-                apiKey,
-                speed,
-                pitch
-              })
-              : await SpeechEngines.produce(engine, {
-                phrase,
-                text: Eleven.stripInlineTags(phrase) || phrase,
-                voiceId,
-                speed,
-                pitch
-              }, { Piper });
+            const voiceId = engine.voiceId || elevenVoiceId;
+            const out = await produceElevenClip({
+              phrases: elevenSends(),
+              voiceId,
+              apiKey,
+              speed,
+              pitch
+            });
             if (!out) {
               if (stillCurrent()) finishUi();
               return;
@@ -706,14 +668,6 @@
             if (!stillCurrent()) return;
             await playGeneratedBlob(out.blob, out.modelId, out.voiceId, out.fx, playCtx);
           } catch (err) {
-            if (err && err.code === "piper_not_downloaded") {
-              const msg = "Download this Piper voice in Settings before speaking.";
-              d.announceLive(msg);
-              if (alertOnError) alert(msg);
-              finishUi();
-              d.focusDisplayInput();
-              return;
-            }
             if (err && err.code === "eleven_auth") {
               notifyElevenUnavailable({
                 clearKey: true,

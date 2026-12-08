@@ -283,29 +283,6 @@ html[data-layout="portrait"] .portrait-only { display: flex !important; }
 .voice-style-editor-name:hover { background: var(--bg-surface-hover); }
 .voice-style-editor-row.is-selected .voice-style-editor-name { color: var(--accent); font-weight: 600; }
 .voice-style-trash:hover { color: var(--danger); background: var(--bg-surface-hover); }
-/* Piper model download progress */
-.piper-progress { display: flex; flex-direction: column; gap: var(--gap-md); padding: 10px 12px; border-radius: var(--radius-lg); background: var(--bg-main); border: 1px solid var(--border); }
-.piper-progress[hidden] { display: none !important; }
-.piper-progress-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--gap-lg); font-size: 12px; color: var(--text-secondary); }
-.piper-progress-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.piper-progress-pct { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--accent); }
-.piper-progress-track { height: 8px; border-radius: var(--radius-pill); background: var(--bg-surface-hover, rgba(127, 127, 127, 0.2)); overflow: hidden; }
-.piper-progress-bar { height: 100%; width: 0%; border-radius: inherit; background: var(--accent); transition: width 0.15s ease-out; }
-.piper-progress.is-indeterminate .piper-progress-bar { width: 35% !important; animation: piper-progress-slide 1.1s ease-in-out infinite; }
-@keyframes piper-progress-slide {
-  0% { transform: translateX(-120%); }
-  100% { transform: translateX(320%); }
-}
-.voice-item-meta.not-cached { color: var(--text-secondary); opacity: 0.9; }
-.voice-item-meta.downloading { color: var(--accent); opacity: 0.95; }
-.voice-item.needs-download .voice-item-name { opacity: 0.92; }
-.voice-download-btn { background: var(--key-bg); border: 1px solid var(--border); color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; padding: 8px 10px; border-radius: var(--radius-md); display: flex; align-items: center; gap: var(--gap-sm); transition: all 0.2s; min-height: 36px; min-width: 40px; flex-shrink: 0; }
-.voice-download-btn:hover:not(:disabled) { background: var(--key-hover); color: var(--accent); border-color: var(--accent); }
-.voice-download-btn:disabled { cursor: default; opacity: 0.85; }
-.voice-download-btn.is-downloading { color: var(--accent); border-color: var(--accent); }
-.voice-download-btn.is-ready { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); background: color-mix(in srgb, var(--accent) 12%, var(--key-bg)); }
-.voice-item-meta { display: inline-flex; align-items: center; gap: var(--gap-sm); margin-left: 6px; font-size: 11px; font-weight: 500; opacity: 0.75; flex-shrink: 0; font-variant-numeric: tabular-nums; }
-.voice-item-meta.cached { color: var(--accent); opacity: 0.95; }
 /* --- Settings form (main column) --- */
 .main-stage { position: relative; flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%; display: flex; flex-direction: column; gap: inherit; }
 .workspace-board { flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%; display: flex; flex-direction: column; gap: inherit; }
@@ -1037,8 +1014,6 @@ a.modal-btn { text-decoration: none; display: flex; align-items: center; justify
 #model-select { appearance: none; -webkit-appearance: none; width: 100%; background-color: var(--bg-main); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 10px 28px 10px 12px; font-size: 14px; font-weight: 500; min-height: var(--touch-min); cursor: pointer; outline: none; background-image: url("data: image/svg+xml,%3Csvg xmlns='http: //www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23888888' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 .voices-panel-model select:focus,
 #model-select:focus { border-color: var(--accent); }
-/* Piper progress sits under the Voice button in settings */
-.sidebar-setting-group .piper-progress { margin-top: 8px; }
 /* Search on its own row; language and gender share the next row. */
 .voice-toolbar-row { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--gap-md); flex-shrink: 0; min-width: 0; }
 .voice-search-box { position: relative; flex: 1 1 100%; min-width: 0; }

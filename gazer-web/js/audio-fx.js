@@ -226,7 +226,7 @@
 
   /**
    * Encode AudioBuffer to CBR MP3 (default 192 kbps).
-   * Low sample rates (e.g. Piper 22050) are resampled to 44.1 kHz so 192 kbps is valid.
+   * Low sample rates are resampled to 44.1 kHz so 192 kbps is valid.
    * @returns {Blob} type audio/mpeg
    */
   function audioBufferToMp3Blob(audioBuffer, kbps) {

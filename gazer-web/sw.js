@@ -16,7 +16,6 @@ const PRECACHE = [
   "./js/eleven.js",
   "./js/eleven-handoff.js",
   "./js/eleven-key.js",
-  "./js/piper.js",
   "./js/speech-engines.js",
   "./js/output-device.js",
   "./js/speech-playback.js",

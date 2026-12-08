@@ -52,6 +52,8 @@
     "elevenlabs_volume",
     "elevenlabs_speed",
     "aac_pitch",
+    // Stale Piper fields. Kept so an older profile document still decodes.
+    // This app does not apply them. piper_tts normalizes to browser TTS.
     "aac_piper_voice",
     "aac_fav_browser_voices",
     "aac_fav_eleven_voices",
