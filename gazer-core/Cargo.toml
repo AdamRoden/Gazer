@@ -1,0 +1,13 @@
+[package]
+name = "gazer-core"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+description = "Compose text rules shared with the Gazer desktop and web apps"
+publish = false
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+serde_json = "1"

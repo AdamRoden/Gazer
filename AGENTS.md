@@ -66,6 +66,7 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | `packaging/` | MSI (`Gazer.wxs`), `Gazer.exe.manifest.in` (uiAccess), cert-trust cmd |
 | `tests/` | Qt Test binaries (`GazerPageTests`, `GazerDwellTests`, `GazerSpeechTests`, `GazerPredictTests`) |
 | `gazer-web/` | Browser speech board (MIT). Pages copies an allowlist to `website/site/app/` |
+| `gazer-core/` | Compose text rules in Rust (no Qt). `shared-tests/` must pass in Rust, C++ and JS. |
 
 ## Naming traps
 

@@ -1,0 +1,41 @@
+name: Core
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'gazer-core/**'
+      - 'shared-tests/**'
+      - '.github/workflows/core.yml'
+  pull_request:
+    paths:
+      - 'gazer-core/**'
+      - 'shared-tests/**'
+      - '.github/workflows/core.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: gazer-core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gazer-core
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Wasm
+        run: cargo build --target wasm32-unknown-unknown --release

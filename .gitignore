@@ -30,3 +30,4 @@ Desktop.ini
 .DS_Store
 gazer.log
 .grok/
+gazer-core/target
