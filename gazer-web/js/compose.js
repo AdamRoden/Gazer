@@ -28,7 +28,7 @@
     "planPhraseBackspace",
     "tokenizeDisplayWords",
     "padInsert",
-    "removeWord",
+    "removeToken",
     "deleteWordBefore"
   ];
 
@@ -474,23 +474,18 @@
 
     function removeDisplayWordAt(index) {
       const text = d.getText();
+      const tokens = tokenizeDisplayWords(text);
+      if (index < 0 || index >= tokens.length) return;
       if (coreReady()) {
-        const edit = coreApi.removeWord(text == null ? "" : String(text), index);
-        const next = edit && edit.text != null ? String(edit.text) : String(text || "");
-        const caret = edit && Number.isFinite(Number(edit.caret)) ? Number(edit.caret) : next.length;
-        if (next === text) {
-          if (caret !== readCaret()) commitText(next, caret);
-          return;
-        }
-        const tokens = tokenizeDisplayWords(text);
-        const label = index >= 0 && index < tokens.length ? tokens[index].text : "";
+        const edit = coreApi.removeToken(text == null ? "" : String(text), index);
+        if (!edit || edit.text == null) return;
+        const next = String(edit.text);
+        const caret = Number.isFinite(Number(edit.caret)) ? Number(edit.caret) : next.length;
         commitText(next, caret);
-        d.announceLive(label ? "Removed " + label : "Removed word");
+        d.announceLive("Removed " + tokens[index].text);
         d.focusDisplayInput();
         return;
       }
-      const tokens = tokenizeDisplayWords(text);
-      if (index < 0 || index >= tokens.length) return;
       const t = tokens[index];
       let start = t.start;
       let end = t.end;

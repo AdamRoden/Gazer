@@ -516,6 +516,33 @@ function loadCases(file) {
   return doc.cases;
 }
 
+function assertLongPhraseRemoval() {
+  const words = [];
+  for (let i = 0; i < 14; i++) words.push("w" + i);
+  const phrase = words.join(" ");
+  const expected = words.slice(0, 13).join(" ");
+  function check(label) {
+    loadText(phrase, 3);
+    display.removeDisplayWordAt(13);
+    assert.strictEqual(textState.text, expected, label + " last word");
+    assert.strictEqual(textState.caret, expected.length, label + " caret");
+    loadText(phrase, 4);
+    display.removeDisplayWordAt(99);
+    assert.strictEqual(textState.text, phrase, label + " out of range text");
+    assert.strictEqual(textState.caret, 4, label + " out of range caret");
+    loadText(phrase, 2);
+    display.removeDisplayWordAt(-1);
+    assert.strictEqual(textState.text, phrase, label + " negative text");
+    assert.strictEqual(textState.caret, 2, label + " negative caret");
+  }
+  if (!Compose.coreReady()) throw new Error("long phrase removal needs the wasm core");
+  check("wasm");
+  Compose.setCoreEnabled(false);
+  if (Compose.coreReady()) throw new Error("js fallback did not stick");
+  check("js");
+  Compose.setCoreEnabled(true);
+}
+
 function loadWasmCore() {
   const glue = path.join(root, "gazer-core-wasm/target/nodejs/gazer_core_wasm.js");
   if (!fs.existsSync(glue)) {
@@ -557,6 +584,7 @@ function lockSources() {
   }
   try {
     loadWasmCore();
+    assertLongPhraseRemoval();
   } catch (err) {
     failures.push("wasm load: " + (err && err.stack || err));
   }

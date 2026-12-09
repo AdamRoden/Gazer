@@ -67,11 +67,20 @@ pub fn pad_insert(text: &str, start: i32, insert: &str) -> String {
     gazer_core::pad_insert(text, start, insert)
 }
 
-/// `{ text, caret }` after a chip-slot removal.
+/// `{ text, caret }` after a chip-slot removal. Desktop window, not a raw token index.
 #[wasm_bindgen(js_name = removeWord)]
 pub fn remove_word(text: &str, index: i32) -> JsValue {
     let edit = gazer_core::remove_word(text, index);
     word_edit(&edit.text, edit.caret)
+}
+
+/// `{ text, caret }` after removing a plain token, or `null` when the index is out of range.
+#[wasm_bindgen(js_name = removeToken)]
+pub fn remove_token(text: &str, token_index: i32) -> JsValue {
+    match gazer_core::remove_token(text, token_index) {
+        Some(edit) => word_edit(&edit.text, edit.caret),
+        None => JsValue::NULL,
+    }
 }
 
 /// `{ text, caret }` after deleting the word before `caret`.
