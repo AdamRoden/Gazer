@@ -108,14 +108,29 @@ pub fn pad_insert(text: &str, start: i32, insert: &str) -> String {
 /// nothing. An out-of-range slot leaves the phrase unchanged, caret at the end.
 pub fn remove_word(text: &str, index: i32) -> Edit {
     let units = encode(text);
-    let tokens = tokenize(text);
-    let n = len_i32_usize(tokens.len());
+    let n = len_i32_usize(tokenize(text).len());
     let Some(token_index) = visible_slot_token(n, index) else {
         return Edit {
             text: text.to_owned(),
             caret: len_i32(&units),
         };
     };
+    remove_token(text, token_index).unwrap_or(Edit {
+        text: text.to_owned(),
+        caret: len_i32(&units),
+    })
+}
+
+/// Remove the token at a plain index. `None` when `token_index` is out of range.
+///
+/// The space beside the token is trimmed the same way as [`remove_word`]: the
+/// following space when there is one, otherwise the space before the token.
+pub fn remove_token(text: &str, token_index: i32) -> Option<Edit> {
+    let units = encode(text);
+    let tokens = tokenize(text);
+    if token_index < 0 || token_index >= len_i32_usize(tokens.len()) {
+        return None;
+    }
     let token = &tokens[token_index as usize];
     let mut start = token.start;
     let mut end = token.end;
@@ -127,10 +142,10 @@ pub fn remove_word(text: &str, index: i32) -> Edit {
     let mut next = Vec::with_capacity(units.len());
     next.extend_from_slice(&units[..start as usize]);
     next.extend_from_slice(&units[end as usize..]);
-    Edit {
+    Some(Edit {
         text: units_to_string(&next),
         caret: start.min(len_i32(&next)),
-    }
+    })
 }
 
 /// Delete the whole word before `caret`, matching `setCaret` + `deleteWord`

@@ -35,7 +35,7 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | Task | Open |
 |------|------|
 | User docs (GitHub Pages) | `website/docs/` (`mkdocs.yml`, workflow `.github/workflows/pages.yml`) |
-| Gazer Web (browser speech board) | `gazer-web/`. Tests: `for f in gazer-web/tests/*.test.js; do node "$f" || exit 1; done`, then `node gazer-web/tools/check-precache.js` (same loop as `.github/workflows/web.yml`; one `node` with a glob only runs the first file). Service worker `gazer-web/sw.js` caches `gazer-web-v1` and must not delete the old app's `aac-workspace-*` caches. Storage keys stay `aac_*`, `voice_predict_personal_v1`, `voice_predict_personal_text_v1`, `elevenlabs_key`, `elevenlabs_model`. |
+| Gazer Web (browser speech board) | `gazer-web/`. Tests: `for f in gazer-web/tests/*.test.js; do node "$f" || exit 1; done`, then `node gazer-web/tools/check-precache.js` (same loop as `.github/workflows/web.yml`; one `node` with a glob only runs the first file). Service worker `gazer-web/sw.js` caches `gazer-web-v2` and must not delete the old app's `aac-workspace-*` caches. Storage keys stay `aac_*`, `voice_predict_personal_v1`, `voice_predict_personal_text_v1`, `elevenlabs_key`, `elevenlabs_model`. |
 | Page XML schema / actions | `docs/page-xml.md`, then `src/layout/README.md` |
 | Parser / hit / session | `src/layout/` — `PageLoader`, `PageHit`, `PageSession*` |
 | Settings keys, JSON, editors | `src/app/README.md`, `AppSettings.h`, spec tables in `AppSettings.cpp`. Speed: standard `dwellSequence` vs rapid `rapidDwellSequence`; shared `scanGraceMs`. Head-pose maps: `headPoseMaps` + `SettingsHeadPose.cpp` |
@@ -67,6 +67,7 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | `tests/` | Qt Test binaries (`GazerPageTests`, `GazerDwellTests`, `GazerSpeechTests`, `GazerPredictTests`) |
 | `gazer-web/` | Browser speech board (MIT). Pages copies an allowlist to `website/site/app/` |
 | `gazer-core/` | Compose text rules in Rust (no Qt, MIT). `shared-tests/` must pass in Rust, C++ and JS. |
+| `gazer-core-wasm/` | wasm-bindgen bindings over `gazer-core` (MIT). `tools/build-core-wasm.sh` writes gitignored `gazer-web/js/core/`. |
 
 ## Naming traps
 

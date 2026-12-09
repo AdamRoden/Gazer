@@ -516,6 +516,43 @@ function loadCases(file) {
   return doc.cases;
 }
 
+function assertLongPhraseRemoval() {
+  const words = [];
+  for (let i = 0; i < 14; i++) words.push("w" + i);
+  const phrase = words.join(" ");
+  const expected = words.slice(0, 13).join(" ");
+  function check(label) {
+    loadText(phrase, 3);
+    display.removeDisplayWordAt(13);
+    assert.strictEqual(textState.text, expected, label + " last word");
+    assert.strictEqual(textState.caret, expected.length, label + " caret");
+    loadText(phrase, 4);
+    display.removeDisplayWordAt(99);
+    assert.strictEqual(textState.text, phrase, label + " out of range text");
+    assert.strictEqual(textState.caret, 4, label + " out of range caret");
+    loadText(phrase, 2);
+    display.removeDisplayWordAt(-1);
+    assert.strictEqual(textState.text, phrase, label + " negative text");
+    assert.strictEqual(textState.caret, 2, label + " negative caret");
+  }
+  if (!Compose.coreReady()) throw new Error("long phrase removal needs the wasm core");
+  check("wasm");
+  Compose.setCoreEnabled(false);
+  if (Compose.coreReady()) throw new Error("js fallback did not stick");
+  check("js");
+  Compose.setCoreEnabled(true);
+}
+
+function loadWasmCore() {
+  const glue = path.join(root, "gazer-core-wasm/target/nodejs/gazer_core_wasm.js");
+  if (!fs.existsSync(glue)) {
+    throw new Error("gazer-core wasm was not built (" + glue + "). Run tools/build-core-wasm.sh");
+  }
+  const api = require(glue);
+  Compose.attachCore(api);
+  if (!Compose.coreReady()) throw new Error("WASM core did not load");
+}
+
 function lockSources() {
   const start = appSrc.indexOf("    function applyImportedSettings(settings) {");
   const next = appSrc.indexOf("\n    BoardIo = BoardIoApi.create", start);
@@ -545,6 +582,12 @@ function lockSources() {
   } catch (err) {
     failures.push("source lock: " + (err && err.stack || err));
   }
+  try {
+    loadWasmCore();
+    assertLongPhraseRemoval();
+  } catch (err) {
+    failures.push("wasm load: " + (err && err.stack || err));
+  }
   const files = ["text-rules.json", "eleven-request.json", "workspace-aac.json"];
   let count = 0;
   for (const file of files) {
@@ -557,20 +600,44 @@ function lockSources() {
     }
     const seen = new Set();
     for (const entry of cases) {
-      count++;
       if (!entry.id || seen.has(entry.id)) {
         failures.push(file + " duplicate or missing id " + entry.id);
-        continue;
+      } else {
+        seen.add(entry.id);
       }
-      seen.add(entry.id);
-      try {
-        const actual = await runCase(entry);
-        assert.deepStrictEqual(canon(actual), canon(resolveExpect(entry.expect)));
-      } catch (err) {
-        failures.push(entry.id + "\n" + (err && err.stack || err));
+    }
+    if (file === "text-rules.json" && cases.length !== 34) {
+      failures.push("text-rules.json expected 34 cases, got " + cases.length);
+    }
+    // Text rules run through gazer-core wasm, then again with the JS fallback forced.
+    const passes = file === "text-rules.json" ? ["wasm", "js"] : [""];
+    for (const pass of passes) {
+      if (pass === "wasm") {
+        Compose.setCoreEnabled(true);
+        if (!Compose.coreReady()) {
+          failures.push("text-rules wasm pass: core did not load");
+          continue;
+        }
+      } else if (pass === "js") {
+        Compose.setCoreEnabled(false);
+        if (Compose.coreReady()) {
+          failures.push("text-rules js pass: fallback did not stick");
+          continue;
+        }
+      }
+      for (const entry of cases) {
+        if (!entry.id || !seen.has(entry.id)) continue;
+        count++;
+        try {
+          const actual = await runCase(entry);
+          assert.deepStrictEqual(canon(actual), canon(resolveExpect(entry.expect)));
+        } catch (err) {
+          failures.push((pass ? pass + " " : "") + entry.id + "\n" + (err && err.stack || err));
+        }
       }
     }
   }
+  Compose.setCoreEnabled(true);
   if (failures.length) {
     console.error(failures.join("\n\n"));
     console.error(failures.length + " failed, " + count + " cases");

@@ -1,8 +1,8 @@
 //! UTF-16 offsets and Qt character classes that the ASCII fixtures do not cover.
 
 use gazer_core::{
-    delete_word_before, pad_insert, plan_phrase_backspace, plan_phrase_insert, remove_word,
-    tokenize,
+    delete_word_before, pad_insert, plan_phrase_backspace, plan_phrase_insert, remove_token,
+    remove_word, tokenize,
 };
 
 fn units(text: &str) -> i32 {
@@ -146,6 +146,26 @@ fn remove_word_uses_the_tail_chip_window() {
     assert!(!removed.text.contains("w3"));
     assert!(removed.text.contains("w2 w4"));
     assert_eq!(removed.caret, 9);
+}
+
+#[test]
+fn remove_token_uses_a_plain_index() {
+    let words: Vec<String> = (0..14).map(|i| format!("w{i}")).collect();
+    let text = words.join(" ");
+    let removed = remove_token(&text, 13).expect("14th word");
+    let rest = words[..13].join(" ");
+    assert_eq!(removed.text, rest);
+    assert_eq!(removed.caret, units(&rest));
+    assert!(remove_token(&text, 14).is_none());
+    assert!(remove_token(&text, -1).is_none());
+
+    // Window map is unchanged: 14 tokens, slot 0 is a pager, slot 1 is w4.
+    let pager = remove_word(&text, 0);
+    assert_eq!(pager.text, text);
+    assert_eq!(pager.caret, units(&text));
+    let window = remove_word(&text, 1);
+    assert!(!window.text.contains("w4"));
+    assert!(window.text.contains("w3 w5"));
 }
 
 #[test]

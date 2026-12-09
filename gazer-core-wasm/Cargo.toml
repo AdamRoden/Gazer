@@ -1,0 +1,23 @@
+[package]
+name = "gazer-core-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "WebAssembly bindings for gazer-core compose text rules"
+publish = false
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+gazer-core = { path = "../gazer-core" }
+# Exact pin: tools/build-core-wasm.sh installs the matching wasm-bindgen-cli.
+wasm-bindgen = "=0.2.130"
+# Same release line as wasm-bindgen 0.2.130 (js-sys requires =0.2.130).
+js-sys = "=0.3.107"
+
+[profile.release]
+lto = true
+opt-level = "z"
+codegen-units = 1

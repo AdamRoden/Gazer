@@ -15,6 +15,69 @@
   /** NBSP stays inside a word. Other Unicode spaces still separate tokens. */
   const WORD_TOKEN_RE = /(?:\S|\u00A0)+/g;
 
+  /**
+   * gazer-core via wasm-bindgen. Null until the module loads.
+   * A failed load (file://, missing build, old browser) leaves this null
+   * and every rule below keeps its JS body. setCoreEnabled(false) forces
+   * that path without dropping the module (shared-golden runs both).
+   */
+  let coreApi = null;
+  let coreEnabled = true;
+  const CORE_EXPORTS = [
+    "planPhraseInsert",
+    "planPhraseBackspace",
+    "tokenizeDisplayWords",
+    "padInsert",
+    "removeToken",
+    "deleteWordBefore"
+  ];
+
+  function coreReady() {
+    return !!(coreEnabled && coreApi);
+  }
+
+  function attachCore(api) {
+    if (!api) {
+      coreApi = null;
+      return;
+    }
+    for (let i = 0; i < CORE_EXPORTS.length; i++) {
+      if (typeof api[CORE_EXPORTS[i]] !== "function") {
+        coreApi = null;
+        return;
+      }
+    }
+    coreApi = api;
+  }
+
+  function setCoreEnabled(on) {
+    coreEnabled = !!on;
+  }
+
+  /** Classic script, async. Never throws and never blocks startup. */
+  function bootCore() {
+    try {
+      if (typeof document === "undefined" || !document.currentScript || !document.currentScript.src) return;
+      if (typeof document.createElement !== "function") return;
+      const glue = new URL("core/gazer_core_wasm.js", document.currentScript.src);
+      const script = document.createElement("script");
+      script.async = true;
+      script.src = glue.href;
+      script.onload = () => {
+        try {
+          const bindgen = globalThis.wasm_bindgen;
+          if (typeof bindgen !== "function") return;
+          Promise.resolve(bindgen()).then(() => {
+            attachCore(bindgen);
+          }).catch(() => {});
+        } catch (_) {}
+      };
+      script.onerror = () => {};
+      const parent = document.head || document.documentElement || document.body;
+      if (parent && typeof parent.appendChild === "function") parent.appendChild(script);
+    } catch (_) {}
+  }
+
   function isLetter(ch) {
     return !!ch && ch.toLowerCase() !== ch.toUpperCase();
   }
@@ -90,6 +153,18 @@
    * `isProper` receives the lowercase lexicon form.
    */
   function planPhraseInsert(text, caret, ch, isProper) {
+    if (coreReady()) {
+      return coreApi.planPhraseInsert(
+        text == null ? "" : String(text),
+        caret,
+        ch == null ? "" : String(ch),
+        isProper
+      );
+    }
+    return planPhraseInsertJs(text, caret, ch, isProper);
+  }
+
+  function planPhraseInsertJs(text, caret, ch, isProper) {
     const src = String(text || "");
     const out = { apply: false, start: 0, end: 0, text: "", caret: caret, punctUndo: false };
     if (caret < 0 || caret > src.length || !ch || String(ch).length !== 1) return out;
@@ -123,6 +198,18 @@
   }
 
   function planPhraseBackspace(text, caret, punctUndo, isProper) {
+    if (coreReady()) {
+      return coreApi.planPhraseBackspace(
+        text == null ? "" : String(text),
+        caret,
+        !!punctUndo,
+        isProper
+      );
+    }
+    return planPhraseBackspaceJs(text, caret, punctUndo, isProper);
+  }
+
+  function planPhraseBackspaceJs(text, caret, punctUndo, isProper) {
     const src = String(text || "");
     const out = { apply: false, start: 0, end: 0, text: "", caret: caret, punctUndo: false };
     if (caret <= 0 || caret > src.length) return out;
@@ -362,6 +449,20 @@
     }
 
     function tokenizeDisplayWords(text) {
+      if (coreReady()) {
+        const tokens = coreApi.tokenizeDisplayWords(text == null ? "" : String(text));
+        const out = [];
+        const n = tokens && typeof tokens.length === "number" ? tokens.length : 0;
+        for (let i = 0; i < n; i++) {
+          const t = tokens[i] || {};
+          out.push({
+            text: t.text == null ? "" : String(t.text),
+            start: t.start,
+            end: t.end
+          });
+        }
+        return out;
+      }
       const tokens = [];
       const re = new RegExp(WORD_TOKEN_RE.source, "g");
       let m;
@@ -375,6 +476,16 @@
       const text = d.getText();
       const tokens = tokenizeDisplayWords(text);
       if (index < 0 || index >= tokens.length) return;
+      if (coreReady()) {
+        const edit = coreApi.removeToken(text == null ? "" : String(text), index);
+        if (!edit || edit.text == null) return;
+        const next = String(edit.text);
+        const caret = Number.isFinite(Number(edit.caret)) ? Number(edit.caret) : next.length;
+        commitText(next, caret);
+        d.announceLive("Removed " + tokens[index].text);
+        d.focusDisplayInput();
+        return;
+      }
       const t = tokens[index];
       let start = t.start;
       let end = t.end;
@@ -449,6 +560,19 @@
 
     function padInsertAgainstNeighbors(text, start, end, insert) {
       let piece = insert == null ? "" : String(insert);
+      if (coreReady()) {
+        const src = text == null ? "" : String(text);
+        const a = Number(start);
+        const b = Number(end);
+        // gazer_core::pad_insert pads at one caret. Collapse a selection
+        // first so the neighbor after the range is the character at `end`.
+        if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
+          const lo = a < b ? a : b;
+          const hi = a > b ? a : b;
+          return coreApi.padInsert(src.slice(0, lo) + src.slice(hi), lo, piece);
+        }
+        return coreApi.padInsert(src, Number.isFinite(a) ? a : 0, piece);
+      }
       if (!piece) return piece;
       const before = start > 0 ? text[start - 1] : "";
       const after = end < text.length ? text[end] : "";
@@ -477,6 +601,14 @@
       const { start, end } = getDisplayCaretRange();
       if (start !== end) {
         commitText(text.substring(0, start) + text.substring(end), start);
+        d.focusDisplayInput();
+        return;
+      }
+      if (coreReady()) {
+        const edit = coreApi.deleteWordBefore(text == null ? "" : String(text), start);
+        const next = edit && edit.text != null ? String(edit.text) : String(text || "");
+        const caret = edit && Number.isFinite(Number(edit.caret)) ? Number(edit.caret) : start;
+        if (next !== text || caret !== start) commitText(next, caret);
         d.focusDisplayInput();
         return;
       }
@@ -808,6 +940,11 @@
     createDisplay,
     createActions,
     planPhraseInsert,
-    planPhraseBackspace
+    planPhraseBackspace,
+    coreReady,
+    attachCore,
+    setCoreEnabled
   };
+
+  bootCore();
 })(typeof window !== "undefined" ? window : globalThis);

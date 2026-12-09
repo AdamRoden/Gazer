@@ -17,6 +17,10 @@ The file is shipped unmodified as its own script (`js/vendor/lame.min.js`), whic
 
 Closed-class labels in that lexicon are curated for this app and take precedence over Moby's multi-tags.
 
+## wasm-bindgen
+
+Compose text rules are `gazer-core` (MIT, no dependencies) compiled with [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) 0.2.130 and [js-sys](https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/js-sys) 0.3.107. Both are MIT OR Apache-2.0. `tools/build-core-wasm.sh` writes the glue and the `.wasm` module to `js/core/`. Those files are build output, not vendored source. If they fail to load, `js/compose.js` keeps using its own copies of the rules.
+
 ## Loaded at runtime, not vendored
 
 - [Material Symbols Outlined](https://fonts.google.com/icons) from `fonts.googleapis.com`. The symbols are Apache-2.0.

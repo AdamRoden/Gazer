@@ -7,6 +7,9 @@ on:
       - website/**
       - resources/icons/gazer-32.png
       - gazer-web/**
+      - gazer-core/**
+      - gazer-core-wasm/**
+      - tools/build-core-wasm.sh
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -35,6 +38,16 @@ jobs:
       - name: Build
         run: mkdocs build --strict
         working-directory: website
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            gazer-core
+            gazer-core-wasm
+      - name: Build core wasm
+        run: ./tools/build-core-wasm.sh
       - name: Publish Gazer Web
         run: |
           set -euo pipefail
