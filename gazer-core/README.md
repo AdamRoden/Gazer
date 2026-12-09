@@ -10,7 +10,7 @@ Every index (`start`, `end`, `caret`, and word positions) is a UTF-16 code-unit 
 
 ## License
 
-GPL-3.0-only, the same license as the repository `LICENSE` file.
+MIT (see `LICENSE` in this folder), so it can ship in both the MIT web app and the GPL-3.0 desktop app.
 
 ## Test
 
