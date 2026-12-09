@@ -5,11 +5,13 @@ on:
     branches: [master]
     paths:
       - 'gazer-core/**'
+      - 'gazer-core-wasm/**'
       - 'shared-tests/**'
       - '.github/workflows/core.yml'
   pull_request:
     paths:
       - 'gazer-core/**'
+      - 'gazer-core-wasm/**'
       - 'shared-tests/**'
       - '.github/workflows/core.yml'
 
@@ -30,7 +32,9 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: gazer-core
+          workspaces: |
+            gazer-core
+            gazer-core-wasm
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -38,4 +42,18 @@ jobs:
       - name: Test
         run: cargo test
       - name: Wasm
+        run: cargo build --target wasm32-unknown-unknown --release
+      - name: Format wasm bindings
+        working-directory: gazer-core-wasm
+        run: cargo fmt --check
+      - name: Clippy wasm bindings
+        working-directory: gazer-core-wasm
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings
+      - name: Test wasm bindings
+        working-directory: gazer-core-wasm
+        run: cargo test
+      - name: Build wasm bindings
+        working-directory: gazer-core-wasm
         run: cargo build --target wasm32-unknown-unknown --release
