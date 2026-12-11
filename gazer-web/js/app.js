@@ -191,16 +191,24 @@
       return Math.round(VOLUME_STOP_GAINS[s - 1] * 100);
     }
 
-    /** Exact saved speed. The slider steps by 0.1 only while the user drags it. */
-    let currentSpeechSpeed = 1;
+    /** Slider step is 0.1. Round so 1.0 is the number 1, not a binary fraction. */
+    const SPEECH_SPEED_MIN = 0.3;
+    const SPEECH_SPEED_MAX = 4;
+    const SPEECH_PITCH_MIN = 0.5;
+    const SPEECH_PITCH_MAX = 2;
+
+    function snapTenth(raw, min, max) {
+      const n = typeof raw === "number" ? raw : parseFloat(raw);
+      if (!Number.isFinite(n)) return 1;
+      return Math.round(clamp(n, min, max) * 10) / 10;
+    }
 
     function getSpeechSpeed() {
-      return Number.isFinite(currentSpeechSpeed) ? currentSpeechSpeed : 1;
+      return snapTenth(speedSlider?.value, SPEECH_SPEED_MIN, SPEECH_SPEED_MAX);
     }
 
     function getSpeechPitch() {
-      const n = parseFloat(pitchSlider?.value);
-      return Number.isFinite(n) ? clamp(n, 0.5, 2) : 1;
+      return snapTenth(pitchSlider?.value, SPEECH_PITCH_MIN, SPEECH_PITCH_MAX);
     }
 
     /** Current slider FX for unbaked clips. */
@@ -690,25 +698,22 @@
       }
     });
 
-    function syncSlider(el, valEl, storeKey, isFloat = true) {
+    /**
+     * Speed and pitch start at 1.0 every session. elevenlabs_speed and aac_pitch
+     * stay in localStorage and account sync for existing boards, but startup
+     * does not copy them onto the sliders.
+     */
+    function syncSpeechSlider(el, valEl, storeKey, min, max) {
       if (!el || !valEl) return;
-      const saved = lsGet(storeKey);
-      if (saved !== null) el.value = saved;
-      if (storeKey === "elevenlabs_speed") {
-        const n = parseFloat(saved != null ? saved : el.value);
-        currentSpeechSpeed = Number.isFinite(n) ? clamp(n, 0.25, 4) : 1;
-      }
-      const paint = () => {
-        valEl.textContent = isFloat ? parseFloat(el.value).toFixed(2) : el.value;
+      const paint = (n) => {
+        el.value = n.toFixed(1);
+        valEl.textContent = n.toFixed(2);
       };
-      paint();
+      paint(1);
       el.addEventListener("input", () => {
-        paint();
-        lsSet(storeKey, el.value);
-        if (storeKey === "elevenlabs_speed") {
-          const n = parseFloat(el.value);
-          if (Number.isFinite(n)) currentSpeechSpeed = n;
-        }
+        const n = snapTenth(el.value, min, max);
+        paint(n);
+        lsSet(storeKey, n.toFixed(1));
       });
     }
 
@@ -916,21 +921,13 @@
       }
       if (settings.model) Voices.setModel(settings.model);
       // settings.piperVoice is a stale field from older exports. Ignore it.
-      // Speed stays exact (no 0.1 step). Pitch still follows the slider step.
-      if (settings.speed != null && settings.speed !== "") {
-        const n = typeof settings.speed === "number" ? settings.speed : parseFloat(settings.speed);
-        if (Number.isFinite(n)) {
-          currentSpeechSpeed = clamp(n, 0.25, 4);
-          lsSet("elevenlabs_speed", String(currentSpeechSpeed));
-          if (speedSlider) speedSlider.value = String(currentSpeechSpeed);
-          if (valSpeed) valSpeed.textContent = currentSpeechSpeed.toFixed(2);
-        }
-      }
+      // Speed and pitch snap to the 0.1 slider step (session start stays at 1.0).
       const fireSlider = (el, value) => {
         if (!el || value == null || value === "") return;
         el.value = value;
         el.dispatchEvent(new Event("input"));
       };
+      fireSlider(speedSlider, settings.speed);
       fireSlider(pitchSlider, settings.pitch);
       if (settings.volume != null && settings.volume !== "" && volumeSlider) {
         const n = parseFloat(settings.volume);
@@ -1155,8 +1152,8 @@
       registerServiceWorker();
 
       syncVolumeSlider();
-      syncSlider(speedSlider, valSpeed, "elevenlabs_speed");
-      syncSlider(pitchSlider, valPitch, "aac_pitch");
+      syncSpeechSlider(speedSlider, valSpeed, "elevenlabs_speed", SPEECH_SPEED_MIN, SPEECH_SPEED_MAX);
+      syncSpeechSlider(pitchSlider, valPitch, "aac_pitch", SPEECH_PITCH_MIN, SPEECH_PITCH_MAX);
 
       Voices.syncSelectedVoiceSummary();
       Voices.updateApiKeyStatus();

@@ -53,6 +53,7 @@
     "elevenlabs_voice",
     "elevenlabs_key",
     "elevenlabs_volume",
+    // Kept for existing boards. The page starts each session at 1.0 and does not restore these.
     "elevenlabs_speed",
     "aac_pitch",
     "aac_fav_browser_voices",

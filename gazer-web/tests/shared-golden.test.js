@@ -561,8 +561,9 @@ function lockSources() {
   assert.ok(fn.includes("settings.piperVoice is a stale field from older exports. Ignore it."));
   assert.ok(fn.includes("if (settings.model) Voices.setModel(settings.model);"));
   assert.ok(!fn.includes("setModel(settings.piperVoice)"));
-  assert.ok(fn.includes("currentSpeechSpeed = clamp(n, 0.25, 4);"));
+  assert.ok(fn.includes("fireSlider(speedSlider, settings.speed);"));
   assert.ok(fn.includes("fireSlider(pitchSlider, settings.pitch);"));
+  assert.ok(!fn.includes("currentSpeechSpeed"));
   assert.ok(fn.includes("clamp(Math.round(n), 1, VOLUME_STOP_COUNT)"));
   assert.ok(fn.includes("Features.importFrom(settings);"));
   assert.ok(appSrc.includes('let currentFontSize = parseInt(lsGet("aac_font_size", "28"), 10) || 28;'));
@@ -570,7 +571,7 @@ function lockSources() {
   assert.ok(appSrc.includes('let customAccentColor = lsGet("aac_accent_color", "") || "";'));
   assert.ok(appSrc.includes("const DEFAULT_GRID_ROWS = 2;"));
   assert.ok(appSrc.includes("const DEFAULT_GRID_COLS_LANDSCAPE = 4;"));
-  assert.ok(htmlSrc.includes('id="speed-slider" min="0.25" max="4.0" step="0.1"'));
+  assert.ok(htmlSrc.includes('id="speed-slider" min="0.3" max="4.0" step="0.1"'));
   assert.ok(htmlSrc.includes('id="pitch-slider" min="0.5" max="2.0" step="0.1"'));
   assert.ok(htmlSrc.includes('id="volume-slider" min="1" max="5" step="1"'));
 }
