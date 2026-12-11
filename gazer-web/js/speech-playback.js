@@ -322,7 +322,8 @@
       if (!still()) return;
       await playBakedClip(out.blob, out.fx, {
         stillCurrent: still,
-        gain: d.getVolumeGain()
+        gain: d.getVolumeGain(),
+        store: false
       });
     }
 
@@ -363,12 +364,94 @@
       d.announceLive("Speech stopped");
     }
 
+    function withStored(played, dataUrl, effectsBaked) {
+      const payload = dataUrl ? { dataUrl, effectsBaked: !!effectsBaked } : null;
+      return {
+        played: !!played,
+        dataUrl: dataUrl || null,
+        effectsBaked: !!effectsBaked,
+        stored: Promise.resolve(payload)
+      };
+    }
+
     /**
-     * Bake fx into the clip, then play. A failed bake plays through playUrl,
-     * which converts the whole buffer before source.start.
-     * @returns {Promise<{ played: boolean, dataUrl: string|null, effectsBaked: boolean }>}
+     * Decode, apply speed/pitch, and start the AudioBuffer before any MP3 encode.
+     * History encode is scheduled after start so playback is not waiting on it.
+     * Returns null when the caller should fall back to the URL path.
+     */
+    async function playDirectFxClip(blob, fx, o) {
+      if (!blob || blob.size < 16) throw new Error("Empty audio");
+      if (typeof AudioFx.playBuffer !== "function" || typeof AudioFx.applyFxToBuffer !== "function") {
+        return null;
+      }
+      const still = typeof o.stillCurrent === "function" ? o.stillCurrent : (() => true);
+      const nfx = AudioFx.normalizeFx(fx != null ? fx : { speed: 1, pitch: 1 });
+      const effectsBaked = !AudioFx.isIdentityFx(nfx);
+      const route = await Output.prepare();
+      if (!route.ok || !route.ctx || !route.node) return null;
+      if (!still()) return withStored(false, null, effectsBaked);
+      if (route.ctx.state === "suspended") await route.ctx.resume();
+      const bytes = await blob.arrayBuffer();
+      let audioBuffer = await route.ctx.decodeAudioData(bytes.slice(0));
+      if (!audioBuffer) return null;
+      if (effectsBaked) audioBuffer = AudioFx.applyFxToBuffer(route.ctx, audioBuffer, nfx);
+      if (!audioBuffer) return null;
+      if (!still()) return withStored(false, null, effectsBaked);
+      const started = await AudioFx.playBuffer({
+        buffer: audioBuffer,
+        gain: o.gain,
+        gainMax: VOLUME_GAIN_MAX,
+        getContext: () => route.ctx,
+        outputNode: route.node,
+        stopPrevious: stopActiveBufferSources,
+        trackSource: (source) => { activeBufferSources.push(source); },
+        untrackSource: (source) => {
+          activeBufferSources = activeBufferSources.filter((s) => s !== source);
+        },
+        onStarted: o.onStarted,
+        onEnded: () => {
+          if (typeof o.onEnded === "function") {
+            try { o.onEnded(); } catch (_) {}
+          }
+        }
+      });
+      if (!still()) {
+        stopActiveBufferSources();
+        return withStored(false, null, effectsBaked);
+      }
+      if (!started) return null;
+      const stored = o.store === false
+        ? Promise.resolve(null)
+        : new Promise((resolve) => {
+          setTimeout(() => {
+            try {
+              Promise.resolve(AudioFx.audioBufferToMp3DataUrl(audioBuffer))
+                .then((dataUrl) => resolve(dataUrl ? { dataUrl, effectsBaked } : null))
+                .catch(() => resolve(null));
+            } catch (_) {
+              resolve(null);
+            }
+          }, 0);
+        });
+      return { played: true, dataUrl: null, effectsBaked, stored };
+    }
+
+    /**
+     * Play a clip with speed/pitch. The processed buffer starts immediately;
+     * MP3 history encoding runs after that. If direct playback cannot start,
+     * bake then play through playUrl.
+     * @returns {Promise<{ played: boolean, dataUrl: string|null, effectsBaked: boolean, stored: Promise<{dataUrl: string, effectsBaked: boolean}|null> }>}
      */
     async function playBakedClip(blob, fx, opts) {
+      const o = opts || {};
+      try {
+        const direct = await playDirectFxClip(blob, fx, o);
+        if (direct) return direct;
+      } catch (_) {}
+      return playBakedClipAfterEncode(blob, fx, o);
+    }
+
+    async function playBakedClipAfterEncode(blob, fx, opts) {
       const o = opts || {};
       const still = typeof o.stillCurrent === "function" ? o.stillCurrent : (() => true);
       if (!blob || blob.size < 16) throw new Error("Empty audio");
@@ -386,7 +469,7 @@
         );
         if (!still()) {
           try { URL.revokeObjectURL(objectUrl); } catch (_) {}
-          return { played: false, dataUrl: null, effectsBaked: false };
+          return withStored(false, null, false);
         }
         saveDataUrl = baked.dataUrl;
         effectsBaked = !!baked.effectsBaked;
@@ -423,13 +506,13 @@
       if (!still()) {
         try { audio.pause(); } catch (_) {}
         cleanup();
-        return { played: false, dataUrl: saveDataUrl, effectsBaked };
+        return withStored(false, saveDataUrl, effectsBaked);
       }
       if (!started || cleaned) {
         cleanup();
-        return { played: false, dataUrl: saveDataUrl, effectsBaked };
+        return withStored(false, saveDataUrl, effectsBaked);
       }
-      return { played: true, dataUrl: saveDataUrl, effectsBaked };
+      return withStored(true, saveDataUrl, effectsBaked);
     }
 
     async function playGeneratedBlob(blob, modelId, voiceId, fx, ctx) {
@@ -444,6 +527,7 @@
       const result = await playBakedClip(blob, fx, {
         stillCurrent,
         gain: gainSetting,
+        store: !!recordHistory,
         onStarted: () => {
           setPlaybackStarted();
           if (stillCurrent()) setSpeakBtnSpeaking();
@@ -460,10 +544,13 @@
       setPlaybackStarted();
       if (stillCurrent()) setSpeakBtnSpeaking();
       d.focusDisplayInput();
-      if (recordHistory && result.dataUrl) {
-        d.addToHistory(phrase, modelId, voiceId, result.dataUrl, {
-          effectsBaked: result.effectsBaked
-        });
+      if (recordHistory && result.stored) {
+        result.stored.then((baked) => {
+          if (!baked || !baked.dataUrl) return;
+          d.addToHistory(phrase, modelId, voiceId, baked.dataUrl, {
+            effectsBaked: !!baked.effectsBaked
+          });
+        }).catch(() => {});
       }
     }
 

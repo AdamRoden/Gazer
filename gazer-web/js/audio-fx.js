@@ -422,6 +422,68 @@
    */
   let playSeq = 0;
 
+  /**
+   * Play an AudioBuffer through Web Audio with gain into outputNode.
+   * playbackRate stays 1; pitch and speed are already in the buffer.
+   */
+  function startBufferGraph(ctx, audioBuffer, graph) {
+    const source = ctx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.playbackRate.value = 1;
+    const gainNode = ctx.createGain();
+    gainNode.gain.value = graph.safeGain;
+    source.connect(gainNode);
+    gainNode.connect(graph.outputNode);
+    source.onended = () => {
+      if (typeof graph.untrackSource === "function") graph.untrackSource(source);
+      try { source.disconnect(); } catch (_) {}
+      try { gainNode.disconnect(); } catch (_) {}
+      if (typeof graph.fireEnded === "function") graph.fireEnded();
+    };
+    if (typeof graph.trackSource === "function") graph.trackSource(source);
+    source.start(0);
+    try { if (typeof graph.onStarted === "function") graph.onStarted(); } catch (_) {}
+    return true;
+  }
+
+  /**
+   * Play a processed AudioBuffer immediately. Does not encode or re-decode.
+   * Gain and outputNode match playUrl (speaker routing is the context sink).
+   */
+  async function playBuffer(opts) {
+    const o = opts || {};
+    const myPlay = ++playSeq;
+    const superseded = () => myPlay !== playSeq;
+    const gainMax = o.gainMax != null ? o.gainMax : 10;
+    const safeGain = clamp(parseFloat(o.gain) || 1, 0.05, gainMax);
+    let endedFired = false;
+    const fireEnded = () => {
+      if (endedFired) return;
+      endedFired = true;
+      if (typeof o.onEnded === "function") {
+        try { o.onEnded(); } catch (_) {}
+      }
+    };
+    const ctx = typeof o.getContext === "function" ? o.getContext() : null;
+    if (!ctx || !o.buffer) return false;
+    try {
+      if (ctx.state === "suspended") await ctx.resume();
+      if (superseded()) return false;
+      if (typeof o.stopPrevious === "function") o.stopPrevious();
+      if (superseded()) return false;
+      return startBufferGraph(ctx, o.buffer, {
+        safeGain,
+        outputNode: o.outputNode,
+        trackSource: o.trackSource,
+        untrackSource: o.untrackSource,
+        onStarted: o.onStarted,
+        fireEnded
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
   async function playUrl(opts) {
     const myPlay = ++playSeq;
     const superseded = () => myPlay !== playSeq;
@@ -497,25 +559,14 @@
       if (needFx) audioBuffer = applyFxToBuffer(ctx, audioBuffer, fx);
       if (superseded()) return false;
 
-      const source = ctx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.playbackRate.value = 1;
-
-      const gainNode = ctx.createGain();
-      gainNode.gain.value = safeGain;
-      source.connect(gainNode);
-      gainNode.connect(opts.outputNode);
-
-      source.onended = () => {
-        if (typeof opts.untrackSource === "function") opts.untrackSource(source);
-        try { source.disconnect(); } catch (_) {}
-        try { gainNode.disconnect(); } catch (_) {}
-        fireEnded();
-      };
-      if (typeof opts.trackSource === "function") opts.trackSource(source);
-      source.start(0);
-      try { if (onStarted) onStarted(); } catch (_) {}
-      return true;
+      return startBufferGraph(ctx, audioBuffer, {
+        safeGain,
+        outputNode: opts.outputNode,
+        trackSource: opts.trackSource,
+        untrackSource: opts.untrackSource,
+        onStarted,
+        fireEnded
+      });
     } catch (_) {
       if (superseded()) return false;
       return playHtmlFallback();
@@ -536,6 +587,7 @@
     migrateStoredWavAudio,
     scheduleMigrateStoredWavAudio,
     playUrl,
+    playBuffer,
     blobToDataUrl
   };
 })(typeof window !== "undefined" ? window : globalThis);
