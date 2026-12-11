@@ -2,7 +2,7 @@
 
 Compose text rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, with no Qt or web dependencies and no runtime crates.
 
-The Windows app and `gazer-web/` stay the user interfaces. These functions keep the same edit shape as the C++ helpers so a later `cxx` bridge can wrap them directly.
+The Windows app calls these functions through `gazer-core-ffi`. `gazer-web/` loads the wasm build. The edit shape matches the C++ helpers.
 
 ## UTF-16 offsets
 

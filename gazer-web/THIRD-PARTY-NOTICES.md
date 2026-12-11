@@ -1,6 +1,6 @@
 # Third-party notices
 
-The web app in this folder is MIT (`LICENSE.txt`). These pieces are not.
+The web app in this folder is MIT (`LICENSE.txt`). Some pieces below are not.
 
 ## lamejs
 
@@ -16,6 +16,10 @@ The file is shipped unmodified as its own script (`js/vendor/lame.min.js`), whic
 - Part-of-speech tags primarily from Moby Part-of-Speech II (Grady Ward / Moby Project), public domain.
 
 Closed-class labels in that lexicon are curated for this app and take precedence over Moby's multi-tags.
+
+## cxx and Corrosion
+
+The Windows desktop app links compose text rules from `gazer-core` through [cxx](https://github.com/dtolnay/cxx) 1.0.206. CMake fetches [Corrosion](https://github.com/corrosion-rs/corrosion) 0.5.2 to build that bridge (`gazer-core-ffi`). Both are MIT OR Apache-2.0. Corrosion is a build tool and is not linked into the app. Neither library is part of the web bundle.
 
 ## wasm-bindgen
 

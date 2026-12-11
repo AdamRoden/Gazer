@@ -5,12 +5,14 @@ on:
     branches: [master]
     paths:
       - 'gazer-core/**'
+      - 'gazer-core-ffi/**'
       - 'gazer-core-wasm/**'
       - 'shared-tests/**'
       - '.github/workflows/core.yml'
   pull_request:
     paths:
       - 'gazer-core/**'
+      - 'gazer-core-ffi/**'
       - 'gazer-core-wasm/**'
       - 'shared-tests/**'
       - '.github/workflows/core.yml'
@@ -34,6 +36,7 @@ jobs:
         with:
           workspaces: |
             gazer-core
+            gazer-core-ffi
             gazer-core-wasm
       - name: Format
         run: cargo fmt --check
@@ -57,3 +60,18 @@ jobs:
       - name: Build wasm bindings
         working-directory: gazer-core-wasm
         run: cargo build --target wasm32-unknown-unknown --release
+      - name: Format ffi
+        working-directory: gazer-core-ffi
+        run: cargo fmt --check
+      - name: Clippy ffi
+        working-directory: gazer-core-ffi
+        env:
+          CC: gcc
+          CXX: g++
+        run: cargo clippy -- -D warnings
+      - name: Check ffi
+        working-directory: gazer-core-ffi
+        env:
+          CC: gcc
+          CXX: g++
+        run: cargo check

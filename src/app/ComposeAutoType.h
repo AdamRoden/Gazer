@@ -110,44 +110,32 @@ template <class IsProper>
     return word.size() >= 3 && isProper(word);
 }
 
+namespace compose_core {
+
+using KnownWordFn = bool (*)(void* ctx, const char* utf8, qsizetype utf8Bytes);
+
+[[nodiscard]] AutoTypeEdit planPhraseInsertCore(const QString& text, int caret, QChar ch, KnownWordFn fn, void* ctx);
+[[nodiscard]] AutoTypeEdit planPhraseBackspaceCore(const QString& text, int caret, bool punctUndo, KnownWordFn fn,
+                                                   void* ctx);
+
+/// Adapts any callable to the `IsKnownWord` subclass in ComposeAutoType.cpp.
+template <class IsProper>
+[[nodiscard]] inline bool consultKnownWord(void* ctx, const char* utf8, qsizetype utf8Bytes)
+{
+    auto* isProper = static_cast<IsProper*>(ctx);
+    if (utf8 == nullptr || utf8Bytes <= 0) {
+        return static_cast<bool>((*isProper)(QStringView()));
+    }
+    const QString word = QString::fromUtf8(utf8, utf8Bytes);
+    return static_cast<bool>((*isProper)(QStringView(word)));
+}
+
+} // namespace compose_core
+
 template <class IsProper>
 [[nodiscard]] inline AutoTypeEdit planPhraseInsert(const QString& text, int caret, QChar ch, IsProper isProper)
 {
-    AutoTypeEdit out;
-    out.caret = caret;
-    if (caret < 0 || caret > text.size()) {
-        return out;
-    }
-    auto hit = [&](int start, const QString& with, bool punctUndo) {
-        out.apply = true;
-        out.start = start;
-        out.end = caret;
-        out.text = with;
-        out.caret = start + with.size();
-        out.punctUndo = punctUndo;
-    };
-    const int wordAt = autoTypeLetterStart(text, caret);
-    const QStringView word = QStringView(text).mid(wordAt, caret - wordAt);
-    if (autoTypeStuckPunct(ch) && caret >= 2 && text.at(caret - 1).isSpace()
-        && autoTypeWordChar(text.at(caret - 2))) {
-        const int nameAt = autoTypeLetterStart(text, caret - 1);
-        const QStringView name = QStringView(text).mid(nameAt, caret - 1 - nameAt);
-        const QString mark = QString(ch) + QLatin1Char(' ');
-        if (wantsCapital(text, nameAt, name, isProper)) {
-            hit(nameAt, autoTypeCapitalize(name) + mark, true);
-        } else {
-            hit(caret - 1, mark, true);
-        }
-        return out;
-    }
-    if (ch == QLatin1Char(' ') && word.compare(QLatin1String("im"), Qt::CaseInsensitive) == 0) {
-        hit(wordAt, QStringLiteral("I'm "), false);
-        return out;
-    }
-    if ((ch == QLatin1Char(' ') || ch == QLatin1Char('\'')) && wantsCapital(text, wordAt, word, isProper)) {
-        hit(wordAt, autoTypeCapitalize(word) + ch, false);
-    }
-    return out;
+    return compose_core::planPhraseInsertCore(text, caret, ch, &compose_core::consultKnownWord<IsProper>, &isProper);
 }
 
 [[nodiscard]] inline AutoTypeEdit planPhraseInsert(const QString& text, int caret, QChar ch)
@@ -160,40 +148,8 @@ template <class IsProper>
 [[nodiscard]] inline AutoTypeEdit planPhraseBackspace(const QString& text, int caret, bool punctUndo,
                                                       IsProper isProper)
 {
-    AutoTypeEdit out;
-    out.caret = caret;
-    if (caret <= 0 || caret > text.size()) {
-        return out;
-    }
-    if (punctUndo && caret >= 2 && text.at(caret - 1).isSpace() && autoTypeStuckPunct(text.at(caret - 2))
-        && (caret < 3 || autoTypeWordChar(text.at(caret - 3)))) {
-        out.apply = true;
-        out.start = caret - 2;
-        out.end = caret;
-        out.text = QStringLiteral(" ");
-        out.caret = caret - 1;
-        out.punctUndo = false;
-        return out;
-    }
-    if (!autoTypeCloser(text.at(caret - 1))) {
-        return out;
-    }
-    const int tokenEnd = caret - 1;
-    const int start = autoTypeLetterStart(text, tokenEnd);
-    const QStringView word = QStringView(text).mid(start, tokenEnd - start);
-    if (!autoTypeTitleCase(word)) {
-        return out;
-    }
-    const QString lower = word.toString().toLower();
-    if (!wantsCapital(text, start, lower, isProper)) {
-        return out;
-    }
-    out.apply = true;
-    out.start = start;
-    out.end = caret;
-    out.text = lower;
-    out.caret = start + lower.size();
-    return out;
+    return compose_core::planPhraseBackspaceCore(text, caret, punctUndo, &compose_core::consultKnownWord<IsProper>,
+                                                 &isProper);
 }
 
 [[nodiscard]] inline AutoTypeEdit planPhraseBackspace(const QString& text, int caret, bool punctUndo)

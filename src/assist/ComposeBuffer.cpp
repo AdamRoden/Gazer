@@ -1,17 +1,14 @@
 #include "assist/ComposeBuffer.h"
 
+#include "assist/GazerCoreText.h"
+
 #include <QDateTime>
-#include <QRegularExpression>
+
 #include <algorithm>
+#include <cstddef>
 
 namespace gazer {
 namespace {
-
-const QRegularExpression& tokenRe()
-{
-    static const QRegularExpression re(QStringLiteral(R"(\S+)"));
-    return re;
-}
 
 int clampCaret(int caret, int len)
 {
@@ -59,21 +56,13 @@ void ComposeBuffer::apply(const QString& text, int caret, Kind kind, bool coales
     m_lastAt = nowMs();
 }
 
-QString ComposeBuffer::padAgainstNeighbors(QStringView text, int start, int end, QStringView insert)
+QString ComposeBuffer::padAgainstNeighbors(QStringView text, int start, [[maybe_unused]] int end, QStringView insert)
 {
-    QString piece(insert);
-    if (piece.isEmpty()) {
-        return piece;
-    }
-    const QChar before = start > 0 ? text[start - 1] : QChar();
-    const QChar after = end < text.size() ? text[end] : QChar();
-    if (!before.isNull() && !before.isSpace() && !piece.front().isSpace()) {
-        piece.prepend(QLatin1Char(' '));
-    }
-    if (!after.isNull() && !after.isSpace() && !piece.back().isSpace()) {
-        piece.append(QLatin1Char(' '));
-    }
-    return piece;
+    // insertPadded asks for padding at the caret, where both edges are the same index.
+    const QByteArray phrase = text.toUtf8();
+    const QByteArray chunk = insert.toUtf8();
+    const rust::String padded = core_ffi::pad_insert(core_text::viewUtf8(phrase), start, core_text::viewUtf8(chunk));
+    return core_text::qFromRust(padded);
 }
 
 void ComposeBuffer::insert(QStringView chars)
@@ -160,39 +149,22 @@ void ComposeBuffer::deleteWord()
         apply(next, start, Kind::Other, false);
         return;
     }
-    const int start = m_caret;
-    if (start <= 0) {
+    if (m_caret <= 0) {
         return;
     }
-    int i = start;
-    while (i > 0 && m_text[i - 1].isSpace()) {
-        --i;
-    }
-    while (i > 0 && !m_text[i - 1].isSpace()) {
-        --i;
-    }
-    QString next = m_text;
-    next.remove(i, start - i);
-    apply(next, i, Kind::Other, false);
+    const QByteArray utf8 = m_text.toUtf8();
+    const core_ffi::WordEdit edit = core_ffi::delete_word_before(core_text::viewUtf8(utf8), m_caret);
+    apply(core_text::qFromRust(edit.text), edit.caret, Kind::Other, false);
 }
 
 void ComposeBuffer::removeTokenAt(int index)
 {
-    const QVector<Token> toks = tokens();
-    if (index < 0 || index >= toks.size()) {
+    const QByteArray utf8 = m_text.toUtf8();
+    const core_ffi::MaybeWordEdit edit = core_ffi::remove_token(core_text::viewUtf8(utf8), index);
+    if (!edit.present) {
         return;
     }
-    const Token& t = toks[index];
-    int start = t.start;
-    int end = t.end;
-    if (end < m_text.size() && m_text[end].isSpace()) {
-        ++end;
-    } else if (start > 0 && m_text[start - 1].isSpace()) {
-        --start;
-    }
-    QString next = m_text;
-    next.remove(start, end - start);
-    apply(next, std::min(start, int(next.size())), Kind::Other, false);
+    apply(core_text::qFromRust(edit.text), edit.caret, Kind::Other, false);
 }
 
 void ComposeBuffer::removeVisibleWord(int slot)
@@ -324,14 +296,16 @@ void ComposeBuffer::resetHistory()
 
 QVector<ComposeBuffer::Token> ComposeBuffer::tokens() const
 {
+    const QByteArray utf8 = m_text.toUtf8();
+    const rust::Vec<core_ffi::Token> toks = core_ffi::tokenize(core_text::viewUtf8(utf8));
     QVector<Token> out;
-    QRegularExpressionMatchIterator it = tokenRe().globalMatch(m_text);
-    while (it.hasNext()) {
-        const QRegularExpressionMatch m = it.next();
+    out.reserve(static_cast<int>(toks.size()));
+    for (std::size_t i = 0; i < toks.size(); ++i) {
+        const core_ffi::Token& tok = toks[i];
         Token t;
-        t.text = m.captured();
-        t.start = int(m.capturedStart());
-        t.end = int(m.capturedEnd());
+        t.text = core_text::qFromRust(tok.text);
+        t.start = static_cast<int>(tok.start);
+        t.end = static_cast<int>(tok.end);
         out.push_back(t);
     }
     return out;

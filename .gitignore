@@ -31,5 +31,6 @@ Desktop.ini
 gazer.log
 .grok/
 gazer-core/target
+gazer-core-ffi/target
 gazer-core-wasm/target
 gazer-web/js/core/
