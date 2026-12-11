@@ -424,6 +424,89 @@
               <button type="button" class="tool-btn" id="output-device-unlock" hidden>List speakers</button>
               <div class="modal-description" id="output-device-hint">Loading speakers…</div>
             </div>
+            <div class="modal-description settings-section-label">Language</div>
+            <div class="modal-description settings-section-hint">Grammar and abbreviations</div>
+            <label class="setting-toggle-row" for="opt-harper-enabled">
+              <span class="setting-toggle-text">
+                <span class="setting-toggle-title">Language checks (Harper)</span>
+                <span class="setting-toggle-desc">Underline completed words on Speak. Speak still works when this is off or Harper is missing.</span>
+              </span>
+              <input type="checkbox" id="opt-harper-enabled" class="setting-toggle-input" checked>
+            </label>
+            <div class="sidebar-setting-group">
+              <label for="opt-harper-dialect">Dialect</label>
+              <div class="modal-description">English Harper checks against.</div>
+              <select id="opt-harper-dialect">
+                <option value="American">American</option>
+                <option value="British">British</option>
+                <option value="Canadian">Canadian</option>
+                <option value="Australian">Australian</option>
+                <option value="Indian">Indian</option>
+              </select>
+            </div>
+            <div class="modal-description settings-section-label">Checks</div>
+            <label class="setting-toggle-row" for="opt-harper-spelling">
+              <span class="setting-toggle-text">
+                <span class="setting-toggle-title">Spelling</span>
+                <span class="setting-toggle-desc">Misspellings and typos.</span>
+              </span>
+              <input type="checkbox" id="opt-harper-spelling" class="setting-toggle-input" checked>
+            </label>
+            <label class="setting-toggle-row" for="opt-harper-grammar">
+              <span class="setting-toggle-text">
+                <span class="setting-toggle-title">Grammar</span>
+                <span class="setting-toggle-desc">Agreement, usage, and grammar.</span>
+              </span>
+              <input type="checkbox" id="opt-harper-grammar" class="setting-toggle-input" checked>
+            </label>
+            <label class="setting-toggle-row" for="opt-harper-capitalization">
+              <span class="setting-toggle-text">
+                <span class="setting-toggle-title">Capitalization</span>
+                <span class="setting-toggle-desc">Sentence and name capitals.</span>
+              </span>
+              <input type="checkbox" id="opt-harper-capitalization" class="setting-toggle-input" checked>
+            </label>
+            <label class="setting-toggle-row" for="opt-harper-punctuation">
+              <span class="setting-toggle-text">
+                <span class="setting-toggle-title">Punctuation</span>
+                <span class="setting-toggle-desc">Missing or extra punctuation.</span>
+              </span>
+              <input type="checkbox" id="opt-harper-punctuation" class="setting-toggle-input" checked>
+            </label>
+            <label class="setting-toggle-row" for="opt-harper-style">
+              <span class="setting-toggle-text">
+                <span class="setting-toggle-title">Style</span>
+                <span class="setting-toggle-desc">Optional style notes. Off by default.</span>
+              </span>
+              <input type="checkbox" id="opt-harper-style" class="setting-toggle-input">
+            </label>
+            <div class="modal-description settings-section-label">Abbreviations</div>
+            <div class="modal-description settings-section-hint">A space or . ? ! expands the short form. One undo step.</div>
+            <div class="language-add-row">
+              <label class="language-field">
+                <span>Short form</span>
+                <input id="harper-abbr-from" class="modal-input" type="text" autocomplete="off" spellcheck="false" aria-label="Short form">
+              </label>
+              <label class="language-field">
+                <span>Expands to</span>
+                <input id="harper-abbr-to" class="modal-input" type="text" autocomplete="off" spellcheck="false" aria-label="Expands to">
+              </label>
+              <button type="button" class="tool-btn" id="harper-abbr-add">Add</button>
+            </div>
+            <p class="language-field-error" id="harper-abbr-error" role="status"></p>
+            <div class="language-list" id="harper-abbr-list"></div>
+            <div class="modal-description settings-section-label">Ignored words</div>
+            <div class="modal-description settings-section-hint">Words listed here are treated as spelled correctly.</div>
+            <div class="language-add-row">
+              <label class="language-field">
+                <span>Word</span>
+                <input id="harper-dict-word" class="modal-input" type="text" autocomplete="off" spellcheck="false" aria-label="Ignored word">
+              </label>
+              <button type="button" class="tool-btn" id="harper-dict-add">Add</button>
+            </div>
+            <p class="language-field-error" id="harper-dict-error" role="status"></p>
+            <div class="language-list" id="harper-dict-list"></div>
+
             <div class="modal-description settings-section-label">Backup</div>
             <div class="modal-description settings-section-hint">Download or restore topics and buttons as JSON.</div>
             <div class="topics-backup-row settings-backup-row">
@@ -920,6 +1003,7 @@
   <script src="js/predict-type.js" defer></script>
   <script src="js/predict.js" defer></script>
   <script src="js/osk.js" defer></script>
+  <script src="js/language-settings.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>
 </html>

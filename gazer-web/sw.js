@@ -1,5 +1,5 @@
 /* Gazer web service worker — offline shell + app assets */
-const CACHE_NAME = "gazer-web-v3";
+const CACHE_NAME = "gazer-web-v4";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -27,6 +27,7 @@ const PRECACHE = [
   "./js/topics.js",
   "./js/workspace.js",
   "./js/compose.js",
+  "./js/language-settings.js",
   "./js/core/gazer_core_wasm.js",
   "./js/core/gazer_core_wasm_bg.wasm",
   "./js/hotkeys.js",

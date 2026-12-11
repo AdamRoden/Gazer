@@ -315,6 +315,17 @@ html[data-layout="portrait"] .portrait-only { display: flex !important; }
 .setting-toggle-title { font-size: 14px; font-weight: 600; color: var(--text); }
 .setting-toggle-desc { font-size: 12px; font-weight: 400; color: var(--text-secondary); line-height: 1.3; }
 .setting-toggle-input { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+.language-add-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--gap-md); padding: 4px 8px; }
+.language-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 140px; min-width: 0; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.language-field .modal-input { width: 100%; }
+.language-add-row .tool-btn { flex: 0 0 auto; min-height: var(--touch-min); }
+.language-field-error { margin: 0; padding: 0 8px; font-size: 12px; line-height: 1.35; color: var(--danger); }
+.language-field-error:empty { display: none; }
+.language-list { display: flex; flex-direction: column; gap: 4px; padding: 4px 8px 8px; }
+.language-list:empty { display: none; }
+.language-list-row { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px; border-radius: var(--radius-lg); background: var(--bg-main); }
+.language-list-label { flex: 1 1 auto; min-width: 0; font-size: 15px; font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.language-list-row .tool-btn { flex: 0 0 auto; }
 #output-device-unlock { justify-content: center; width: 100%; }
 #output-device-unlock[hidden] { display: none !important; }
 .settings-section-label,

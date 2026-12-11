@@ -63,7 +63,16 @@
     "aac_voice_styles",
     "aac_voice_tags",
     "voice_predict_personal_v1",
-    "voice_predict_personal_text_v1"
+    "voice_predict_personal_text_v1",
+    "aac_harper_enabled",
+    "aac_harper_dialect",
+    "aac_harper_spelling",
+    "aac_harper_grammar",
+    "aac_harper_capitalization",
+    "aac_harper_punctuation",
+    "aac_harper_style",
+    "aac_harper_replacements",
+    "aac_harper_dictionary"
   ];
 
   const SYNC_SET = new Set(SYNC_KEYS);
