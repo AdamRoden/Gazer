@@ -20,6 +20,11 @@ permissions:
 jobs:
   build-test:
     runs-on: windows-latest
+    env:
+      # Qt MinGW ships gcc.exe, not the x86_64-w64-mingw32-gcc name a msvc-hosted
+      # rustc looks up for the gnu target. Corrosion may still override this
+      # with the full compiler path.
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: gcc
     steps:
       - uses: actions/checkout@v4
 
@@ -43,6 +48,16 @@ jobs:
           archives: qtbase qtdeclarative qtsvg qtmultimedia qttools
           tools: tools_mingw1310
           cache: true
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: gazer-core-ffi
 
       - name: Configure
         shell: pwsh

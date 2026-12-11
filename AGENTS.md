@@ -67,6 +67,7 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | `tests/` | Qt Test binaries (`GazerPageTests`, `GazerDwellTests`, `GazerSpeechTests`, `GazerPredictTests`) |
 | `gazer-web/` | Browser speech board (MIT). Pages copies an allowlist to `website/site/app/` |
 | `gazer-core/` | Compose text rules in Rust (no Qt, MIT). `shared-tests/` must pass in Rust, C++ and JS. |
+| `gazer-core-ffi/` | cxx staticlib over `gazer-core` (MIT). Desktop `ComposeBuffer` and `planPhraseInsert` call this. |
 | `gazer-core-wasm/` | wasm-bindgen bindings over `gazer-core` (MIT). `tools/build-core-wasm.sh` writes gitignored `gazer-web/js/core/`. |
 
 ## Naming traps
@@ -93,7 +94,11 @@ These dump context and almost never help a code change:
 
 ## Build
 
+Desktop configure links `gazer-core` through `gazer-core-ffi` (cxx + Corrosion). Install Rust stable and the MinGW target before the first configure. The host toolchain can stay the default; CMake selects `x86_64-pc-windows-gnu` when the compiler is MinGW gcc.
+
 ```powershell
+rustup toolchain install stable
+rustup target add x86_64-pc-windows-gnu
 cmake -S . -B build -G Ninja -DCMAKE_PREFIX_PATH="C:/Qt/6.11.1/mingw_64" -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target Gazer
 cmake --build build --target GazerPageTests

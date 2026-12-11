@@ -36,6 +36,53 @@ if(GAZER_USE_TOBII)
     endif()
 endif()
 
+# gazer-core through cxx. Windows CI and local builds use Qt's MinGW gcc, not MSVC.
+# Set the triple before Corrosion's FindRust caches a host default (often msvc).
+if(WIN32 AND NOT MSVC)
+    set(Rust_CARGO_TARGET "x86_64-pc-windows-gnu" CACHE STRING
+        "Rust target triple for the Qt MinGW toolchain" FORCE)
+    message(STATUS "Rust target for Qt MinGW: ${Rust_CARGO_TARGET}")
+endif()
+
+include(FetchContent)
+# v0.5.2 (CMake 3.15+). v0.6 requires CMake 3.22, above this project's minimum.
+FetchContent_Declare(
+    Corrosion
+    GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
+    GIT_TAG v0.5.2
+)
+set(CORROSION_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(Corrosion)
+
+corrosion_import_crate(MANIFEST_PATH "${CMAKE_SOURCE_DIR}/gazer-core-ffi/Cargo.toml")
+corrosion_add_cxxbridge(gazer_core_ffi_cxx
+    CRATE gazer_core_ffi
+    FILES lib.rs)
+target_include_directories(gazer_core_ffi_cxx PUBLIC
+    "${CMAKE_SOURCE_DIR}/gazer-core-ffi/include")
+# 0.5 links the staticlib PRIVATE, which does not reach the final executable.
+target_link_libraries(gazer_core_ffi_cxx PUBLIC gazer_core_ffi)
+set_target_properties(gazer_core_ffi_cxx PROPERTIES
+    CXX_STANDARD 20
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS OFF
+    AUTOMOC OFF
+    AUTOUIC OFF
+    AUTORCC OFF)
+# lib.cpp includes rust/cxx.h, which a sibling custom command writes. Tie the
+# compile to that header so Ninja cannot start it first.
+set(GAZER_FFI_CXX_DIR "${CMAKE_CURRENT_BINARY_DIR}/corrosion_generated/cxxbridge/gazer_core_ffi_cxx")
+set_source_files_properties(
+    "${GAZER_FFI_CXX_DIR}/src/lib.cpp"
+    PROPERTIES
+        GENERATED TRUE
+        OBJECT_DEPENDS "${GAZER_FFI_CXX_DIR}/include/rust/cxx.h")
+set_source_files_properties(
+    "${GAZER_FFI_CXX_DIR}/include/rust/cxx.h"
+    "${GAZER_FFI_CXX_DIR}/include/gazer_core_ffi_cxx/lib.h"
+    PROPERTIES GENERATED TRUE)
+
+
 set(GAZER_SOURCES
     src/main.cpp
     src/app/Application.cpp
@@ -71,6 +118,7 @@ set(GAZER_SOURCES
     src/app/ActionChannel.cpp
     src/app/GuardApp.cpp
     src/app/ComposeUi.cpp
+    src/app/ComposeAutoType.cpp
     src/app/ComposeBorrow.cpp
     src/app/ComposeVoices.cpp
     src/app/ComposeSoundboard.cpp
@@ -451,6 +499,7 @@ target_link_libraries(Gazer PRIVATE
     Qt6::Svg
     Qt6::Multimedia
     Qt6::Network
+    gazer_core_ffi_cxx
 )
 
 if(WIN32)
@@ -672,6 +721,7 @@ add_executable(GazerSpeechTests
     src/assist/WsFrame.cpp
     src/assist/DialogueSocket.cpp
     src/assist/ComposeBuffer.cpp
+    src/app/ComposeAutoType.cpp
     src/assist/HarperLint.cpp
     src/assist/HarperDiscovery.cpp
     src/assist/HarperRelease.cpp
@@ -688,7 +738,8 @@ target_include_directories(GazerSpeechTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_compile_definitions(GazerSpeechTests PRIVATE
     "GAZER_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\""
 )
-target_link_libraries(GazerSpeechTests PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Multimedia Qt6::Test)
+target_link_libraries(GazerSpeechTests PRIVATE Qt6::Core Qt6::Gui Qt6::Network Qt6::Multimedia Qt6::Test
+    gazer_core_ffi_cxx)
 if(WIN32)
     target_link_libraries(GazerSpeechTests PRIVATE ole32 uuid mfplat mfreadwrite mfuuid)
 endif()

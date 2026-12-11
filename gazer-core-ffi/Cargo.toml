@@ -1,0 +1,16 @@
+[package]
+name = "gazer-core-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "cxx static library exposing gazer-core compose text rules to the desktop app"
+publish = false
+readme = "README.md"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+gazer-core = { path = "../gazer-core" }
+# Exact pin. Corrosion builds the matching cxxbridge-cmd while generating the C++ side.
+cxx = "=1.0.206"

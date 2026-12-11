@@ -1,0 +1,6 @@
+# Qt's MinGW bin provides `gcc` / `ar`. A rustup host of
+# x86_64-pc-windows-msvc cross-compiling to the gnu target otherwise looks for
+# `x86_64-w64-mingw32-gcc`, which that bin directory does not install.
+[target.x86_64-pc-windows-gnu]
+linker = "gcc"
+ar = "ar"
