@@ -90,6 +90,12 @@ pub fn delete_word_before(text: &str, caret: i32) -> JsValue {
     word_edit(&edit.text, edit.caret)
 }
 
+/// Shared proper-name list. ASCII lowercase; empty and non-ASCII words are false.
+#[wasm_bindgen(js_name = isProperName)]
+pub fn is_proper_name(word: &str) -> bool {
+    gazer_core::is_proper_name(word)
+}
+
 /// Canonical Harper dialect name. Unknown or empty input is `American`.
 #[wasm_bindgen(js_name = canonicalHarperDialect)]
 pub fn canonical_harper_dialect(raw: &str) -> String {
@@ -313,4 +319,17 @@ fn word_edit(text: &str, caret: i32) -> JsValue {
 
 fn set(obj: &Object, key: &str, value: JsValue) {
     let _ = Reflect::set(obj, &JsValue::from_str(key), &value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_proper_name;
+
+    #[test]
+    fn proper_name_export() {
+        assert!(is_proper_name("london"));
+        assert!(is_proper_name("Monday"));
+        assert!(!is_proper_name("hello"));
+        assert!(!is_proper_name(""));
+    }
 }
