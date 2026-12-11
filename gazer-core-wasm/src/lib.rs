@@ -90,6 +90,12 @@ pub fn delete_word_before(text: &str, caret: i32) -> JsValue {
     word_edit(&edit.text, edit.caret)
 }
 
+/// Shared proper-name list. ASCII lowercase; empty and non-ASCII words are false.
+#[wasm_bindgen(js_name = isProperName)]
+pub fn is_proper_name(word: &str) -> bool {
+    gazer_core::is_proper_name(word)
+}
+
 /// One UTF-16 code unit, matching `String(ch).length === 1` in compose.js.
 fn one_scalar(ch: &str) -> Option<char> {
     let mut units = ch.encode_utf16();
@@ -138,4 +144,17 @@ fn word_edit(text: &str, caret: i32) -> JsValue {
 
 fn set(obj: &Object, key: &str, value: JsValue) {
     let _ = Reflect::set(obj, &JsValue::from_str(key), &value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_proper_name;
+
+    #[test]
+    fn proper_name_export() {
+        assert!(is_proper_name("london"));
+        assert!(is_proper_name("Monday"));
+        assert!(!is_proper_name("hello"));
+        assert!(!is_proper_name(""));
+    }
 }

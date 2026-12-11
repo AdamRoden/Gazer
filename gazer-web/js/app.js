@@ -534,6 +534,9 @@
     let phrasePunctUndo = false;
 
     function isProperName(word) {
+      if (window.AacCompose && typeof AacCompose.isProperName === "function") {
+        return !!AacCompose.isProperName(word);
+      }
       return !!(window.VoicePredict && typeof VoicePredict.isProperName === "function"
         && VoicePredict.isProperName(word));
     }

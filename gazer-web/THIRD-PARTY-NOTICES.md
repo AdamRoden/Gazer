@@ -8,6 +8,13 @@ The web app in this folder is MIT (`LICENSE.txt`). Some pieces below are not.
 
 The file is shipped unmodified as its own script (`js/vendor/lame.min.js`), which is how lamejs asks to be linked. Gazer Web does not modify it.
 
+## Proper names
+
+The proper-name list compiled into `gazer-core` (and the wasm module `js/compose.js` loads) is exported from `resources/predict/word-ranks.txt`.
+
+- US Social Security baby names and 2010 Census surnames: US public domain.
+- GeoNames countries, states, and cities: CC BY 4.0, https://www.geonames.org/.
+
 ## Word-class lexicon
 
 `data/word-class-10k.json.gz` is built from the lists credited in `data/NOTICE-word-class-10k.txt`:

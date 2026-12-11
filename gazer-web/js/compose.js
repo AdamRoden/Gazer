@@ -29,7 +29,8 @@
     "tokenizeDisplayWords",
     "padInsert",
     "removeToken",
-    "deleteWordBefore"
+    "deleteWordBefore",
+    "isProperName"
   ];
 
   function coreReady() {
@@ -152,6 +153,12 @@
    * Desktop phrase auto-type. `apply` false means insert or delete one character.
    * `isProper` receives the lowercase lexicon form.
    */
+  /** Shared proper-name list. False until the wasm module has loaded. */
+  function isProperName(word) {
+    if (!coreReady()) return false;
+    return !!coreApi.isProperName(String(word || ""));
+  }
+
   function planPhraseInsert(text, caret, ch, isProper) {
     if (coreReady()) {
       return coreApi.planPhraseInsert(
@@ -941,6 +948,7 @@
     createActions,
     planPhraseInsert,
     planPhraseBackspace,
+    isProperName,
     coreReady,
     attachCore,
     setCoreEnabled
