@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -30,16 +29,8 @@ inline const QStringList& harperDialects()
 }
 
 /// Known dialect name, or American when `raw` is empty or not a Harper dialect.
-[[nodiscard]] inline QString canonicalHarperDialect(const QString& raw)
-{
-    const QString trimmed = raw.trimmed();
-    for (const QString& name : harperDialects()) {
-        if (trimmed.compare(name, Qt::CaseInsensitive) == 0) {
-            return name;
-        }
-    }
-    return QStringLiteral("American");
-}
+/// Implemented in `HarperLint.cpp` with the shared `gazer-core` rules.
+[[nodiscard]] QString canonicalHarperDialect(const QString& raw);
 
 [[nodiscard]] inline bool harperIsWordChar(QChar c)
 {
@@ -52,18 +43,9 @@ inline const QStringList& harperDialects()
            || c == QLatin1Char('!');
 }
 
-[[nodiscard]] inline bool harperIsWordToken(const QString& text)
-{
-    if (text.isEmpty()) {
-        return false;
-    }
-    for (const QChar c : text) {
-        if (!harperIsWordChar(c)) {
-            return false;
-        }
-    }
-    return true;
-}
+/// Every UTF-16 unit is a Harper word character. Empty text is not a token.
+/// Implemented in `HarperLint.cpp` with the shared `gazer-core` rules.
+[[nodiscard]] bool harperIsWordToken(const QString& text);
 
 [[nodiscard]] inline bool harperHasDictionaryWord(const QStringList& words, const QString& word)
 {
@@ -85,43 +67,13 @@ inline const QStringList& harperDialects()
     return false;
 }
 
-[[nodiscard]] inline QStringList normalizeHarperDictionary(const QStringList& words)
-{
-    QStringList out;
-    QSet<QString> seen;
-    for (QString word : words) {
-        word = word.trimmed().toLower();
-        if (!harperIsWordToken(word) || seen.contains(word)) {
-            continue;
-        }
-        seen.insert(word);
-        out.push_back(word);
-        if (out.size() >= kMaxHarperDictionary) {
-            break;
-        }
-    }
-    return out;
-}
+/// Lowercase, unique, in-order dictionary words. Drops anything that is not one token.
+/// Implemented in `HarperLint.cpp` with the shared `gazer-core` rules.
+[[nodiscard]] QStringList normalizeHarperDictionary(const QStringList& words);
 
-[[nodiscard]] inline QVector<HarperReplacement> normalizeHarperReplacements(
-    const QVector<HarperReplacement>& rules)
-{
-    QVector<HarperReplacement> out;
-    QSet<QString> seen;
-    for (HarperReplacement rule : rules) {
-        rule.from = rule.from.trimmed();
-        rule.to = rule.to.trimmed();
-        const QString key = rule.from.toLower();
-        if (!harperIsWordToken(rule.from) || rule.to.isEmpty() || seen.contains(key)) {
-            continue;
-        }
-        seen.insert(key);
-        out.push_back(rule);
-        if (out.size() >= kMaxHarperReplacements) {
-            break;
-        }
-    }
-    return out;
-}
+/// Trimmed abbreviations. The first casing of a short form wins. `from` stays as typed.
+/// Implemented in `HarperLint.cpp` with the shared `gazer-core` rules.
+[[nodiscard]] QVector<HarperReplacement> normalizeHarperReplacements(
+    const QVector<HarperReplacement>& rules);
 
 } // namespace gazer

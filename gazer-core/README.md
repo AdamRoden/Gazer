@@ -1,12 +1,23 @@
 # gazer-core
 
-Compose text rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, with no Qt or web dependencies and no runtime crates.
+Compose text rules and Language Control (Harper) rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, and the pure Harper helpers in `HarperRules.h` / `HarperLint.cpp` (dialect, dictionary, abbreviations, open token, auto-replace, lint groups). No Qt or web dependencies and no runtime crates.
 
-The Windows app calls these functions through `gazer-core-ffi`. `gazer-web/` loads the wasm build. The edit shape matches the C++ helpers.
+The Windows app calls these functions through `gazer-core-ffi`. `gazer-web/` loads the wasm build. The edit shape matches the C++ helpers. Abbreviation expansion in the web UI is not wired up yet.
 
 ## UTF-16 offsets
 
 Every index (`start`, `end`, `caret`, and word positions) is a UTF-16 code-unit offset, the same counting `QString` and JavaScript strings use. An emoji is two units. Classification looks at one code unit at a time, like `QChar`. Character-class differences versus Rust's Unicode helpers and versus the JS port are commented in `src/lib.rs`.
+
+## Language Control
+
+`src/harper_rules.rs` is the desktop Harper dictionary, abbreviation, and lint-group logic.
+
+- Dialects are `American`, `British`, `Canadian`, `Australian`, and `Indian`. Anything else is `American`. Trimming uses `QChar::isSpace`.
+- A word character is a letter (category L*), a decimal digit (Nd), `'`, or `-`. A closer is ASCII space, `.`, `?`, or `!`.
+- `normalize_harper_dictionary` lowercases, dedupes, and keeps at most 2000 tokens. `normalize_harper_replacements` keeps at most 64 abbreviations; the first casing of a short form wins.
+- `harper_dictionary_lines` splits on non-word units, simple-lowercases, dedupes, and keeps at most 5000 lines.
+- `harper_open_token` and `match_harper_auto_replace` use UTF-16 offsets. Auto-replace compares with Unicode casefold and keeps the longest short form.
+- `harper_lint_group` is the desktop `kRuleGroups` table. An unknown name is `Grammar`. Style is off in `HarperLintFilter::default`.
 
 ## License
 
@@ -23,4 +34,4 @@ cargo test
 cargo build --target wasm32-unknown-unknown --release
 ```
 
-`cargo test` runs `tests/shared_golden.rs` against `../shared-tests/text-rules.json` (34 cases) and the unit tests for non-ASCII and astral text.
+`cargo test` runs `tests/shared_golden.rs` against `../shared-tests/text-rules.json` (34 cases), `tests/harper_rules_golden.rs` against `../shared-tests/harper-rules.json` (145 cases), and the unit tests for non-ASCII and astral text.

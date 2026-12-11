@@ -1,0 +1,1609 @@
+{
+  "area": "harper-rules",
+  "cases": [
+    {
+      "id": "dialect-empty",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": ""
+      },
+      "expect": "American"
+    },
+    {
+      "id": "dialect-whitespace",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": " \t\n "
+      },
+      "expect": "American"
+    },
+    {
+      "id": "dialect-unknown",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "Aussie"
+      },
+      "expect": "American"
+    },
+    {
+      "id": "dialect-partial",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "America"
+      },
+      "expect": "American"
+    },
+    {
+      "id": "dialect-dot",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "British."
+      },
+      "expect": "American"
+    },
+    {
+      "id": "dialect-british-case",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "bRiTiSh"
+      },
+      "expect": "British"
+    },
+    {
+      "id": "dialect-british-trimmed",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "  bRiTiSh\n"
+      },
+      "expect": "British"
+    },
+    {
+      "id": "dialect-nbsp",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": " Canadian "
+      },
+      "expect": "Canadian"
+    },
+    {
+      "id": "dialect-file-separator",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "\u001cAustralian"
+      },
+      "expect": "Australian",
+      "note": "U+001C is QChar::isSpace and is not Rust trim whitespace."
+    },
+    {
+      "id": "dialect-nel-stays",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "Indian"
+      },
+      "expect": "American",
+      "note": "U+0085 is Rust whitespace and is not QChar::isSpace."
+    },
+    {
+      "id": "dialect-indian",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": "INDIAN"
+      },
+      "expect": "Indian"
+    },
+    {
+      "id": "dialect-american-padded",
+      "op": "canonicalDialect",
+      "input": {
+        "raw": " american "
+      },
+      "expect": "American"
+    },
+    {
+      "id": "word-char-letter",
+      "op": "isWordChar",
+      "input": {
+        "ch": "a"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-upper",
+      "op": "isWordChar",
+      "input": {
+        "ch": "Z"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-digit",
+      "op": "isWordChar",
+      "input": {
+        "ch": "7"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-apostrophe",
+      "op": "isWordChar",
+      "input": {
+        "ch": "'"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-hyphen",
+      "op": "isWordChar",
+      "input": {
+        "ch": "-"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-accent",
+      "op": "isWordChar",
+      "input": {
+        "ch": "é"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-cjk",
+      "op": "isWordChar",
+      "input": {
+        "ch": "字"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-fullwidth-digit",
+      "op": "isWordChar",
+      "input": {
+        "ch": "５"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-char-space",
+      "op": "isWordChar",
+      "input": {
+        "ch": " "
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-dot",
+      "op": "isWordChar",
+      "input": {
+        "ch": "."
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-comma",
+      "op": "isWordChar",
+      "input": {
+        "ch": ","
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-underscore",
+      "op": "isWordChar",
+      "input": {
+        "ch": "_"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-en-dash",
+      "op": "isWordChar",
+      "input": {
+        "ch": "—"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-curly-apostrophe",
+      "op": "isWordChar",
+      "input": {
+        "ch": "’"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-nbsp",
+      "op": "isWordChar",
+      "input": {
+        "ch": " "
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-superscript",
+      "op": "isWordChar",
+      "input": {
+        "ch": "²"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-roman",
+      "op": "isWordChar",
+      "input": {
+        "ch": "Ⅳ"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-circled-digit",
+      "op": "isWordChar",
+      "input": {
+        "ch": "①"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-circled-letter",
+      "op": "isWordChar",
+      "input": {
+        "ch": "Ⓐ"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-arabic-pepet",
+      "op": "isWordChar",
+      "input": {
+        "ch": "ࢗ"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-emoji",
+      "op": "isWordChar",
+      "input": {
+        "ch": "😀"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-two-chars",
+      "op": "isWordChar",
+      "input": {
+        "ch": "ab"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-char-empty",
+      "op": "isWordChar",
+      "input": {
+        "ch": ""
+      },
+      "expect": false
+    },
+    {
+      "id": "closer-space",
+      "op": "isCloser",
+      "input": {
+        "ch": " "
+      },
+      "expect": true
+    },
+    {
+      "id": "closer-dot",
+      "op": "isCloser",
+      "input": {
+        "ch": "."
+      },
+      "expect": true
+    },
+    {
+      "id": "closer-question",
+      "op": "isCloser",
+      "input": {
+        "ch": "?"
+      },
+      "expect": true
+    },
+    {
+      "id": "closer-bang",
+      "op": "isCloser",
+      "input": {
+        "ch": "!"
+      },
+      "expect": true
+    },
+    {
+      "id": "closer-nbsp",
+      "op": "isCloser",
+      "input": {
+        "ch": " "
+      },
+      "expect": false
+    },
+    {
+      "id": "closer-comma",
+      "op": "isCloser",
+      "input": {
+        "ch": ","
+      },
+      "expect": false
+    },
+    {
+      "id": "closer-newline",
+      "op": "isCloser",
+      "input": {
+        "ch": "\n"
+      },
+      "expect": false
+    },
+    {
+      "id": "closer-tab",
+      "op": "isCloser",
+      "input": {
+        "ch": "\t"
+      },
+      "expect": false
+    },
+    {
+      "id": "closer-empty",
+      "op": "isCloser",
+      "input": {
+        "ch": ""
+      },
+      "expect": false
+    },
+    {
+      "id": "word-token-empty",
+      "op": "isWordToken",
+      "input": {
+        "text": ""
+      },
+      "expect": false
+    },
+    {
+      "id": "word-token-contraction",
+      "op": "isWordToken",
+      "input": {
+        "text": "don't"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-token-hyphenated",
+      "op": "isWordToken",
+      "input": {
+        "text": "foo-bar"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-token-space",
+      "op": "isWordToken",
+      "input": {
+        "text": "foo bar"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-token-accent",
+      "op": "isWordToken",
+      "input": {
+        "text": "café"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-token-curly",
+      "op": "isWordToken",
+      "input": {
+        "text": "don’t"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-token-emoji",
+      "op": "isWordToken",
+      "input": {
+        "text": "a😀b"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-token-roman",
+      "op": "isWordToken",
+      "input": {
+        "text": "Ⅳ"
+      },
+      "expect": false
+    },
+    {
+      "id": "word-token-fullwidth-digit",
+      "op": "isWordToken",
+      "input": {
+        "text": "５"
+      },
+      "expect": true
+    },
+    {
+      "id": "word-token-dotted-i",
+      "op": "isWordToken",
+      "input": {
+        "text": "İ"
+      },
+      "expect": true
+    },
+    {
+      "id": "normalize-dictionary-basic",
+      "op": "normalizeDictionary",
+      "input": {
+        "words": [
+          "  Foo ",
+          "foo",
+          "FOO",
+          "Bar Baz",
+          "",
+          "  ",
+          "Don't",
+          "CAFÉ",
+          "İ",
+          "\u001cYes\u001c"
+        ]
+      },
+      "expect": [
+        "foo",
+        "don't",
+        "café",
+        "yes"
+      ]
+    },
+    {
+      "id": "normalize-dictionary-order",
+      "op": "normalizeDictionary",
+      "input": {
+        "words": [
+          "zebra",
+          "apple",
+          "zebra"
+        ]
+      },
+      "expect": [
+        "zebra",
+        "apple"
+      ]
+    },
+    {
+      "id": "normalize-dictionary-cap",
+      "op": "normalizeDictionary",
+      "input": {
+        "prefix": "w",
+        "count": 2005
+      },
+      "expect": {
+        "len": 2000,
+        "first": "w0",
+        "last": "w1999"
+      }
+    },
+    {
+      "id": "normalize-replacements-basic",
+      "op": "normalizeReplacements",
+      "input": {
+        "rules": [
+          {
+            "from": " BTW ",
+            "to": " by the way "
+          },
+          {
+            "from": "btw",
+            "to": "no"
+          },
+          {
+            "from": "hello world",
+            "to": "hi"
+          },
+          {
+            "from": "x",
+            "to": "   "
+          },
+          {
+            "from": "Ab",
+            "to": "cd"
+          },
+          {
+            "from": "ab",
+            "to": "zz"
+          },
+          {
+            "from": "İ",
+            "to": " eye "
+          }
+        ]
+      },
+      "expect": [
+        {
+          "from": "BTW",
+          "to": "by the way"
+        },
+        {
+          "from": "Ab",
+          "to": "cd"
+        },
+        {
+          "from": "İ",
+          "to": "eye"
+        }
+      ]
+    },
+    {
+      "id": "normalize-replacements-cap",
+      "op": "normalizeReplacements",
+      "input": {
+        "prefix": "a",
+        "toPrefix": "b",
+        "count": 70
+      },
+      "expect": {
+        "len": 64,
+        "firstFrom": "a0",
+        "firstTo": "b0",
+        "lastFrom": "a63",
+        "lastTo": "b63"
+      }
+    },
+    {
+      "id": "dictionary-lines-basic",
+      "op": "dictionaryLines",
+      "input": {
+        "words": [
+          "Yes please",
+          "yes",
+          "don't",
+          "  "
+        ]
+      },
+      "expect": [
+        "yes",
+        "please",
+        "don't"
+      ]
+    },
+    {
+      "id": "dictionary-lines-split",
+      "op": "dictionaryLines",
+      "input": {
+        "words": [
+          "FOO,BAR",
+          "DON'T",
+          "İ",
+          "A😀B"
+        ]
+      },
+      "expect": [
+        "foo",
+        "bar",
+        "don't",
+        "İ",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "dictionary-lines-cap",
+      "op": "dictionaryLines",
+      "input": {
+        "prefix": "w",
+        "count": 5002
+      },
+      "expect": {
+        "len": 5000,
+        "first": "w0",
+        "last": "w4999"
+      }
+    },
+    {
+      "id": "open-unfinished",
+      "op": "openToken",
+      "input": {
+        "phrase": "teh",
+        "caret": 3
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 3
+      }
+    },
+    {
+      "id": "open-inside",
+      "op": "openToken",
+      "input": {
+        "phrase": "teh",
+        "caret": 1
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 3
+      }
+    },
+    {
+      "id": "open-closed-space",
+      "op": "openToken",
+      "input": {
+        "phrase": "teh ",
+        "caret": 4
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-closed-dot",
+      "op": "openToken",
+      "input": {
+        "phrase": "teh.",
+        "caret": 4
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-second-word",
+      "op": "openToken",
+      "input": {
+        "phrase": "teh cat",
+        "caret": 7
+      },
+      "expect": {
+        "open": true,
+        "start": 4,
+        "end": 7
+      }
+    },
+    {
+      "id": "open-at-word-start",
+      "op": "openToken",
+      "input": {
+        "phrase": "teh cat",
+        "caret": 4
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-comma-does-not-close",
+      "op": "openToken",
+      "input": {
+        "phrase": "hello,",
+        "caret": 5
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 5
+      }
+    },
+    {
+      "id": "open-after-comma",
+      "op": "openToken",
+      "input": {
+        "phrase": "hello,",
+        "caret": 6
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-clamp-negative",
+      "op": "openToken",
+      "input": {
+        "phrase": "ab",
+        "caret": -1
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-clamp-past-end",
+      "op": "openToken",
+      "input": {
+        "phrase": "ab",
+        "caret": 100
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 2
+      }
+    },
+    {
+      "id": "open-empty",
+      "op": "openToken",
+      "input": {
+        "phrase": "",
+        "caret": 0
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-emoji-end",
+      "op": "openToken",
+      "input": {
+        "phrase": "a😀b",
+        "caret": 4
+      },
+      "expect": {
+        "open": true,
+        "start": 3,
+        "end": 4
+      }
+    },
+    {
+      "id": "open-emoji-does-not-close",
+      "op": "openToken",
+      "input": {
+        "phrase": "a😀b",
+        "caret": 1
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 1
+      }
+    },
+    {
+      "id": "open-emoji-middle",
+      "op": "openToken",
+      "input": {
+        "phrase": "a😀b",
+        "caret": 2
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "open-hyphenated",
+      "op": "openToken",
+      "input": {
+        "phrase": "well-known",
+        "caret": 10
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 10
+      }
+    },
+    {
+      "id": "open-contraction",
+      "op": "openToken",
+      "input": {
+        "phrase": "don't",
+        "caret": 5
+      },
+      "expect": {
+        "open": true,
+        "start": 0,
+        "end": 5
+      }
+    },
+    {
+      "id": "open-caret-zero",
+      "op": "openToken",
+      "input": {
+        "phrase": "hello",
+        "caret": 0
+      },
+      "expect": {
+        "open": false,
+        "start": 0,
+        "end": 0
+      }
+    },
+    {
+      "id": "auto-longest",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "see btw",
+        "caret": 7,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "bt",
+            "to": "but"
+          },
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 4,
+        "end": 7,
+        "text": "by the way "
+      }
+    },
+    {
+      "id": "auto-inside-longer",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "see btws",
+        "caret": 8,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "bt",
+            "to": "but"
+          },
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": false,
+        "start": 0,
+        "end": 0,
+        "text": ""
+      }
+    },
+    {
+      "id": "auto-pasted",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": "ab",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": false,
+        "start": 0,
+        "end": 0,
+        "text": ""
+      }
+    },
+    {
+      "id": "auto-dot",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": ".",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 3,
+        "text": "by the way."
+      }
+    },
+    {
+      "id": "auto-question",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": "?",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 3,
+        "text": "by the way?"
+      }
+    },
+    {
+      "id": "auto-bang",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": "!",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 3,
+        "text": "by the way!"
+      }
+    },
+    {
+      "id": "auto-no-chain",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "a",
+        "caret": 1,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "a",
+            "to": "b"
+          },
+          {
+            "from": "b",
+            "to": "c"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 1,
+        "text": "b "
+      }
+    },
+    {
+      "id": "auto-case",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "see BTW",
+        "caret": 7,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 4,
+        "end": 7,
+        "text": "by the way "
+      }
+    },
+    {
+      "id": "auto-tie-first",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "first"
+          },
+          {
+            "from": "BTW",
+            "to": "second"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 3,
+        "text": "first "
+      }
+    },
+    {
+      "id": "auto-casefold-longest",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "SS",
+        "caret": 2,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "ß",
+            "to": "sharp"
+          },
+          {
+            "from": "ss",
+            "to": "double"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 2,
+        "text": "double "
+      },
+      "note": "ß and ss casefold together. The longer short form wins."
+    },
+    {
+      "id": "auto-final-sigma",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "Σ",
+        "caret": 1,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "ς",
+            "to": "sigma"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 1,
+        "text": "sigma "
+      }
+    },
+    {
+      "id": "auto-nbsp-not-closer",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": false,
+        "start": 0,
+        "end": 0,
+        "text": ""
+      }
+    },
+    {
+      "id": "auto-negative-caret",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": -1,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": false,
+        "start": 0,
+        "end": 0,
+        "text": ""
+      }
+    },
+    {
+      "id": "auto-caret-past-end",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 4,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "btw",
+            "to": "by the way"
+          }
+        ]
+      },
+      "expect": {
+        "matched": false,
+        "start": 0,
+        "end": 0,
+        "text": ""
+      }
+    },
+    {
+      "id": "auto-skips-invalid",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "bt w",
+            "to": "nope"
+          },
+          {
+            "from": "btw",
+            "to": "  yes  "
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 3,
+        "text": "yes "
+      }
+    },
+    {
+      "id": "auto-accent",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "CAFÉ",
+        "caret": 4,
+        "inserted": " ",
+        "rules": [
+          {
+            "from": "café",
+            "to": "coffee"
+          }
+        ]
+      },
+      "expect": {
+        "matched": true,
+        "start": 0,
+        "end": 4,
+        "text": "coffee "
+      }
+    },
+    {
+      "id": "auto-empty-rules",
+      "op": "autoReplace",
+      "input": {
+        "phrase": "btw",
+        "caret": 3,
+        "inserted": " ",
+        "rules": []
+      },
+      "expect": {
+        "matched": false,
+        "start": 0,
+        "end": 0,
+        "text": ""
+      }
+    },
+    {
+      "id": "group-AvoidCurses",
+      "op": "lintGroup",
+      "input": {
+        "kind": "AvoidCurses"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-BoringWords",
+      "op": "lintGroup",
+      "input": {
+        "kind": "BoringWords"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-BoundaryError",
+      "op": "lintGroup",
+      "input": {
+        "kind": "BoundaryError"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-Capitalization",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Capitalization"
+      },
+      "expect": "Capitalization"
+    },
+    {
+      "id": "group-CapitalizePersonalPronouns",
+      "op": "lintGroup",
+      "input": {
+        "kind": "CapitalizePersonalPronouns"
+      },
+      "expect": "Capitalization"
+    },
+    {
+      "id": "group-Eggcorn",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Eggcorn"
+      },
+      "expect": "Spelling"
+    },
+    {
+      "id": "group-EllipsisLength",
+      "op": "lintGroup",
+      "input": {
+        "kind": "EllipsisLength"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-Enhancement",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Enhancement"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Formatting",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Formatting"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-LongSentences",
+      "op": "lintGroup",
+      "input": {
+        "kind": "LongSentences"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Malapropism",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Malapropism"
+      },
+      "expect": "Spelling"
+    },
+    {
+      "id": "group-Miscellaneous",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Miscellaneous"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Nonstandard",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Nonstandard"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-NumberSuffixCapitalization",
+      "op": "lintGroup",
+      "input": {
+        "kind": "NumberSuffixCapitalization"
+      },
+      "expect": "Capitalization"
+    },
+    {
+      "id": "group-Punctuation",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Punctuation"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-QuoteSpacing",
+      "op": "lintGroup",
+      "input": {
+        "kind": "QuoteSpacing"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-Readability",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Readability"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Redundancy",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Redundancy"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Regionalism",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Regionalism"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-RepeatedWords",
+      "op": "lintGroup",
+      "input": {
+        "kind": "RepeatedWords"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Repetition",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Repetition"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-SentenceCapitalization",
+      "op": "lintGroup",
+      "input": {
+        "kind": "SentenceCapitalization"
+      },
+      "expect": "Capitalization"
+    },
+    {
+      "id": "group-Spaces",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Spaces"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-SpellCheck",
+      "op": "lintGroup",
+      "input": {
+        "kind": "SpellCheck"
+      },
+      "expect": "Spelling"
+    },
+    {
+      "id": "group-SpelledNumbers",
+      "op": "lintGroup",
+      "input": {
+        "kind": "SpelledNumbers"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Spelling",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Spelling"
+      },
+      "expect": "Spelling"
+    },
+    {
+      "id": "group-Style",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Style"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-Typo",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Typo"
+      },
+      "expect": "Spelling"
+    },
+    {
+      "id": "group-UnclosedQuotes",
+      "op": "lintGroup",
+      "input": {
+        "kind": "UnclosedQuotes"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-WrongApostrophe",
+      "op": "lintGroup",
+      "input": {
+        "kind": "WrongApostrophe"
+      },
+      "expect": "Punctuation"
+    },
+    {
+      "id": "group-trim-case",
+      "op": "lintGroup",
+      "input": {
+        "kind": "  spellcheck "
+      },
+      "expect": "Spelling"
+    },
+    {
+      "id": "group-style-case",
+      "op": "lintGroup",
+      "input": {
+        "kind": "STYLE"
+      },
+      "expect": "Style"
+    },
+    {
+      "id": "group-empty",
+      "op": "lintGroup",
+      "input": {
+        "kind": ""
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-unknown-the",
+      "op": "lintGroup",
+      "input": {
+        "kind": "The"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-unknown-ana",
+      "op": "lintGroup",
+      "input": {
+        "kind": "AnA"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-not-prefix",
+      "op": "lintGroup",
+      "input": {
+        "kind": "Spell"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-capital-city",
+      "op": "lintGroup",
+      "input": {
+        "kind": "CapitalCity"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-my-style",
+      "op": "lintGroup",
+      "input": {
+        "kind": "MyStyle"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-oxford",
+      "op": "lintGroup",
+      "input": {
+        "kind": "OxfordComma"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "group-genitive",
+      "op": "lintGroup",
+      "input": {
+        "kind": "UseGenitive"
+      },
+      "expect": "Grammar"
+    },
+    {
+      "id": "enabled-style-default",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Style",
+        "filter": {}
+      },
+      "expect": false
+    },
+    {
+      "id": "enabled-spelling-default",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Spelling",
+        "filter": {}
+      },
+      "expect": true
+    },
+    {
+      "id": "enabled-grammar-default",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Grammar",
+        "filter": {}
+      },
+      "expect": true
+    },
+    {
+      "id": "enabled-capitalization-default",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Capitalization",
+        "filter": {}
+      },
+      "expect": true
+    },
+    {
+      "id": "enabled-punctuation-default",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Punctuation",
+        "filter": {}
+      },
+      "expect": true
+    },
+    {
+      "id": "enabled-style-on",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Style",
+        "filter": {
+          "style": true
+        }
+      },
+      "expect": true
+    },
+    {
+      "id": "enabled-spelling-off",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Spelling",
+        "filter": {
+          "spelling": false
+        }
+      },
+      "expect": false
+    },
+    {
+      "id": "enabled-missing-filter",
+      "op": "groupEnabled",
+      "input": {
+        "group": "Grammar"
+      },
+      "expect": true
+    },
+    {
+      "id": "enabled-unknown-group",
+      "op": "groupEnabled",
+      "input": {
+        "group": "None",
+        "filter": {}
+      },
+      "expect": false
+    }
+  ]
+}

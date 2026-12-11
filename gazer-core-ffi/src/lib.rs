@@ -34,6 +34,34 @@ mod ffi {
         punct_undo: bool,
     }
 
+    struct HarperReplacement {
+        from: String,
+        to: String,
+    }
+
+    /// `matched` is false when no abbreviation expands. `start` and `end` are UTF-16 offsets.
+    struct HarperAutoReplace {
+        matched: bool,
+        start: i32,
+        end: i32,
+        text: String,
+    }
+
+    /// `open` is false when the caret is not inside an unfinished token.
+    struct HarperOpenToken {
+        open: bool,
+        start: i32,
+        end: i32,
+    }
+
+    enum HarperLintGroup {
+        Spelling,
+        Grammar,
+        Capitalization,
+        Punctuation,
+        Style,
+    }
+
     extern "Rust" {
         fn tokenize(text: &str) -> Vec<Token>;
         fn pad_insert(text: &str, start: i32, insert: &str) -> String;
@@ -47,6 +75,19 @@ mod ffi {
             punct_undo: bool,
             known: &IsKnownWord,
         ) -> PhraseEdit;
+        fn canonical_harper_dialect(raw: &str) -> String;
+        fn harper_is_word_token(text: &str) -> bool;
+        fn normalize_harper_dictionary(words: Vec<String>) -> Vec<String>;
+        fn normalize_harper_replacements(rules: Vec<HarperReplacement>) -> Vec<HarperReplacement>;
+        fn harper_dictionary_lines(words: Vec<String>) -> Vec<String>;
+        fn harper_open_token(phrase: &str, caret: i32) -> HarperOpenToken;
+        fn match_harper_auto_replace(
+            phrase: &str,
+            caret: i32,
+            inserted: &str,
+            rules: Vec<HarperReplacement>,
+        ) -> HarperAutoReplace;
+        fn harper_lint_group(kind_or_rule: &str) -> HarperLintGroup;
     }
 
     unsafe extern "C++" {
@@ -141,6 +182,82 @@ fn phrase_edit(edit: CorePhrase) -> ffi::PhraseEdit {
     }
 }
 
+fn canonical_harper_dialect(raw: &str) -> String {
+    gazer_core::canonical_harper_dialect(raw).to_owned()
+}
+
+fn harper_is_word_token(text: &str) -> bool {
+    gazer_core::harper_is_word_token(text)
+}
+
+fn normalize_harper_dictionary(words: Vec<String>) -> Vec<String> {
+    gazer_core::normalize_harper_dictionary(&words)
+}
+
+fn normalize_harper_replacements(
+    rules: Vec<ffi::HarperReplacement>,
+) -> Vec<ffi::HarperReplacement> {
+    let rules = rules
+        .into_iter()
+        .map(|rule| gazer_core::HarperReplacement {
+            from: rule.from,
+            to: rule.to,
+        })
+        .collect::<Vec<_>>();
+    gazer_core::normalize_harper_replacements(&rules)
+        .into_iter()
+        .map(|rule| ffi::HarperReplacement {
+            from: rule.from,
+            to: rule.to,
+        })
+        .collect()
+}
+
+fn harper_dictionary_lines(words: Vec<String>) -> Vec<String> {
+    gazer_core::harper_dictionary_lines(&words)
+}
+
+fn harper_open_token(phrase: &str, caret: i32) -> ffi::HarperOpenToken {
+    let token = gazer_core::harper_open_token(phrase, caret);
+    ffi::HarperOpenToken {
+        open: token.open,
+        start: token.start,
+        end: token.end,
+    }
+}
+
+fn match_harper_auto_replace(
+    phrase: &str,
+    caret: i32,
+    inserted: &str,
+    rules: Vec<ffi::HarperReplacement>,
+) -> ffi::HarperAutoReplace {
+    let rules = rules
+        .into_iter()
+        .map(|rule| gazer_core::HarperReplacement {
+            from: rule.from,
+            to: rule.to,
+        })
+        .collect::<Vec<_>>();
+    let hit = gazer_core::match_harper_auto_replace(phrase, caret, inserted, &rules);
+    ffi::HarperAutoReplace {
+        matched: hit.matched,
+        start: hit.start,
+        end: hit.end,
+        text: hit.text,
+    }
+}
+
+fn harper_lint_group(kind_or_rule: &str) -> ffi::HarperLintGroup {
+    match gazer_core::harper_lint_group(kind_or_rule) {
+        gazer_core::HarperLintGroup::Spelling => ffi::HarperLintGroup::Spelling,
+        gazer_core::HarperLintGroup::Grammar => ffi::HarperLintGroup::Grammar,
+        gazer_core::HarperLintGroup::Capitalization => ffi::HarperLintGroup::Capitalization,
+        gazer_core::HarperLintGroup::Punctuation => ffi::HarperLintGroup::Punctuation,
+        gazer_core::HarperLintGroup::Style => ffi::HarperLintGroup::Style,
+    }
+}
+
 fn phrase_miss(caret: i32) -> ffi::PhraseEdit {
     ffi::PhraseEdit {
         apply: false,
@@ -196,5 +313,40 @@ mod tests {
         let edit = super::delete_word_before("see hello", 9);
         assert_eq!(edit.text, "see ");
         assert_eq!(edit.caret, 4);
+    }
+
+    #[test]
+    fn dialect_and_auto_replace_round_trip() {
+        assert_eq!(super::canonical_harper_dialect("  bRiTiSh "), "British");
+        assert!(super::harper_is_word_token("don't"));
+        let lines = super::harper_dictionary_lines(vec![
+            "Yes please".to_owned(),
+            "yes".to_owned(),
+            "don't".to_owned(),
+        ]);
+        assert_eq!(lines, vec!["yes", "please", "don't"]);
+        let rules = vec![
+            super::ffi::HarperReplacement {
+                from: "bt".to_owned(),
+                to: "but".to_owned(),
+            },
+            super::ffi::HarperReplacement {
+                from: "btw".to_owned(),
+                to: "by the way".to_owned(),
+            },
+        ];
+        let hit = super::match_harper_auto_replace("see btw", 7, " ", rules);
+        assert!(hit.matched);
+        assert_eq!(hit.start, 4);
+        assert_eq!(hit.end, 7);
+        assert_eq!(hit.text, "by the way ");
+        assert!(matches!(
+            super::harper_lint_group("SpellCheck"),
+            super::ffi::HarperLintGroup::Spelling
+        ));
+        assert!(matches!(
+            super::harper_lint_group("The"),
+            super::ffi::HarperLintGroup::Grammar
+        ));
     }
 }
