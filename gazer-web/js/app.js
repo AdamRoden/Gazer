@@ -541,11 +541,124 @@
         && VoicePredict.isProperName(word));
     }
 
-    /** Canonical compose typing path: desktop auto-type, then orthography. */
+    const LANGUAGE_FILTERS = [
+      ["spelling", "opt-harper-spelling"],
+      ["grammar", "opt-harper-grammar"],
+      ["capitalization", "opt-harper-capitalization"],
+      ["punctuation", "opt-harper-punctuation"],
+      ["style", "opt-harper-style"]
+    ];
+
+    function paintLanguageList(container, rows) {
+      if (!container) return;
+      container.replaceChildren();
+      rows.forEach((row) => {
+        const line = document.createElement("div");
+        line.className = "language-list-row";
+        const label = document.createElement("span");
+        label.className = "language-list-label";
+        label.textContent = row.label;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "tool-btn";
+        button.textContent = "Remove";
+        button.addEventListener("click", row.onRemove);
+        line.append(label, button);
+        container.append(line);
+      });
+    }
+
+    /** Settings form reads storage again when account sync reloads the page or another tab writes. */
+    function paintLanguageSettings() {
+      const Lang = window.AacLanguage;
+      if (!Lang || typeof Lang.getSettings !== "function") return;
+      const settings = Lang.getSettings();
+      const enabled = $("opt-harper-enabled");
+      if (enabled) enabled.checked = !!settings.enabled;
+      const dialect = $("opt-harper-dialect");
+      if (dialect) dialect.value = settings.dialect;
+      LANGUAGE_FILTERS.forEach(([key, id]) => {
+        const input = $(id);
+        if (input) input.checked = !!settings[key];
+      });
+      paintLanguageList($("harper-abbr-list"), (settings.replacements || []).map((row) => ({
+        label: row.from + " → " + row.to,
+        onRemove: () => Lang.removeReplacement(row.from)
+      })));
+      paintLanguageList($("harper-dict-list"), (settings.dictionary || []).map((word) => ({
+        label: word,
+        onRemove: () => Lang.removeDictionaryWord(word)
+      })));
+    }
+
+    function bindLanguageSettings() {
+      const Lang = window.AacLanguage;
+      if (!Lang) return;
+      $("opt-harper-enabled")?.addEventListener("change", (event) => {
+        Lang.setEnabled(!!event.target.checked);
+      });
+      $("opt-harper-dialect")?.addEventListener("change", (event) => {
+        Lang.setDialect(event.target.value);
+      });
+      LANGUAGE_FILTERS.forEach(([key, id]) => {
+        $(id)?.addEventListener("change", (event) => {
+          Lang.setFilterFlag(key, !!event.target.checked);
+        });
+      });
+      const addAbbr = () => {
+        const from = $("harper-abbr-from");
+        const to = $("harper-abbr-to");
+        const error = $("harper-abbr-error");
+        const result = Lang.addReplacement(from ? from.value : "", to ? to.value : "");
+        if (error) error.textContent = result.ok ? "" : (result.error || "");
+        if (result.ok) {
+          if (from) from.value = "";
+          if (to) to.value = "";
+        }
+      };
+      const addWord = () => {
+        const word = $("harper-dict-word");
+        const error = $("harper-dict-error");
+        const result = Lang.addDictionaryWord(word ? word.value : "");
+        if (error) error.textContent = result.ok ? "" : (result.error || "");
+        if (result.ok && word) word.value = "";
+      };
+      $("harper-abbr-add")?.addEventListener("click", addAbbr);
+      $("harper-dict-add")?.addEventListener("click", addWord);
+      ["harper-abbr-from", "harper-abbr-to"].forEach((id) => {
+        $(id)?.addEventListener("keydown", (event) => {
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          addAbbr();
+        });
+      });
+      $("harper-dict-word")?.addEventListener("keydown", (event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        addWord();
+      });
+      if (typeof Lang.subscribe === "function") Lang.subscribe(() => paintLanguageSettings());
+      window.addEventListener("storage", (event) => {
+        if (!event.key || event.key.indexOf("aac_harper_") === 0) paintLanguageSettings();
+      });
+      paintLanguageSettings();
+    }
+
+    /** Canonical compose typing path: abbreviation, then desktop auto-type, then orthography. */
     function composeInsert(chunk) {
       const text = getText();
       const { start, end } = getDisplayCaretRange();
       const ch = chunk == null ? "" : String(chunk);
+      if (start === end && ch.length === 1 && window.AacLanguage
+          && typeof AacLanguage.matchAutoReplace === "function") {
+        const hit = AacLanguage.matchAutoReplace(text, start, ch);
+        if (hit && hit.matched) {
+          phrasePunctUndo = false;
+          setText(text.slice(0, hit.start) + hit.text + text.slice(hit.end), hit.start + hit.text.length);
+          focusDisplayInput();
+          return;
+        }
+      }
       if (start === end && ch.length === 1 && window.AacCompose
           && typeof AacCompose.planPhraseInsert === "function") {
         const edit = AacCompose.planPhraseInsert(text, start, ch, isProperName);
@@ -759,7 +872,10 @@
       onVoiceTab: () => {
         if (Voices) Voices.syncSelectedVoiceSummary();
       },
-      onSettingsTab: () => ports.refreshOutputDevices(),
+      onSettingsTab: () => {
+        ports.refreshOutputDevices();
+        paintLanguageSettings();
+      },
       isComposeMenuOpen: () => !!(Compose && Compose.isOpen()),
       closeComposeMenu: () => Compose?.setOpen(false),
       onCloseModal: () => {
@@ -1162,6 +1278,7 @@
       Voices.updateApiKeyStatus();
 
       Features.bind();
+      bindLanguageSettings();
       ports.refreshOutputDevices();
       if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {
         navigator.mediaDevices.addEventListener("devicechange", () => ports.refreshOutputDevices());

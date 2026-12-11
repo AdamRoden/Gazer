@@ -943,12 +943,321 @@
     };
   }
 
+  /**
+   * Language Control helpers. Required compose exports stay in CORE_EXPORTS so
+   * an older wasm build still attaches. These call coreApi when that build
+   * has the function, and the JS body otherwise (file://, tests, old wasm).
+   */
+  const HARPER_DIALECTS = ["American", "British", "Canadian", "Australian", "Indian"];
+  const MAX_HARPER_DICTIONARY = 2000;
+  const MAX_HARPER_REPLACEMENTS = 64;
+  const MAX_HARPER_DICTIONARY_LINES = 5000;
+  const QT_SPACE = new Set([
+    0x0009, 0x000A, 0x000B, 0x000C, 0x000D,
+    0x001C, 0x001D, 0x001E, 0x001F,
+    0x0020, 0x00A0, 0x1680,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A,
+    0x2028, 0x2029, 0x202F, 0x205F, 0x3000
+  ]);
+  const HARPER_LINT_GROUPS = [
+    ["AvoidCurses", "Style"],
+    ["BoringWords", "Style"],
+    ["BoundaryError", "Punctuation"],
+    ["Capitalization", "Capitalization"],
+    ["CapitalizePersonalPronouns", "Capitalization"],
+    ["Eggcorn", "Spelling"],
+    ["EllipsisLength", "Punctuation"],
+    ["Enhancement", "Style"],
+    ["Formatting", "Punctuation"],
+    ["LongSentences", "Style"],
+    ["Malapropism", "Spelling"],
+    ["Miscellaneous", "Style"],
+    ["Nonstandard", "Style"],
+    ["NumberSuffixCapitalization", "Capitalization"],
+    ["Punctuation", "Punctuation"],
+    ["QuoteSpacing", "Punctuation"],
+    ["Readability", "Style"],
+    ["Redundancy", "Style"],
+    ["Regionalism", "Style"],
+    ["RepeatedWords", "Style"],
+    ["Repetition", "Style"],
+    ["SentenceCapitalization", "Capitalization"],
+    ["Spaces", "Punctuation"],
+    ["SpellCheck", "Spelling"],
+    ["SpelledNumbers", "Style"],
+    ["Spelling", "Spelling"],
+    ["Style", "Style"],
+    ["Typo", "Spelling"],
+    ["UnclosedQuotes", "Punctuation"],
+    ["WrongApostrophe", "Punctuation"]
+  ];
+
+  function coreFn(name) {
+    if (!coreReady() || typeof coreApi[name] !== "function") return null;
+    return coreApi[name];
+  }
+
+  function qtTrim(text) {
+    const s = String(text || "");
+    let start = 0;
+    let end = s.length;
+    while (start < end && QT_SPACE.has(s.charCodeAt(start))) start += 1;
+    while (end > start && QT_SPACE.has(s.charCodeAt(end - 1))) end -= 1;
+    return s.slice(start, end);
+  }
+
+  function wordUnit(unit) {
+    if (unit === 0x27 || unit === 0x2D) return true;
+    const ch = String.fromCharCode(unit);
+    return /\p{L}/u.test(ch) || /\p{Nd}/u.test(ch);
+  }
+
+  function closerUnit(unit) {
+    return unit === 0x20 || unit === 0x2E || unit === 0x3F || unit === 0x21;
+  }
+
+  function qtToLower(text) {
+    let out = "";
+    for (const ch of String(text || "")) out += ch.toLowerCase();
+    return out;
+  }
+
+  function simpleLowerUnit(unit) {
+    if (unit >= 0xD800 && unit <= 0xDFFF) return unit;
+    const lower = String.fromCharCode(unit).toLowerCase();
+    if (lower.length !== 1) return unit;
+    return lower.charCodeAt(0);
+  }
+
+  function asStringList(value) {
+    if (!value || typeof value.length !== "number") return [];
+    const out = [];
+    for (let i = 0; i < value.length; i++) out.push(value[i] == null ? "" : String(value[i]));
+    return out;
+  }
+
+  function asRules(value) {
+    if (!value || typeof value.length !== "number") return [];
+    const out = [];
+    for (let i = 0; i < value.length; i++) {
+      const row = value[i] || {};
+      out.push({
+        from: row.from == null ? "" : String(row.from),
+        to: row.to == null ? "" : String(row.to)
+      });
+    }
+    return out;
+  }
+
+  function canonicalHarperDialect(raw) {
+    const fn = coreFn("canonicalHarperDialect");
+    if (fn) return String(fn(raw == null ? "" : String(raw)));
+    const key = qtToLower(qtTrim(raw));
+    for (let i = 0; i < HARPER_DIALECTS.length; i++) {
+      if (qtToLower(HARPER_DIALECTS[i]) === key) return HARPER_DIALECTS[i];
+    }
+    return HARPER_DIALECTS[0];
+  }
+
+  function harperIsWordToken(text) {
+    const fn = coreFn("harperIsWordToken");
+    if (fn) return !!fn(text == null ? "" : String(text));
+    const s = String(text || "");
+    if (!s.length) return false;
+    for (let i = 0; i < s.length; i++) {
+      if (!wordUnit(s.charCodeAt(i))) return false;
+    }
+    return true;
+  }
+
+  function normalizeHarperDictionary(words) {
+    const fn = coreFn("normalizeHarperDictionary");
+    if (fn) return asStringList(fn(words || []));
+    const out = [];
+    const seen = new Set();
+    const list = words && typeof words.length === "number" ? words : [];
+    for (let i = 0; i < list.length; i++) {
+      const word = qtToLower(qtTrim(list[i] == null ? "" : String(list[i])));
+      if (!harperIsWordToken(word) || seen.has(word)) continue;
+      seen.add(word);
+      out.push(word);
+      if (out.length >= MAX_HARPER_DICTIONARY) break;
+    }
+    return out;
+  }
+
+  function normalizeHarperReplacements(rules) {
+    const fn = coreFn("normalizeHarperReplacements");
+    if (fn) return asRules(fn(rules || []));
+    const out = [];
+    const seen = new Set();
+    const list = rules && typeof rules.length === "number" ? rules : [];
+    for (let i = 0; i < list.length; i++) {
+      const row = list[i] || {};
+      const from = qtTrim(row.from == null ? "" : String(row.from));
+      const to = qtTrim(row.to == null ? "" : String(row.to));
+      const key = qtToLower(from);
+      if (!harperIsWordToken(from) || !to || seen.has(key)) continue;
+      seen.add(key);
+      out.push({ from, to });
+      if (out.length >= MAX_HARPER_REPLACEMENTS) break;
+    }
+    return out;
+  }
+
+  function harperDictionaryLines(words) {
+    const fn = coreFn("harperDictionaryLines");
+    if (fn) return asStringList(fn(words || []));
+    const out = [];
+    const seen = new Set();
+    const list = words && typeof words.length === "number" ? words : [];
+    const push = (units) => {
+      if (!units.length || out.length >= MAX_HARPER_DICTIONARY_LINES) {
+        units.length = 0;
+        return;
+      }
+      const text = String.fromCharCode.apply(null, units);
+      units.length = 0;
+      if (!text || seen.has(text)) return;
+      seen.add(text);
+      out.push(text);
+    };
+    for (let i = 0; i < list.length && out.length < MAX_HARPER_DICTIONARY_LINES; i++) {
+      const raw = list[i] == null ? "" : String(list[i]);
+      const token = [];
+      for (let u = 0; u < raw.length; u++) {
+        const unit = raw.charCodeAt(u);
+        if (wordUnit(unit)) token.push(simpleLowerUnit(unit));
+        else push(token);
+      }
+      push(token);
+    }
+    return out;
+  }
+
+  function harperOpenToken(phrase, caret) {
+    const fn = coreFn("harperOpenToken");
+    if (fn) {
+      const hit = fn(phrase == null ? "" : String(phrase), caret) || {};
+      if (!hit.open) return { open: false, start: 0, end: 0 };
+      return { open: true, start: hit.start | 0, end: hit.end | 0 };
+    }
+    const src = String(phrase || "");
+    const n = src.length;
+    let at = caret | 0;
+    if (at < 0) at = 0;
+    if (at > n) at = n;
+    let i = 0;
+    while (i < n) {
+      if (!wordUnit(src.charCodeAt(i))) {
+        i += 1;
+        continue;
+      }
+      const wordStart = i;
+      while (i < n && wordUnit(src.charCodeAt(i))) i += 1;
+      const wordEnd = i;
+      const inside = at > wordStart && at < wordEnd;
+      const unfinished = at === wordEnd && (wordEnd === n || !closerUnit(src.charCodeAt(wordEnd)));
+      if (inside || unfinished) return { open: true, start: wordStart, end: wordEnd };
+    }
+    return { open: false, start: 0, end: 0 };
+  }
+
+  function matchHarperAutoReplace(phrase, caret, inserted, rules) {
+    const fn = coreFn("matchHarperAutoReplace");
+    if (fn) {
+      const hit = fn(
+        phrase == null ? "" : String(phrase),
+        caret,
+        inserted == null ? "" : String(inserted),
+        rules || []
+      ) || {};
+      if (!hit.matched) return { matched: false, start: 0, end: 0, text: "" };
+      return {
+        matched: true,
+        start: hit.start | 0,
+        end: hit.end | 0,
+        text: hit.text == null ? "" : String(hit.text)
+      };
+    }
+    const mark = String(inserted || "");
+    if (mark.length !== 1 || !closerUnit(mark.charCodeAt(0))) {
+      return { matched: false, start: 0, end: 0, text: "" };
+    }
+    const src = String(phrase || "");
+    const at = caret | 0;
+    if (at < 0 || at > src.length) return { matched: false, start: 0, end: 0, text: "" };
+    let start = at;
+    while (start > 0 && wordUnit(src.charCodeAt(start - 1))) start -= 1;
+    if (start === at) return { matched: false, start: 0, end: 0, text: "" };
+    const token = qtToLower(src.slice(start, at));
+    const list = rules && typeof rules.length === "number" ? rules : [];
+    let best = null;
+    let bestLen = -1;
+    for (let i = 0; i < list.length; i++) {
+      const row = list[i] || {};
+      const from = row.from == null ? "" : String(row.from);
+      const to = qtTrim(row.to == null ? "" : String(row.to));
+      if (!harperIsWordToken(from) || !to) continue;
+      if (qtToLower(from) !== token) continue;
+      if (!best || from.length > bestLen) {
+        best = { to };
+        bestLen = from.length;
+      }
+    }
+    if (!best) return { matched: false, start: 0, end: 0, text: "" };
+    return { matched: true, start, end: at, text: best.to + mark };
+  }
+
+  function harperLintGroup(kindOrRule) {
+    const fn = coreFn("harperLintGroup");
+    if (fn) return String(fn(kindOrRule == null ? "" : String(kindOrRule)));
+    const key = qtToLower(qtTrim(kindOrRule));
+    for (let i = 0; i < HARPER_LINT_GROUPS.length; i++) {
+      if (qtToLower(HARPER_LINT_GROUPS[i][0]) === key) return HARPER_LINT_GROUPS[i][1];
+    }
+    return "Grammar";
+  }
+
+  function harperGroupEnabled(group, filter) {
+    const fn = coreFn("harperGroupEnabled");
+    if (fn) return !!fn(group == null ? "" : String(group), filter || {});
+    const name = String(group || "");
+    const flags = {
+      Spelling: "spelling",
+      Grammar: "grammar",
+      Capitalization: "capitalization",
+      Punctuation: "punctuation",
+      Style: "style"
+    };
+    const key = flags[name];
+    if (!key) return false;
+    const defaults = {
+      spelling: true,
+      grammar: true,
+      capitalization: true,
+      punctuation: true,
+      style: false
+    };
+    if (!filter || filter[key] == null) return defaults[key];
+    return !!filter[key];
+  }
+
   global.AacCompose = {
     createDisplay,
     createActions,
     planPhraseInsert,
     planPhraseBackspace,
     isProperName,
+    canonicalHarperDialect,
+    harperIsWordToken,
+    normalizeHarperDictionary,
+    normalizeHarperReplacements,
+    harperDictionaryLines,
+    harperOpenToken,
+    matchHarperAutoReplace,
+    harperLintGroup,
+    harperGroupEnabled,
     coreReady,
     attachCore,
     setCoreEnabled
