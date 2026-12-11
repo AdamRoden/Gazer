@@ -66,8 +66,8 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | `packaging/` | MSI (`Gazer.wxs`), `Gazer.exe.manifest.in` (uiAccess), cert-trust cmd |
 | `tests/` | Qt Test binaries (`GazerPageTests`, `GazerDwellTests`, `GazerSpeechTests`, `GazerPredictTests`) |
 | `gazer-web/` | Browser speech board (MIT). Pages copies an allowlist to `website/site/app/` |
-| `gazer-core/` | Compose text rules in Rust (no Qt, MIT). `shared-tests/` must pass in Rust, C++ and JS. |
-| `gazer-core-ffi/` | cxx staticlib over `gazer-core` (MIT). Desktop `ComposeBuffer` and `planPhraseInsert` call this. |
+| `gazer-core/` | Compose and Language Control text rules in Rust (no Qt, MIT). `shared-tests/` must pass in Rust, C++ and JS. |
+| `gazer-core-ffi/` | cxx staticlib over `gazer-core` (MIT). Desktop `ComposeBuffer`, `planPhraseInsert`, and Harper rules call this. |
 | `gazer-core-wasm/` | wasm-bindgen bindings over `gazer-core` (MIT). `tools/build-core-wasm.sh` writes gitignored `gazer-web/js/core/`. |
 
 ## Naming traps

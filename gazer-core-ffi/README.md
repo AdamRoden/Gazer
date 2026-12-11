@@ -6,6 +6,8 @@ CMake fetches Corrosion v0.5.2 and generates the C++ side with `corrosion_import
 
 `IsKnownWord::is_known_word` is the proper-name callback. The C++ `planPhraseInsert` / `planPhraseBackspace` templates wrap the caller's callable in a subclass of that type. The callback is not stored in a global.
 
+Language Control uses the same bridge: `canonical_harper_dialect`, `harper_is_word_token`, `normalize_harper_dictionary`, `normalize_harper_replacements`, `harper_dictionary_lines`, `harper_open_token`, `match_harper_auto_replace`, and `harper_lint_group`. Desktop `HarperLint.cpp` calls those and keeps the existing C++ signatures.
+
 Indexes are UTF-16 code units, the same as `QString`. The desktop side converts with `QString::toUtf8()` / `QString::fromUtf8()`.
 
 ## Check

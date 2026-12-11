@@ -81,6 +81,13 @@ set_source_files_properties(
     "${GAZER_FFI_CXX_DIR}/include/rust/cxx.h"
     "${GAZER_FFI_CXX_DIR}/include/gazer_core_ffi_cxx/lib.h"
     PROPERTIES GENERATED TRUE)
+# HarperLint.cpp includes the generated cxx header. Every target that compiles
+# it (Gazer, GazerSpeechTests, GazerPageTests) waits for that header.
+set_source_files_properties(
+    src/assist/HarperLint.cpp
+    src/assist/ComposeBuffer.cpp
+    PROPERTIES
+        OBJECT_DEPENDS "${GAZER_FFI_CXX_DIR}/include/gazer_core_ffi_cxx/lib.h")
 
 
 set(GAZER_SOURCES
@@ -621,6 +628,7 @@ add_executable(GazerPageTests
     tests/MouseDwellMoveTest.cpp
     tests/MouseLeftDragTest.cpp
     src/app/AppSettings.cpp
+    src/assist/HarperLint.cpp
     src/app/AppSettingsIo.cpp
     src/app/AppSettingsTheme.cpp
     src/app/SettingsCatalog.cpp
@@ -679,7 +687,8 @@ add_executable(GazerPageTests
     ${GAZER_PAGE_TEST_LIB}
 )
 target_include_directories(GazerPageTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(GazerPageTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test)
+target_link_libraries(GazerPageTests PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Test
+    gazer_core_ffi_cxx)
 if(WIN32)
     # WinOverlay::processHasUiAccess calls OpenProcessToken / GetTokenInformation.
     target_link_libraries(GazerPageTests PRIVATE user32 shell32 advapi32)

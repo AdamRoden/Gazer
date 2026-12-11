@@ -1,9 +1,19 @@
-//! Compose text rules shared with the Gazer desktop app.
+//! Compose text rules and Language Control (Harper) rules shared with the Gazer desktop app.
 //!
 //! Indexes are UTF-16 code units, matching `QString` and JavaScript strings.
 //! See the character-class notes on [`is_qt_space`].
 
 #![forbid(unsafe_code)]
+
+mod harper_rules;
+
+pub use harper_rules::{
+    canonical_harper_dialect, harper_dictionary_lines, harper_group_enabled, harper_is_closer,
+    harper_is_word_char, harper_is_word_token, harper_lint_group, harper_open_token,
+    match_harper_auto_replace, normalize_harper_dictionary, normalize_harper_replacements,
+    HarperAutoReplace, HarperLintFilter, HarperLintGroup, HarperOpenToken, HarperReplacement,
+    HARPER_DIALECTS, MAX_HARPER_DICTIONARY, MAX_HARPER_DICTIONARY_LINES, MAX_HARPER_REPLACEMENTS,
+};
 
 /// One non-whitespace token. `start` and `end` are UTF-16 code-unit offsets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -509,7 +519,7 @@ fn is_ascii_token_space(unit: u16) -> bool {
 /// - Token splits use ASCII whitespace only (see [`tokenize`]). Word delete,
 ///   padding, and sentence detection use this function, so NBSP is inside a
 ///   token and is still a space for those edits.
-fn is_qt_space(unit: u16) -> bool {
+pub(crate) fn is_qt_space(unit: u16) -> bool {
     matches!(
         unit,
         0x0009..=0x000D

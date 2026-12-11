@@ -96,6 +96,181 @@ pub fn is_proper_name(word: &str) -> bool {
     gazer_core::is_proper_name(word)
 }
 
+/// Canonical Harper dialect name. Unknown or empty input is `American`.
+#[wasm_bindgen(js_name = canonicalHarperDialect)]
+pub fn canonical_harper_dialect(raw: &str) -> String {
+    gazer_core::canonical_harper_dialect(raw).to_owned()
+}
+
+/// True when every UTF-16 unit is a Harper word character.
+#[wasm_bindgen(js_name = harperIsWordToken)]
+pub fn harper_is_word_token(text: &str) -> bool {
+    gazer_core::harper_is_word_token(text)
+}
+
+/// True when `ch` is one scalar and a Harper word character.
+#[wasm_bindgen(js_name = harperIsWordChar)]
+pub fn harper_is_word_char(ch: &str) -> bool {
+    one_char(ch).is_some_and(gazer_core::harper_is_word_char)
+}
+
+/// True when `ch` is one closer scalar (space, `.`, `?`, `!`).
+#[wasm_bindgen(js_name = harperIsCloser)]
+pub fn harper_is_closer(ch: &str) -> bool {
+    one_char(ch).is_some_and(gazer_core::harper_is_closer)
+}
+
+/// Lowercased unique dictionary words. `words` is an array of strings.
+#[wasm_bindgen(js_name = normalizeHarperDictionary)]
+pub fn normalize_harper_dictionary(words: JsValue) -> Vec<String> {
+    gazer_core::normalize_harper_dictionary(&strings_from_js(&words))
+}
+
+/// Trimmed abbreviations. `rules` is an array of `{from, to}`.
+#[wasm_bindgen(js_name = normalizeHarperReplacements)]
+pub fn normalize_harper_replacements(rules: JsValue) -> JsValue {
+    let normalized = gazer_core::normalize_harper_replacements(&replacements_from_js(&rules));
+    let out = Array::new();
+    for rule in normalized {
+        out.push(&replacement_obj(&rule.from, &rule.to));
+    }
+    out.into()
+}
+
+/// Dictionary file lines. `words` is an array of strings.
+#[wasm_bindgen(js_name = harperDictionaryLines)]
+pub fn harper_dictionary_lines(words: JsValue) -> Vec<String> {
+    gazer_core::harper_dictionary_lines(&strings_from_js(&words))
+}
+
+/// `{ open, start, end }`. Offsets are UTF-16 code units.
+#[wasm_bindgen(js_name = harperOpenToken)]
+pub fn harper_open_token(phrase: &str, caret: i32) -> JsValue {
+    let token = gazer_core::harper_open_token(phrase, caret);
+    let obj = Object::new();
+    set(&obj, "open", JsValue::from(token.open));
+    set(&obj, "start", JsValue::from(token.start));
+    set(&obj, "end", JsValue::from(token.end));
+    obj.into()
+}
+
+/// `{ matched, start, end, text }`. `rules` is an array of `{from, to}`.
+#[wasm_bindgen(js_name = matchHarperAutoReplace)]
+pub fn match_harper_auto_replace(
+    phrase: &str,
+    caret: i32,
+    inserted: &str,
+    rules: JsValue,
+) -> JsValue {
+    let hit = gazer_core::match_harper_auto_replace(
+        phrase,
+        caret,
+        inserted,
+        &replacements_from_js(&rules),
+    );
+    let obj = Object::new();
+    set(&obj, "matched", JsValue::from(hit.matched));
+    set(&obj, "start", JsValue::from(hit.start));
+    set(&obj, "end", JsValue::from(hit.end));
+    set(&obj, "text", JsValue::from_str(&hit.text));
+    obj.into()
+}
+
+/// `Spelling`, `Grammar`, `Capitalization`, `Punctuation`, or `Style`.
+#[wasm_bindgen(js_name = harperLintGroup)]
+pub fn harper_lint_group(kind_or_rule: &str) -> String {
+    gazer_core::harper_lint_group(kind_or_rule)
+        .name()
+        .to_owned()
+}
+
+/// Whether the group is shown. Missing filter fields use the desktop defaults.
+#[wasm_bindgen(js_name = harperGroupEnabled)]
+pub fn harper_group_enabled(group: &str, filter: JsValue) -> bool {
+    let Some(group) = parse_group(group) else {
+        return false;
+    };
+    gazer_core::harper_group_enabled(group, &filter_from_js(&filter))
+}
+
+/// One Unicode scalar. An emoji is one scalar; two scalars are rejected.
+fn one_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    Some(ch)
+}
+
+fn strings_from_js(value: &JsValue) -> Vec<String> {
+    let Some(arr) = value.dyn_ref::<Array>() else {
+        return Vec::new();
+    };
+    arr.iter().filter_map(|entry| entry.as_string()).collect()
+}
+
+fn replacements_from_js(value: &JsValue) -> Vec<gazer_core::HarperReplacement> {
+    let Some(arr) = value.dyn_ref::<Array>() else {
+        return Vec::new();
+    };
+    arr.iter()
+        .map(|entry| gazer_core::HarperReplacement {
+            from: own_str(&entry, "from"),
+            to: own_str(&entry, "to"),
+        })
+        .collect()
+}
+
+fn filter_from_js(value: &JsValue) -> gazer_core::HarperLintFilter {
+    let mut filter = gazer_core::HarperLintFilter::default();
+    if !value.is_object() {
+        return filter;
+    }
+    if let Some(flag) = flag(value, "spelling") {
+        filter.spelling = flag;
+    }
+    if let Some(flag) = flag(value, "grammar") {
+        filter.grammar = flag;
+    }
+    if let Some(flag) = flag(value, "capitalization") {
+        filter.capitalization = flag;
+    }
+    if let Some(flag) = flag(value, "punctuation") {
+        filter.punctuation = flag;
+    }
+    if let Some(flag) = flag(value, "style") {
+        filter.style = flag;
+    }
+    filter
+}
+
+fn flag(value: &JsValue, key: &str) -> Option<bool> {
+    let got = Reflect::get(value, &JsValue::from_str(key)).ok()?;
+    if got.is_undefined() || got.is_null() {
+        return None;
+    }
+    Some(got.is_truthy())
+}
+
+fn own_str(value: &JsValue, key: &str) -> String {
+    Reflect::get(value, &JsValue::from_str(key))
+        .ok()
+        .and_then(|got| got.as_string())
+        .unwrap_or_default()
+}
+
+fn parse_group(name: &str) -> Option<gazer_core::HarperLintGroup> {
+    gazer_core::HarperLintGroup::from_name(name)
+}
+
+fn replacement_obj(from: &str, to: &str) -> JsValue {
+    let obj = Object::new();
+    set(&obj, "from", JsValue::from_str(from));
+    set(&obj, "to", JsValue::from_str(to));
+    obj.into()
+}
+
 /// One UTF-16 code unit, matching `String(ch).length === 1` in compose.js.
 fn one_scalar(ch: &str) -> Option<char> {
     let mut units = ch.encode_utf16();

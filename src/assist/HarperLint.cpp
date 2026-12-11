@@ -1,12 +1,13 @@
 #include "assist/HarperLint.h"
 
+#include "assist/HarperCore.h"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
 
 #include <algorithm>
-#include <string_view>
 
 namespace gazer {
 
@@ -14,73 +15,23 @@ namespace {
 
 enum class Group { None, Spelling, Grammar, Capitalization, Punctuation, Style };
 
-struct RuleGroup {
-    const char* name;
-    Group group;
-};
-
-// Exact lint-kind and rule names. ASCII sorted. A name that is not here is grammar:
-// harper-ls `code` is the rule name (`The`, `AnA`), and dropping unknowns hid those underlines.
-// A partial `linters` map cannot express the five switches. harper-ls replaces its curated
-// set with that map, and a missing key is off.
-constexpr RuleGroup kRuleGroups[] = {
-    {"AvoidCurses", Group::Style},
-    {"BoringWords", Group::Style},
-    {"BoundaryError", Group::Punctuation},
-    {"Capitalization", Group::Capitalization},
-    {"CapitalizePersonalPronouns", Group::Capitalization},
-    {"Eggcorn", Group::Spelling},
-    {"EllipsisLength", Group::Punctuation},
-    {"Enhancement", Group::Style},
-    {"Formatting", Group::Punctuation},
-    {"LongSentences", Group::Style},
-    {"Malapropism", Group::Spelling},
-    {"Miscellaneous", Group::Style},
-    {"Nonstandard", Group::Style},
-    {"NumberSuffixCapitalization", Group::Capitalization},
-    {"Punctuation", Group::Punctuation},
-    {"QuoteSpacing", Group::Punctuation},
-    {"Readability", Group::Style},
-    {"Redundancy", Group::Style},
-    {"Regionalism", Group::Style},
-    {"RepeatedWords", Group::Style},
-    {"Repetition", Group::Style},
-    {"SentenceCapitalization", Group::Capitalization},
-    {"Spaces", Group::Punctuation},
-    {"SpellCheck", Group::Spelling},
-    {"SpelledNumbers", Group::Style},
-    {"Spelling", Group::Spelling},
-    {"Style", Group::Style},
-    {"Typo", Group::Spelling},
-    {"UnclosedQuotes", Group::Punctuation},
-    {"WrongApostrophe", Group::Punctuation},
-};
-
-constexpr bool ruleGroupsSorted()
-{
-    for (std::size_t i = 1; i < std::size(kRuleGroups); ++i) {
-        const std::string_view prev(kRuleGroups[i - 1].name);
-        const std::string_view next(kRuleGroups[i].name);
-        if (prev >= next) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static_assert(ruleGroupsSorted());
-
+// Kind and rule names live in gazer-core (`harper_lint_group`). A name that is
+// not in that table is grammar: harper-ls `code` is the rule name (`The`, `AnA`),
+// and dropping unknowns hid those underlines.
 Group lintGroup(const QString& kind)
 {
-    const QString key = kind.trimmed();
-    const auto found = std::lower_bound(
-        std::begin(kRuleGroups), std::end(kRuleGroups), key,
-        [](const RuleGroup& row, const QString& name) {
-            return name.compare(QLatin1String(row.name), Qt::CaseInsensitive) > 0;
-        });
-    if (found != std::end(kRuleGroups)
-        && key.compare(QLatin1String(found->name), Qt::CaseInsensitive) == 0) {
-        return found->group;
+    const QByteArray utf8 = kind.toUtf8();
+    switch (core_ffi::harper_lint_group(core_text::viewUtf8(utf8))) {
+    case core_ffi::HarperLintGroup::Spelling:
+        return Group::Spelling;
+    case core_ffi::HarperLintGroup::Grammar:
+        return Group::Grammar;
+    case core_ffi::HarperLintGroup::Capitalization:
+        return Group::Capitalization;
+    case core_ffi::HarperLintGroup::Punctuation:
+        return Group::Punctuation;
+    case core_ffi::HarperLintGroup::Style:
+        return Group::Style;
     }
     return Group::Grammar;
 }
@@ -182,32 +133,19 @@ QVector<HarperLint> parseHarperLints(const QByteArray& json, QString* error)
 
 bool harperOpenToken(const QString& phrase, int caret, int* start, int* end)
 {
-    const int n = phrase.size();
-    caret = qBound(0, caret, n);
-    int i = 0;
-    while (i < n) {
-        if (!harperIsWordChar(phrase.at(i))) {
-            ++i;
-            continue;
-        }
-        const int wordStart = i;
-        while (i < n && harperIsWordChar(phrase.at(i))) {
-            ++i;
-        }
-        const int wordEnd = i;
-        const bool inside = caret > wordStart && caret < wordEnd;
-        const bool unfinished = caret == wordEnd && (wordEnd == n || !harperIsCloser(phrase.at(wordEnd)));
-        if (inside || unfinished) {
-            if (start) {
-                *start = wordStart;
-            }
-            if (end) {
-                *end = wordEnd;
-            }
-            return true;
-        }
+    const QByteArray utf8 = phrase.toUtf8();
+    const core_ffi::HarperOpenToken token =
+        core_ffi::harper_open_token(core_text::viewUtf8(utf8), caret);
+    if (!token.open) {
+        return false;
     }
-    return false;
+    if (start) {
+        *start = token.start;
+    }
+    if (end) {
+        *end = token.end;
+    }
+    return true;
 }
 
 QVector<HarperLint> visibleHarperLints(const QVector<HarperLint>& raw, const QString& phrase,
@@ -371,76 +309,47 @@ HarperFixAll harperFixAll(const QString& phrase, const QVector<HarperLint>& lint
 HarperAutoReplace matchHarperAutoReplace(const QString& phrase, int caret, QStringView inserted,
                                          const QVector<HarperReplacement>& rules)
 {
+    const QByteArray phraseUtf8 = phrase.toUtf8();
+    const QString insertedText = inserted.toString();
+    const QByteArray insertedUtf8 = insertedText.toUtf8();
+    const core_ffi::HarperAutoReplace hit = core_ffi::match_harper_auto_replace(
+        core_text::viewUtf8(phraseUtf8), caret, core_text::viewUtf8(insertedUtf8),
+        harper_core::rustReplacements(rules));
     HarperAutoReplace result;
-    if (inserted.size() != 1 || !harperIsCloser(inserted.front())) {
-        return result;
-    }
-    if (caret < 0 || caret > phrase.size()) {
-        return result;
-    }
-    int start = caret;
-    while (start > 0 && harperIsWordChar(phrase.at(start - 1))) {
-        --start;
-    }
-    if (start == caret) {
-        return result;
-    }
-    const QString token = phrase.mid(start, caret - start);
-    const HarperReplacement* best = nullptr;
-    for (const HarperReplacement& rule : rules) {
-        if (!harperIsWordToken(rule.from) || rule.to.trimmed().isEmpty()) {
-            continue;
-        }
-        if (token.compare(rule.from, Qt::CaseInsensitive) != 0) {
-            continue;
-        }
-        if (best == nullptr || rule.from.size() > best->from.size()) {
-            best = &rule;
-        }
-    }
-    if (best == nullptr) {
-        return result;
-    }
-    result.matched = true;
-    result.start = start;
-    result.end = caret;
-    result.text = best->to.trimmed();
-    result.text.append(inserted.front());
+    result.matched = hit.matched;
+    result.start = hit.start;
+    result.end = hit.end;
+    result.text = core_text::qFromRust(hit.text);
     return result;
 }
 
 QStringList harperDictionaryLines(const QStringList& words)
 {
-    QStringList out;
-    QSet<QString> seen;
-    for (const QString& raw : words) {
-        QString token;
-        auto push = [&]() {
-            if (token.isEmpty() || seen.contains(token)) {
-                token.clear();
-                return;
-            }
-            if (out.size() >= 5000) {
-                token.clear();
-                return;
-            }
-            seen.insert(token);
-            out.push_back(token);
-            token.clear();
-        };
-        for (const QChar c : raw) {
-            if (harperIsWordChar(c)) {
-                token.append(c.toLower());
-            } else {
-                push();
-            }
-        }
-        push();
-        if (out.size() >= 5000) {
-            break;
-        }
-    }
-    return out;
+    return harper_core::qStrings(core_ffi::harper_dictionary_lines(harper_core::rustStrings(words)));
+}
+
+QString canonicalHarperDialect(const QString& raw)
+{
+    const QByteArray utf8 = raw.toUtf8();
+    return core_text::qFromRust(core_ffi::canonical_harper_dialect(core_text::viewUtf8(utf8)));
+}
+
+bool harperIsWordToken(const QString& text)
+{
+    const QByteArray utf8 = text.toUtf8();
+    return core_ffi::harper_is_word_token(core_text::viewUtf8(utf8));
+}
+
+QStringList normalizeHarperDictionary(const QStringList& words)
+{
+    return harper_core::qStrings(
+        core_ffi::normalize_harper_dictionary(harper_core::rustStrings(words)));
+}
+
+QVector<HarperReplacement> normalizeHarperReplacements(const QVector<HarperReplacement>& rules)
+{
+    return harper_core::qReplacements(
+        core_ffi::normalize_harper_replacements(harper_core::rustReplacements(rules)));
 }
 
 } // namespace gazer
