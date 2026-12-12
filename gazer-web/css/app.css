@@ -111,10 +111,11 @@ body.modal-open { overflow: hidden; }
   -webkit-user-select: none;
   pointer-events: none;
   width: 100%;
-  height: max(env(safe-area-inset-top, 0px), 28px);
+  height: max(calc(env(safe-area-inset-top, 0px) + 12px), 36px);
   box-sizing: border-box;
-  align-items: center;
+  align-items: flex-end;
   justify-content: center;
+  padding-bottom: 4px;
   background-color: var(--bg-main);
   border-bottom: 1px solid var(--border);
   color: var(--text-secondary);

@@ -23,7 +23,7 @@ assert.ok(
     css.includes("html.is-standalone .standalone-titlebar { display: flex; }"),
   "title bar shows for standalone and fullscreen, and for html.is-standalone"
 );
-assert.ok(css.includes("height: max(env(safe-area-inset-top, 0px), 28px);"), "title bar uses safe-area height without extra padding");
+assert.ok(css.includes("height: max(calc(env(safe-area-inset-top, 0px) + 12px), 36px);"), "title bar clears status bar and notification zone");
 assert.ok(css.includes("flex: 0 0 auto;") && css.includes("-webkit-user-select: none;"), "title bar is a non-interactive flex band");
 assert.ok(
   /\.app-shell\s*\{[^}]*flex:\s*1\s*1\s*auto;[^}]*min-height:\s*0/.test(css),
@@ -314,6 +314,12 @@ function bootOsk() {
   box.input.blurTo(harperBtn);
   await new Promise((r) => setTimeout(r, 0));
   assert.strictEqual(box.panel.hidden, false, "stays open when focus is inside .harper-bar");
+
+  // Leaving .harper-bar to an outside button hides the OSK too.
+  box.document.activeElement = soundBtn;
+  box.document.dispatch({ type: "focusout", target: harperBtn, relatedTarget: soundBtn });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(box.panel.hidden, true, "hides when focus leaves .harper-bar to outside element");
 
   box.input.focus();
   box.input.blurTo(null);

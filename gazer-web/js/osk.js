@@ -651,11 +651,9 @@
     }
     root.innerHTML = "";
     root.classList.add("osk-panel");
-    /* Keys and chips must not take focus, or auto-hide flickers the panel. */
+    /* Keys, chips, and key gutters must not take focus, or auto-hide flickers/dismisses the panel. */
     const keepComposeFocus = (e) => {
-      const t = e.target;
-      if (!t || typeof t.closest !== "function") return;
-      if (t.closest("button, .osk-key, .osk-pred-chip")) e.preventDefault();
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
     };
     root.addEventListener("pointerdown", keepComposeFocus);
     root.addEventListener("mousedown", keepComposeFocus);
@@ -849,8 +847,8 @@
     const displayInput = opts && opts.displayInput;
     if (!displayInput) return;
     const from = e && e.target;
-    const leftField = !from || from === displayInput || (displayInput.contains && displayInput.contains(from));
-    if (!leftField) return;
+    const leftKeep = !from || focusKeepsOsk(from);
+    if (!leftKeep) return;
     if (focusKeepsOsk(e.relatedTarget)) return;
     scheduleOskHideCheck();
   }
