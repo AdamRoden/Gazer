@@ -1,5 +1,5 @@
 /* Gazer web service worker — offline shell + app assets */
-const CACHE_NAME = "gazer-web-v4";
+const CACHE_NAME = "gazer-web-v5";
 const PRECACHE = [
   "./",
   "./index.html",
@@ -28,6 +28,8 @@ const PRECACHE = [
   "./js/workspace.js",
   "./js/compose.js",
   "./js/language-settings.js",
+  "./js/harper-ui.js",
+  "./js/harper-worker.js",
   "./js/core/gazer_core_wasm.js",
   "./js/core/gazer_core_wasm_bg.wasm",
   "./js/hotkeys.js",
@@ -78,6 +80,22 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   // Only handle same-origin app shell; let CDN/API (fonts, ElevenLabs) hit the network
   if (url.origin !== self.location.origin) return;
+
+  // Harper's wasm is large and loaded on first lint. Cache-first so a later visit
+  // does not download it again. The whole cache, including this file, drops when CACHE_NAME changes.
+  if (url.pathname.indexOf("/js/harper/") !== -1) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then((cache) => cache.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (!res || !res.ok) return res;
+          const copy = res.clone();
+          return cache.put(req, copy).catch(() => {}).then(() => res);
+        });
+      })).catch(() => caches.match(req))
+    );
+    return;
+  }
 
   // SPA navigations: always prefer the app shell (hash routes live client-side)
   const isNavigate = req.mode === "navigate" ||

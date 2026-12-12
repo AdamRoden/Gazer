@@ -96,6 +96,7 @@
     <div class="bottom-dock-wrap">
       <div class="bottom-dock">
         <div class="compose-box" id="toolbar">
+          <div class="harper-bar" id="harper-bar" role="region" aria-label="Spelling and grammar" hidden></div>
           <div class="compose-row">
             <div class="compose-leading" id="compose-leading">
               <div class="compose-quick-actions" id="compose-quick-actions" aria-label="Quick actions" hidden>
@@ -112,7 +113,10 @@
                 <div class="compose-actions-menu float-menu float-menu--shift" id="compose-actions-menu" role="menu" aria-label="Message actions" hidden></div>
               </div>
             </div>
-            <textarea class="display-textarea" id="display-input" spellcheck="true" autocomplete="off" autocapitalize="sentences" inputmode="none" virtualkeyboardpolicy="manual" placeholder="Type anything…" rows="1" aria-label="Message text"></textarea>
+            <div class="compose-input-wrap">
+              <div class="display-backdrop" id="display-backdrop" aria-hidden="true"></div>
+              <textarea class="display-textarea" id="display-input" spellcheck="true" autocomplete="off" autocapitalize="sentences" inputmode="none" virtualkeyboardpolicy="manual" placeholder="Type anything…" rows="1" aria-label="Message text"></textarea>
+            </div>
             <div class="compose-trailing" id="compose-trailing" aria-label="Message controls">
               <button type="button" class="compose-icon-btn compose-standalone" id="compose-new-message-btn" aria-label="Clear message" title="Clear message">
                 <span class="material-symbols-outlined">close</span>
@@ -1004,6 +1008,7 @@
   <script src="js/predict.js" defer></script>
   <script src="js/osk.js" defer></script>
   <script src="js/language-settings.js" defer></script>
+  <script src="js/harper-ui.js" defer></script>
   <script src="js/app.js" defer></script>
 </body>
 </html>

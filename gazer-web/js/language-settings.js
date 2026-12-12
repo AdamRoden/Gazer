@@ -1,7 +1,7 @@
 /**
  * Language Control settings for the speak page.
  * Abbreviations expand through AacCompose.matchHarperAutoReplace.
- * Checker underlines are a later step; these switches only persist.
+ * Checker underlines and the suggestion strip live in harper-ui.js.
  */
 (function (root, factory) {
   "use strict";

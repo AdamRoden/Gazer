@@ -175,7 +175,7 @@ assert.ok(html.includes("Language checks (Harper)"));
 assert.ok(html.includes("js/language-settings.js"));
 assert.ok(html.indexOf("js/language-settings.js") < html.indexOf("js/app.js"));
 const sw = fs.readFileSync(path.join(root, "gazer-web/sw.js"), "utf8");
-assert.ok(sw.includes('const CACHE_NAME = "gazer-web-v4"'));
+assert.ok(sw.includes('const CACHE_NAME = "gazer-web-v5"'));
 assert.ok(sw.includes("./js/language-settings.js"));
 
 console.log("ok  language settings");
