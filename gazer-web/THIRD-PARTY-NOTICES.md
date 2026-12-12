@@ -32,6 +32,10 @@ The Windows desktop app links compose text rules from `gazer-core` through [cxx]
 
 Compose text rules are `gazer-core` (MIT, no dependencies) compiled with [wasm-bindgen](https://github.com/wasm-bindgen/wasm-bindgen) 0.2.130 and [js-sys](https://github.com/wasm-bindgen/wasm-bindgen/tree/main/crates/js-sys) 0.3.107. Both are MIT OR Apache-2.0. `tools/build-core-wasm.sh` writes the glue and the `.wasm` module to `js/core/`. Those files are build output, not vendored source. If they fail to load, `js/compose.js` keeps using its own copies of the rules.
 
+## harper-core
+
+`gazer-harper` (MIT) links [harper-core](https://github.com/automattic/harper) 3.2.0, which is Apache-2.0. The curated English dictionary and the lint rules are part of that crate. `tools/build-harper-wasm.sh` compiles `gazer-harper-wasm` (MIT, wasm-bindgen 0.2.130) into `js/harper/`. Those files are build output. The speak page does not load them at startup, and `sw.js` does not precache them.
+
 ## Loaded at runtime, not vendored
 
 - [Material Symbols Outlined](https://fonts.google.com/icons) from `fonts.googleapis.com`. The symbols are Apache-2.0.

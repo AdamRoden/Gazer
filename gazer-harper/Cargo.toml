@@ -1,0 +1,20 @@
+[package]
+name = "gazer-harper"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Harper lint engine shared by the Gazer desktop and web apps"
+publish = false
+readme = "README.md"
+
+[dependencies]
+gazer-core = { path = "../gazer-core" }
+# Curated dictionary and lint rules. Default features pull the thesaurus and
+# thread-safe caches; neither is required, and both get in the way of wasm32.
+harper-core = { version = "3.2.0", default-features = false }
+
+# Burn's RNG crates refuse wasm32-unknown-unknown unless this backend is on.
+# The deps are target-gated so native builds do not link wasm-bindgen.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom_03 = { package = "getrandom", version = "0.3.4", features = ["wasm_js"] }
+getrandom_04 = { package = "getrandom", version = "0.4.4", features = ["wasm_js"] }
