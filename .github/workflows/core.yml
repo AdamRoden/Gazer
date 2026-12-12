@@ -7,6 +7,8 @@ on:
       - 'gazer-core/**'
       - 'gazer-core-ffi/**'
       - 'gazer-core-wasm/**'
+      - 'gazer-harper/**'
+      - 'gazer-harper-wasm/**'
       - 'shared-tests/**'
       - '.github/workflows/core.yml'
   pull_request:
@@ -14,6 +16,8 @@ on:
       - 'gazer-core/**'
       - 'gazer-core-ffi/**'
       - 'gazer-core-wasm/**'
+      - 'gazer-harper/**'
+      - 'gazer-harper-wasm/**'
       - 'shared-tests/**'
       - '.github/workflows/core.yml'
 
@@ -38,6 +42,8 @@ jobs:
             gazer-core
             gazer-core-ffi
             gazer-core-wasm
+            gazer-harper
+            gazer-harper-wasm
       - name: Format
         run: cargo fmt --check
       - name: Clippy
@@ -59,6 +65,32 @@ jobs:
         run: cargo test
       - name: Build wasm bindings
         working-directory: gazer-core-wasm
+        run: cargo build --target wasm32-unknown-unknown --release
+      - name: Format harper
+        working-directory: gazer-harper
+        run: cargo fmt --check
+      - name: Clippy harper
+        working-directory: gazer-harper
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test harper
+        working-directory: gazer-harper
+        run: cargo test
+      - name: Build harper wasm target
+        working-directory: gazer-harper
+        run: cargo build --target wasm32-unknown-unknown --release
+      - name: Format harper wasm
+        working-directory: gazer-harper-wasm
+        run: cargo fmt --check
+      - name: Clippy harper wasm
+        working-directory: gazer-harper-wasm
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --lib --target wasm32-unknown-unknown -- -D warnings
+      - name: Test harper wasm
+        working-directory: gazer-harper-wasm
+        run: cargo test
+      - name: Build harper wasm bindings
+        working-directory: gazer-harper-wasm
         run: cargo build --target wasm32-unknown-unknown --release
       - name: Format ffi
         working-directory: gazer-core-ffi

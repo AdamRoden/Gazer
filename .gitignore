@@ -33,4 +33,7 @@ gazer.log
 gazer-core/target
 gazer-core-ffi/target
 gazer-core-wasm/target
+gazer-harper/target
+gazer-harper-wasm/target
 gazer-web/js/core/
+gazer-web/js/harper/

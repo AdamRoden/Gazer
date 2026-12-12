@@ -9,7 +9,10 @@ on:
       - gazer-web/**
       - gazer-core/**
       - gazer-core-wasm/**
+      - gazer-harper/**
+      - gazer-harper-wasm/**
       - tools/build-core-wasm.sh
+      - tools/build-harper-wasm.sh
       - .github/workflows/pages.yml
   workflow_dispatch:
 
@@ -46,8 +49,12 @@ jobs:
           workspaces: |
             gazer-core
             gazer-core-wasm
+            gazer-harper
+            gazer-harper-wasm
       - name: Build core wasm
         run: ./tools/build-core-wasm.sh
+      - name: Build harper wasm
+        run: ./tools/build-harper-wasm.sh
       - name: Publish Gazer Web
         run: |
           set -euo pipefail
