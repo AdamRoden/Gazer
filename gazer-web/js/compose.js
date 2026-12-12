@@ -198,7 +198,7 @@
       hit(wordAt, "I'm ", false);
       return out;
     }
-    if ((mark === " " || mark === "'") && wantsCapital(src, wordAt, word, isProper)) {
+    if ((mark === " " || mark === "'" || stuckPunct(mark)) && wantsCapital(src, wordAt, word, isProper)) {
       hit(wordAt, capitalize(word) + mark, false);
     }
     return out;

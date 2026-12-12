@@ -123,6 +123,38 @@
    * Desktop `harperBubbleKey`: `|start:end:firstSuggestion` for each visible lint.
    * The first suggestion is its label (the string the chip shows).
    */
+  /**
+   * Horizontal left offset of the popup inside `.compose-box`.
+   * Centers `cardWidth` on `spanCenter` (both in box coordinates) and clamps
+   * to `[8, boxWidth - cardWidth - 8]`. Unmeasurable input stays at 8.
+   */
+  function popupLeft(spanCenter, cardWidth, boxWidth) {
+    if (!Number.isFinite(spanCenter) || !Number.isFinite(cardWidth) || cardWidth <= 0
+        || !Number.isFinite(boxWidth) || boxWidth <= 0) {
+      return 8;
+    }
+    const hi = boxWidth - cardWidth - 8;
+    if (hi < 8) return 8;
+    return clamp(spanCenter - cardWidth / 2, 8, hi);
+  }
+
+  function placePopup(bar, backdrop) {
+    if (!bar || !bar.style) return;
+    const box = bar.closest ? bar.closest(".compose-box") : null;
+    const mark = backdrop && backdrop.querySelector
+      ? backdrop.querySelector(".harper-underline.is-active")
+      : null;
+    if (!box || typeof box.getBoundingClientRect !== "function" || !mark
+        || typeof mark.getBoundingClientRect !== "function") {
+      bar.style.left = "8px";
+      return;
+    }
+    const boxRect = box.getBoundingClientRect();
+    const span = mark.getBoundingClientRect();
+    const center = (span.left + span.right) / 2 - boxRect.left;
+    bar.style.left = popupLeft(center, bar.offsetWidth, boxRect.width) + "px";
+  }
+
   function bubbleKey(lints) {
     const list = Array.isArray(lints) ? lints : [];
     let key = "";
@@ -208,6 +240,7 @@
       if (wrap && wrap.style) wrap.style.setProperty("--harper-sb", sb + "px");
       backdrop.scrollTop = textarea.scrollTop;
       backdrop.scrollLeft = textarea.scrollLeft;
+      if (!bar.hidden) placePopup(bar, backdrop);
     }
 
     function syncSpellcheck() {
@@ -221,6 +254,7 @@
       backdrop.replaceChildren();
       bar.hidden = true;
       bar.replaceChildren();
+      if (bar.style) bar.style.left = "8px";
       syncScroll();
     }
 
@@ -374,13 +408,15 @@
       const preview = result.preview || {};
       const segments = buildHighlightSegments(snap.phrase, lints);
       backdrop.replaceChildren();
+      const caretNow = Number.isFinite(textarea.selectionStart) ? textarea.selectionStart : snap.phrase.length;
+      const activeIndex = activeLintIndex(lints, caretNow);
       for (let i = 0; i < segments.length; i++) {
         const seg = segments[i];
         if (seg.lintIndex == null) {
           backdrop.appendChild(document.createTextNode(seg.text));
         } else {
           const mark = document.createElement("span");
-          mark.className = "harper-underline";
+          mark.className = seg.lintIndex === activeIndex ? "harper-underline is-active" : "harper-underline";
           mark.textContent = seg.text;
           backdrop.appendChild(mark);
         }
@@ -389,8 +425,7 @@
 
       const key = bubbleKey(lints);
       const dismissed = key !== "" && key === closedKey;
-      const caret = Number.isFinite(textarea.selectionStart) ? textarea.selectionStart : snap.phrase.length;
-      const index = activeLintIndex(lints, caret);
+      const index = activeIndex;
       const active = index >= 0 ? lints[index] : null;
       const suggestions = active ? suggestionList(active).slice(0, 5) : [];
       const showPreview = !dismissed && !!preview.available && Array.isArray(preview.pieces) && preview.pieces.length > 0;
@@ -400,6 +435,7 @@
       if (!showPreview && !showFix && !showIgnore) {
         bar.hidden = true;
         bar.replaceChildren();
+        bar.style.left = "8px";
         return;
       }
 
@@ -470,6 +506,7 @@
         }
         bar.appendChild(chips);
       }
+      placePopup(bar, backdrop);
     }
 
     function noteText() {
@@ -517,6 +554,8 @@
     activeLintIndex: activeLintIndex,
     applySuggestionEdit: applySuggestionEdit,
     bubbleKey: bubbleKey,
+    popupLeft: popupLeft,
+    placePopup: placePopup,
     toWorkerConfig: toWorkerConfig,
     attach: attach
   };

@@ -607,8 +607,8 @@ function lockSources() {
         seen.add(entry.id);
       }
     }
-    if (file === "text-rules.json" && cases.length !== 34) {
-      failures.push("text-rules.json expected 34 cases, got " + cases.length);
+    if (file === "text-rules.json" && cases.length !== 40) {
+      failures.push("text-rules.json expected 40 cases, got " + cases.length);
     }
     // Text rules run through gazer-core wasm, then again with the JS fallback forced.
     const passes = file === "text-rules.json" ? ["wasm", "js"] : [""];

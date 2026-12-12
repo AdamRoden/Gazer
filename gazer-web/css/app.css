@@ -481,7 +481,7 @@ html[data-layout="portrait"] .workspace-header-shell { display: flex !important;
 .num-control-val { font-weight: 600; color: var(--text); min-width: 20px; text-align: center; font-size: 14px; }
 /* Bottom dock grows into the gap under the sound board. The board keeps its
    content height; this wrap takes whatever vertical space is left. */
-.bottom-dock-wrap { position: relative; flex: 1 1 0; min-height: 64px; width: 100%; display: flex; flex-direction: column; min-width: 0; }
+.bottom-dock-wrap { position: relative; flex: 1 1 0; min-height: 64px; width: 100%; display: flex; flex-direction: column; min-width: 0; overflow: visible; }
 .bottom-dock-wrap:has(.compose-strip.has-items),
 .bottom-dock-wrap:has(.compose-strip.has-audio) { min-height: 132px; }
 /* Sound Button Grid Canvas — height fits grid content (JS sets height from rows × row-height). Never flex-grow into empty space under the buttons. Can shrink + scroll if content is taller than the remaining shell. */
@@ -651,7 +651,7 @@ body:not([data-feat-compose-replay="1"]) #compose-replay-btn { display: none !im
 .compose-chip-remove:hover { background: var(--danger-bg); color: var(--danger); }
 .compose-chip-remove .material-symbols-outlined { font-size: 16px; }
 /* Compose row: controls stay on the first line of text. The field stretches and scrolls. */
-.bottom-dock { display: flex; flex-direction: column; gap: var(--gap-md); flex: 1 1 auto; min-height: 0; min-width: 0; }
+.bottom-dock { display: flex; flex-direction: column; gap: var(--gap-md); flex: 1 1 auto; min-height: 0; min-width: 0; overflow: visible; }
 .compose-box { position: relative; flex: 1 1 auto; min-height: 0; width: 100%; display: flex; flex-direction: column; background-color: var(--bg-surface); border: 1px solid var(--border); border-radius: 28px; box-shadow: 0 2px 12px var(--shadow); transition: border-color 0.2s, box-shadow 0.2s; overflow: visible; }
 .compose-box:focus-within { border-color: var(--accent); box-shadow: 0 2px 16px color-mix(in srgb, var(--accent) 22%, transparent); }
 .compose-row {
@@ -725,17 +725,20 @@ body:not([data-feat-compose-replay="1"]) #compose-replay-btn { display: none !im
 .display-backdrop::-webkit-scrollbar { width: 0; height: 0; }
 .compose-input-wrap .display-textarea { position: relative; z-index: 1; width: 100%; min-width: 0; background: transparent; background-color: transparent; }
 .display-backdrop .harper-underline { color: transparent; -webkit-text-fill-color: transparent; text-decoration: underline wavy var(--danger); text-decoration-thickness: 1.5px; text-underline-offset: 0.12em; text-decoration-skip-ink: none; }
-.harper-bar { display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; max-height: 42%; overflow-y: auto; padding: 8px 12px 6px; border-bottom: 1px solid var(--border); }
+.harper-bar { position: absolute; bottom: calc(100% + 8px); left: 8px; z-index: 30; width: min(400px, calc(100% - 16px)); max-height: min(280px, 42vh); overflow-x: hidden; overflow-y: auto; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 16px; background: var(--bg-surface); border: 1px solid var(--border); box-shadow: 0 8px 28px var(--shadow); }
 .harper-bar[hidden] { display: none !important; }
 .harper-preview-label { font-size: 12px; font-weight: 600; color: var(--text-secondary); line-height: 1.3; }
 .harper-preview-sentence { white-space: pre-wrap; word-wrap: break-word; word-break: break-word; font-size: 15px; line-height: 1.35; color: var(--text); }
 .harper-preview-sentence .is-marked { background: color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 3px; }
 .harper-preview-sentence .is-active { font-weight: 700; background: color-mix(in srgb, var(--danger) 45%, transparent); border-radius: 3px; }
-.harper-actions, .harper-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.harper-actions { display: flex; flex-wrap: nowrap; gap: 8px; align-items: stretch; }
+.harper-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .harper-action, .harper-chip { min-height: 44px; padding: 0 14px; border-radius: var(--radius-pill); border: 1px solid var(--border); background: var(--key-bg); color: var(--text); font-size: 15px; font-weight: 600; cursor: pointer; }
+.harper-actions > .harper-action:not(.harper-dismiss) { flex: 1 1 0; min-width: 0; }
+.harper-chip { min-height: 32px; padding: 0 10px; font-size: 13px; font-weight: 600; }
 .harper-action:hover, .harper-chip:hover { background: var(--key-hover); }
 .harper-action:active, .harper-chip:active { background: var(--key-active); }
-.harper-dismiss { width: 44px; min-width: 44px; padding: 0; font-size: 22px; line-height: 1; }
+.harper-dismiss { flex: 0 0 44px; width: 44px; min-width: 44px; padding: 0; font-size: 22px; line-height: 1; }
 /* Replay / Assign live in the tag row (hidden until audio is available) */
 .audio-actions-inline { display: none; align-items: stretch; gap: 3px; flex-shrink: 0; height: var(--sound-row-height, 48px); }
 .audio-actions-inline.active { display: flex; }

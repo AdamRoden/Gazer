@@ -17,7 +17,7 @@ fn text_rules_golden() {
         .get("cases")
         .and_then(Value::as_array)
         .expect("cases array");
-    assert_eq!(cases.len(), 34, "text-rules.json case count");
+    assert_eq!(cases.len(), 40, "text-rules.json case count");
     let mut seen = BTreeSet::new();
     for case in cases {
         let id = case.get("id").and_then(Value::as_str).unwrap_or("");
