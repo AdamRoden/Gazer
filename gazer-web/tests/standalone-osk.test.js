@@ -316,8 +316,8 @@ function bootOsk() {
   assert.strictEqual(box.panel.hidden, false, "stays open when focus is inside .harper-bar");
 
   // Leaving .harper-bar to an outside button hides the OSK too.
-  box.document.activeElement = soundBtn;
-  box.document.dispatch({ type: "focusout", target: harperBtn, relatedTarget: soundBtn });
+  const outsideBtn = box.document.createElement("button");
+  harperBtn.blurTo(outsideBtn);
   await new Promise((r) => setTimeout(r, 0));
   assert.strictEqual(box.panel.hidden, true, "hides when focus leaves .harper-bar to outside element");
 
