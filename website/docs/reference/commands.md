@@ -250,7 +250,7 @@ Patterns — boards generate many concrete names from these:
 | `settings.tracker.auto` / `.mouse` | Tracker pref (restart). |
 | `settings.capture.all` / `.pages` / `.none` | Screen capture. All includes overlays (for documentation). Pages keeps boards and hides look-to, the reticle, and the lens. None hides boards and those overlays. |
 | `settings.vigem.install` / `.refresh` | Download/launch official ViGEmBus setup; re-read bus + client status. |
-| `settings.harper.download` / `.refresh` | Download and unpack the official Windows Harper checker; re-read whether it is linked. Harper is not bundled. |
+| `settings.harper.enabled.toggle` | Grammar checker on Speak. Underlines completed words. Speak still works when this is off. |
 | `settings.mousePickStyle.*.toggle` | Move-to markers (cursor, dot, crosshair). Any subset, including none. The zoom region uses the same set. |
 | `settings.pickWindow.round` / `.square` | Zoom window shape. |
 | `settings.pickCenter.gaze` / `.screen` | Zoom window at gaze or screen center. |

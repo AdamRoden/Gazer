@@ -1,6 +1,7 @@
 #include "assist/HarperLint.h"
 
 #include "assist/HarperCore.h"
+#include "assist/HarperEngineMap.h"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -16,7 +17,7 @@ namespace {
 enum class Group { None, Spelling, Grammar, Capitalization, Punctuation, Style };
 
 // Kind and rule names live in gazer-core (`harper_lint_group`). A name that is
-// not in that table is grammar: harper-ls `code` is the rule name (`The`, `AnA`),
+// not in that table is grammar: Harper's `code` is the rule name (`The`, `AnA`),
 // and dropping unknowns hid those underlines.
 Group lintGroup(const QString& kind)
 {
@@ -231,29 +232,64 @@ HarperEdit harperEditForSuggestion(const QString& display, int spanStart, int sp
     return edit;
 }
 
-QVector<HarperChip> harperChipsForLint(const HarperLint& lint)
+namespace {
+
+QString suggestionDisplay(const HarperEdit& edit)
 {
-    QVector<HarperChip> out;
-    int count = 0;
+    if (edit.start == edit.end) {
+        return QString::fromUtf8("Insert \u201c") + edit.text + QString::fromUtf8("\u201d");
+    }
+    if (edit.text.isEmpty()) {
+        return QStringLiteral("Remove error");
+    }
+    return edit.text;
+}
+
+} // namespace
+
+QVector<HarperEdit> harperEditsForLint(const HarperLint& lint)
+{
+    QVector<HarperEdit> out;
+    if (!lint.edits.isEmpty()) {
+        for (const HarperEdit& edit : lint.edits) {
+            if (edit.label.trimmed().isEmpty()) {
+                continue;
+            }
+            out.push_back(edit);
+            if (out.size() >= 5) {
+                break;
+            }
+        }
+        return out;
+    }
     for (const QString& suggestion : lint.suggestions) {
         if (suggestion.trimmed().isEmpty()) {
             continue;
         }
-        if (count >= 5) {
-            break;
-        }
-        const HarperEdit edit =
-            harperEditForSuggestion(suggestion, lint.span.start, lint.span.end);
+        const HarperEdit edit = harperEditForSuggestion(suggestion, lint.span.start, lint.span.end);
         if (edit.label.isEmpty()) {
             continue;
         }
+        out.push_back(edit);
+        if (out.size() >= 5) {
+            break;
+        }
+    }
+    return out;
+}
+
+QVector<HarperChip> harperChipsForLint(const HarperLint& lint)
+{
+    QVector<HarperChip> out;
+    const QVector<HarperEdit> edits = harperEditsForLint(lint);
+    out.reserve(edits.size());
+    for (const HarperEdit& edit : edits) {
         HarperChip chip;
         chip.label = edit.label;
         chip.replacement = edit.text;
         chip.spanStart = edit.start;
         chip.spanEnd = edit.end;
         out.push_back(chip);
-        ++count;
     }
     return out;
 }
@@ -271,14 +307,14 @@ HarperFixAll harperFixAll(const QString& phrase, const QVector<HarperLint>& lint
     };
     QVector<Edit> edits;
     for (const HarperLint& lint : lints) {
-        if (lint.suggestions.isEmpty() || lint.span.end < lint.span.start) {
+        if (lint.span.end < lint.span.start) {
             continue;
         }
-        const HarperEdit edit = harperEditForSuggestion(lint.suggestions.front(), lint.span.start,
-                                                        lint.span.end);
-        if (edit.label.isEmpty()) {
+        const QVector<HarperEdit> parsed = harperEditsForLint(lint);
+        if (parsed.isEmpty()) {
             continue;
         }
+        const HarperEdit& edit = parsed.front();
         edits.push_back(Edit{edit.start, edit.end, edit.text});
     }
     if (edits.isEmpty()) {
@@ -326,6 +362,34 @@ HarperAutoReplace matchHarperAutoReplace(const QString& phrase, int caret, QStri
 QStringList harperDictionaryLines(const QStringList& words)
 {
     return harper_core::qStrings(core_ffi::harper_dictionary_lines(harper_core::rustStrings(words)));
+}
+
+HarperLint harperLintFromEngine(const QString& phrase, const core_ffi::HarperEngineLint& src)
+{
+    HarperLint lint;
+    lint.rule = core_text::qFromRust(src.rule);
+    lint.kind = core_text::qFromRust(src.kind);
+    lint.message = core_text::qFromRust(src.message);
+    lint.span.start = src.start;
+    lint.span.end = src.end;
+    if (src.start >= 0 && src.end > src.start && src.end <= phrase.size()) {
+        lint.matched = phrase.mid(src.start, src.end - src.start);
+    }
+    lint.edits.reserve(static_cast<qsizetype>(src.suggestions.size()));
+    lint.suggestions.reserve(static_cast<qsizetype>(src.suggestions.size()));
+    for (const core_ffi::HarperSuggestionEdit& sug : src.suggestions) {
+        HarperEdit edit;
+        edit.start = sug.start;
+        edit.end = sug.end;
+        edit.text = core_text::qFromRust(sug.replacement);
+        edit.label = core_text::qFromRust(sug.label);
+        if (edit.label.isEmpty()) {
+            edit.label = edit.text.isEmpty() ? QStringLiteral("Remove") : edit.text;
+        }
+        lint.suggestions.push_back(suggestionDisplay(edit));
+        lint.edits.push_back(std::move(edit));
+    }
+    return lint;
 }
 
 QString canonicalHarperDialect(const QString& raw)

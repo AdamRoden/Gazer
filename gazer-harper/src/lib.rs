@@ -151,11 +151,38 @@ impl HarperEngine {
     /// unfinished token at that caret are dropped, matching desktop.
     #[must_use]
     pub fn lint(&mut self, phrase: &str, caret_utf16: usize, config: &LintConfig) -> LintResult {
+        self.lint_at(phrase, Some(caret_utf16), config)
+    }
+
+    /// Lint `phrase` without hiding the unfinished token.
+    ///
+    /// Desktop lints once this way, then `visibleHarperLints` drops that token
+    /// again when the caret or the category switches change.
+    #[must_use]
+    pub fn lint_all(&mut self, phrase: &str, config: &LintConfig) -> LintResult {
+        self.lint_at(phrase, None, config)
+    }
+
+    fn lint_at(
+        &mut self,
+        phrase: &str,
+        caret_utf16: Option<usize>,
+        config: &LintConfig,
+    ) -> LintResult {
         self.sync(config);
         let filter = filter_of(config);
         let offsets = utf16_offsets(phrase);
-        let caret = i32::try_from(caret_utf16).unwrap_or(i32::MAX);
-        let open = gazer_core::harper_open_token(phrase, caret);
+        let open = match caret_utf16 {
+            Some(caret) => {
+                let caret = i32::try_from(caret).unwrap_or(i32::MAX);
+                gazer_core::harper_open_token(phrase, caret)
+            }
+            None => gazer_core::HarperOpenToken {
+                open: false,
+                start: 0,
+                end: 0,
+            },
+        };
         let ignored: HashSet<&str> = self.ignored.iter().map(String::as_str).collect();
         let doc = Document::new_plain_english(phrase, self.dict.as_ref());
         // `LintGroup::lint` flattens this map and drops the rule name. Walking
@@ -475,6 +502,24 @@ mod tests {
                 .all(|lint| { utf16_slice(phrase, lint.start_utf16, lint.end_utf16) != "zzqxj" }),
             "{:?}",
             hidden.lints
+        );
+    }
+
+    #[test]
+    fn lint_all_keeps_the_open_token() {
+        let mut engine = engine();
+        let bare = "zzqxj";
+        let config = LintConfig::default();
+        let hidden = engine.lint(bare, end_of(bare), &config);
+        assert!(hidden.lints.is_empty(), "{:?}", hidden.lints);
+        let kept = engine.lint_all(bare, &config);
+        assert!(
+            kept.lints.iter().any(|lint| {
+                lint.group == HarperLintGroup::Spelling
+                    && utf16_slice(bare, lint.start_utf16, lint.end_utf16) == "zzqxj"
+            }),
+            "{:?}",
+            kept.lints
         );
     }
 

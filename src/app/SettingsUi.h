@@ -30,7 +30,6 @@ class LookToMaps;
 class MouseDwellMove;
 class PageSession;
 class SpeechSecrets;
-class HarperInstaller;
 class VigemInstaller;
 
 /// Settings boards: live value decoration, numeric editor, color picker, settings commands.
@@ -373,7 +372,6 @@ private:
     SpeechSecrets& m_secrets;
     ElevenClient& m_eleven;
     std::unique_ptr<VigemInstaller> m_vigem;
-    std::unique_ptr<HarperInstaller> m_harperInstall;
     enum class HarperEntry { None, Short, Expansion, Word };
     HarperEntry m_harperEntry = HarperEntry::None;
     QString m_harperDraft;

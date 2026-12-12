@@ -4,8 +4,6 @@
 #include "app/CommandRegistry.h"
 #include "app/SettingsPageBuild.h"
 #include "app/SettingsUiInternal.h"
-#include "assist/HarperDiscovery.h"
-#include "assist/HarperInstaller.h"
 #include "layout/PageDim.h"
 #include "layout/PageEdit.h"
 #include "layout/PageSession.h"
@@ -70,20 +68,6 @@ PageGrid harperListRow(const QString& id, int row, const QString& label, const Q
 
 void SettingsUi::registerHarperCommands()
 {
-    m_commands.registerBuiltin(QStringLiteral("settings.harper.download"), [this](QString*) {
-        if (m_harperInstall) {
-            m_harperInstall->start();
-        }
-        return true;
-    });
-    m_commands.registerBuiltin(QStringLiteral("settings.harper.refresh"), [this](QString*) {
-        m_pages.refreshDecorated();
-        notifyStatus(HarperDiscovery::describeInstall());
-        if (m_compose) {
-            m_compose->syncFromSettings();
-        }
-        return true;
-    });
     m_commands.registerBuiltin(QStringLiteral("settings.harper.replace.add"), [this](QString*) {
         beginHarperReplace();
         return true;
@@ -145,16 +129,6 @@ void SettingsUi::registerHarperCommands()
 
 void SettingsUi::decorateLanguage(PageDocument& doc)
 {
-    PageEdit::forEachCell(doc, [this](PageGrid&, PageCell& c) {
-        if (c.id != QLatin1String("harper_status")) {
-            return;
-        }
-        if (m_harperInstall && m_harperInstall->isBusy() && !m_harperInstall->statusLine().isEmpty()) {
-            c.caption = m_harperInstall->statusLine();
-        } else {
-            c.caption = HarperDiscovery::describeInstall();
-        }
-    });
     const int replaceRows = qMax(1, m_settings.harperReplacements.size());
     const int dictRows = qMax(1, m_settings.harperDictionary.size());
     if (PageGrid* list = PageEdit::findGrid(doc, QStringLiteral("harper_repl"))) {

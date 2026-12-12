@@ -12,18 +12,11 @@
       <Label id="page_title" style="plain" label="Language" caption="Grammar and abbreviations" textStyle="title"/>
       <Button id="tab_done" style="button" label="Close" icon="keyboardHide" textStyle="row" closeAllPages="true"/>
     </Row>
-    <Column id="scroller" rows="4" row="1" gap="12" rowHeights="360,480,280,280" scroll="true">
-      <Card id="sec_harper" rows="4" gap="8" padding="8" rowHeights="48,96,96,96" style="group">
+    <Column id="scroller" rows="4" row="1" gap="12" rowHeights="256,480,280,280" scroll="true">
+      <Card id="sec_harper" rows="3" gap="8" padding="8" rowHeights="48,96,96" style="group">
         <Label id="h_harper" style="plain" label="Harper" textStyle="section"/>
-        <Row id="row_status" columns="2" gap="6" style="row">
-          <Label id="harper_status" style="plain" label="Grammar checker" caption="Not installed. Dwell Download to get the official Harper checker."/>
-          <Row columns="2" gap="6" columnWidths="*,*" style="row">
-            <Button id="harper_refresh" style="button" label="Recheck" icon="restart" command="settings.harper.refresh"/>
-            <Button id="harper_download" style="button" label="Download" icon="download" command="settings.harper.download"/>
-          </Row>
-        </Row>
         <Row id="row_enabled" columns="2" gap="6" style="row">
-          <Label style="plain" label="Checker" caption="Underline completed words on Speak. Speak still works when this is off or Harper is missing."/>
+          <Label style="plain" label="Checker" caption="Underline completed words on Speak."/>
           <Switch id="harper_on" style="button" label="On" bind="settings.harper.enabled.toggle" command="settings.harper.enabled.toggle"/>
         </Row>
         <Row id="row_dialect" columns="2" gap="6" style="row">
