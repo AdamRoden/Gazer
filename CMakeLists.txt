@@ -85,7 +85,9 @@ set_source_files_properties(
 # it (Gazer, GazerSpeechTests, GazerPageTests) waits for that header.
 set_source_files_properties(
     src/assist/HarperLint.cpp
+    src/assist/HarperClient.cpp
     src/assist/ComposeBuffer.cpp
+    tests/HarperLintTest.cpp
     PROPERTIES
         OBJECT_DEPENDS "${GAZER_FFI_CXX_DIR}/include/gazer_core_ffi_cxx/lib.h")
 
@@ -204,9 +206,6 @@ set(GAZER_SOURCES
     src/assist/VolumeBoard.cpp
     src/assist/ComposeBuffer.cpp
     src/assist/HarperLint.cpp
-    src/assist/HarperDiscovery.cpp
-    src/assist/HarperRelease.cpp
-    src/assist/HarperInstaller.cpp
     src/assist/HarperClient.cpp
     src/assist/SpeechSecrets.cpp
     src/assist/ElevenClient.cpp
@@ -732,8 +731,7 @@ add_executable(GazerSpeechTests
     src/assist/ComposeBuffer.cpp
     src/app/ComposeAutoType.cpp
     src/assist/HarperLint.cpp
-    src/assist/HarperDiscovery.cpp
-    src/assist/HarperRelease.cpp
+    src/assist/HarperClient.cpp
     src/assist/VoiceCatalog.cpp
     src/assist/SoundboardStore.cpp
     src/assist/SoundboardWorkspace.cpp

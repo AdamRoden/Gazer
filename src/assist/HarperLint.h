@@ -21,13 +21,23 @@ struct HarperSpan {
     }
 };
 
+struct HarperEdit {
+    int start = 0;
+    int end = 0;
+    QString text;
+    QString label;
+};
+
 struct HarperLint {
     QString rule;
     QString kind;
     HarperSpan span;
     QString message;
     QString matched;
+    /// Display strings. JSON and older callers still use these.
     QStringList suggestions;
+    /// Structured edits from the in-process engine. Empty means derive them from `suggestions`.
+    QVector<HarperEdit> edits;
     int priority = 0;
 };
 
@@ -77,14 +87,11 @@ struct HarperChip {
 
 /// Turn Harper's display string (`Replace with: “the”`, `Insert “,”`, `Remove error`)
 /// into the edit that string describes. A plain string replaces the span as-is.
-struct HarperEdit {
-    int start = 0;
-    int end = 0;
-    QString text;
-    QString label;
-};
-
 [[nodiscard]] HarperEdit harperEditForSuggestion(const QString& display, int spanStart, int spanEnd);
+
+/// Structured edits when the engine supplied them, otherwise the display strings.
+/// At most five. Empty labels are dropped. An empty replacement is a removal.
+[[nodiscard]] QVector<HarperEdit> harperEditsForLint(const HarperLint& lint);
 
 /// Up to five replacements for one lint.
 [[nodiscard]] QVector<HarperChip> harperChipsForLint(const HarperLint& lint);
