@@ -278,7 +278,7 @@ function bootOsk() {
   await new Promise((r) => setTimeout(r, 0));
   assert.strictEqual(box.panel.hidden, true, "hides when focus leaves the compose field");
   assert.ok(!box.panel.classList.contains("osk-open"));
-  assert.ok(!box.document.body.classList.contains("osk-visible"));
+  assert.ok(box.document.body.classList.contains("osk-visible"), "body.osk-visible tracks enabled, not shown");
   assert.strictEqual(box.toggle.checked, true, "settings toggle stays on while auto-hidden");
   assert.strictEqual(box.input.getAttribute("inputmode"), "none", "soft keyboard stays suppressed");
   assert.ok(box.layouts.some((info) => info.oskVisible === false));
@@ -351,7 +351,30 @@ function bootOsk() {
   assert.strictEqual(cold.panel.hidden, true, "enabled OSK stays hidden until the compose field is focused");
   assert.strictEqual(cold.toggle.checked, true);
   assert.strictEqual(cold.input.getAttribute("inputmode"), "none");
+  assert.ok(cold.document.body.classList.contains("osk-visible"), "enabled + unfocused keeps body.osk-visible");
   assert.strictEqual(cold.storage.get("aac_osk_visible"), "1");
+
+  // Focus while enabled re-asserts inputmode=none, hides the system keyboard, and opens the panel.
+  let hides = 0;
+  cold.sandbox.navigator.virtualKeyboard = { hide() { hides++; } };
+  cold.input.removeAttribute("inputmode");
+  cold.input.focus();
+  assert.strictEqual(cold.panel.hidden, false, "focus opens #osk-panel while enabled");
+  assert.ok(cold.panel.classList.contains("osk-open"));
+  assert.strictEqual(cold.input.getAttribute("inputmode"), "none", "focus re-asserts inputmode=none");
+  assert.ok(hides > 0, "focus hides the system virtual keyboard");
+
+  // Disabled: body.osk-visible off and inputmode removed.
+  cold.sandbox.VoiceOsk.setVisible(false);
+  assert.strictEqual(cold.toggle.checked, false);
+  assert.ok(!cold.document.body.classList.contains("osk-visible"), "disabled clears body.osk-visible");
+  assert.strictEqual(cold.input.getAttribute("inputmode"), null, "disabled removes inputmode");
+  cold.input.blurTo(null);
+  await new Promise((r) => setTimeout(r, 0));
+  cold.input.focus();
+  assert.strictEqual(cold.input.getAttribute("inputmode"), null, "focus while disabled does not suppress system keyboard");
+  assert.strictEqual(cold.panel.hidden, true);
+  assert.ok(!cold.document.body.classList.contains("osk-visible"));
 
   console.log("standalone-osk.test.js ok");
 })().catch((err) => {
