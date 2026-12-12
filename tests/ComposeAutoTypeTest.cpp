@@ -29,7 +29,7 @@ void ComposeAutoTypeTest::pullsPunctuationOntoTheWord()
     const AutoTypeEdit comma = planPhraseInsert(QStringLiteral("see hello "), 10, QLatin1Char(','));
     QCOMPARE(comma.text, QStringLiteral(", "));
     QCOMPARE(comma.caret, 11);
-    QVERIFY(!planPhraseInsert(QStringLiteral("hello"), 5, QLatin1Char('.')).apply);
+    QVERIFY(!planPhraseInsert(QStringLiteral("see hello"), 9, QLatin1Char('.')).apply);
 }
 
 void ComposeAutoTypeTest::backspaceRestoresTheSpaceThenDeletesIt()
