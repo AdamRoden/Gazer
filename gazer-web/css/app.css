@@ -99,7 +99,34 @@ body.modal-open { overflow: hidden; }
 
 /* Only in-flow column under body (shell + OSK). Backdrop / modals are position:fixed outside this tree. */
 .app-layout { flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%; max-width: 100%; display: flex; flex-direction: column; overflow: hidden; }
-/* Sidebar + main; bottom edge meets the full-width OSK.
+/*
+ * Home-screen status band. Hidden in browser tabs. Height is the safe-area inset
+ * (at least 28px) with no extra padding, so the title is centered in that band
+ * and .app-shell starts below the iPad status bar.
+ */
+.standalone-titlebar {
+  display: none;
+  flex: 0 0 auto;
+  user-select: none;
+  -webkit-user-select: none;
+  pointer-events: none;
+  width: 100%;
+  height: max(env(safe-area-inset-top, 0px), 28px);
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-main);
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  .standalone-titlebar { display: flex; }
+}
+html.is-standalone .standalone-titlebar { display: flex; }
+/* Sidebar + main; bottom edge meets the full-width OSK. Sits under the title bar.
    Landscape: drawer is display:contents → topics | main.
    Portrait: drawer is a single sliding panel. */
 .app-shell { flex: 1 1 auto; min-height: 0; min-width: 0; width: 100%; max-width: 100%; display: flex; flex-direction: row; align-items: stretch; overflow: hidden; position: relative; }
