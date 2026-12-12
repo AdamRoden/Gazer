@@ -109,6 +109,8 @@
     // DOM References
     const sidebar = $("sidebar");
     const displayInput = $("display-input");
+    /** @type {ReturnType<typeof window.AacHarper.attach>|null} */
+    let Harper = null;
     const soundCanvas = $("sound-canvas");
     const speakBtn = $("speak-btn");
     const audioActionsBar = $("generated-audio-actions");
@@ -395,6 +397,7 @@
       if (window.VoiceOsk && VoiceOsk.isVisible() && typeof VoiceOsk.schedulePredict === "function") {
         try { VoiceOsk.schedulePredict(); } catch (_) {}
       }
+      if (Harper) Harper.noteText();
     }
 
     /**
@@ -426,6 +429,7 @@
       if (window.VoiceOsk && VoiceOsk.isVisible() && typeof VoiceOsk.schedulePredict === "function") {
         try { VoiceOsk.schedulePredict(); } catch (_) {}
       }
+      if (Harper) Harper.noteCaret();
     }
 
     // Ports: late modules close over these; methods call current instances (no rebind).
@@ -637,11 +641,41 @@
         event.preventDefault();
         addWord();
       });
-      if (typeof Lang.subscribe === "function") Lang.subscribe(() => paintLanguageSettings());
+      if (typeof Lang.subscribe === "function") {
+        Lang.subscribe(() => {
+          paintLanguageSettings();
+          if (Harper) Harper.onSettings();
+        });
+      }
       window.addEventListener("storage", (event) => {
-        if (!event.key || event.key.indexOf("aac_harper_") === 0) paintLanguageSettings();
+        if (!event.key || event.key.indexOf("aac_harper_") === 0) {
+          paintLanguageSettings();
+          if (Harper) Harper.onSettings();
+        }
       });
       paintLanguageSettings();
+      if (Harper) Harper.onSettings();
+    }
+
+    function bootHarper() {
+      if (Harper || !window.AacHarper || typeof AacHarper.attach !== "function") return;
+      const backdrop = $("display-backdrop");
+      const bar = $("harper-bar");
+      if (!backdrop || !bar) return;
+      Harper = AacHarper.attach({
+        textarea: displayInput,
+        backdrop: backdrop,
+        bar: bar,
+        getSettings: () => (window.AacLanguage && typeof AacLanguage.getSettings === "function"
+          ? AacLanguage.getSettings()
+          : { enabled: false }),
+        commitText: (text, caret) => setText(text, caret),
+        ignoreWord: (word) => {
+          if (window.AacLanguage && typeof AacLanguage.addDictionaryWord === "function") {
+            AacLanguage.addDictionaryWord(word);
+          }
+        }
+      });
     }
 
     /** Canonical compose typing path: abbreviation, then desktop auto-type, then orthography. */
@@ -1278,6 +1312,7 @@
       Voices.updateApiKeyStatus();
 
       Features.bind();
+      bootHarper();
       bindLanguageSettings();
       ports.refreshOutputDevices();
       if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {

@@ -1,6 +1,6 @@
 # Third-party notices
 
-Gazer is MIT (`LICENSE`). Some pieces below are not.
+The Gazer desktop app is GPL-3.0 (`LICENSE`). The Rust crates and web app are MIT. Some third-party pieces below use other free licenses.
 
 ## harper-core
 
