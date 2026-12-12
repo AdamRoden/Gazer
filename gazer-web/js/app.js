@@ -1,3 +1,19 @@
+/* iPadOS home screen: navigator.standalone is true while display-mode media may be absent. */
+(function markStandaloneHomeScreen() {
+  try {
+    if (typeof document === "undefined" || !document.documentElement) return;
+    const root = document.documentElement;
+    if (!root.classList || typeof root.classList.toggle !== "function") return;
+    const nav = typeof window !== "undefined" && window.navigator;
+    const standaloneNav = !!(nav && nav.standalone);
+    let standaloneMq = false;
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      standaloneMq = !!window.matchMedia("(display-mode: standalone)").matches;
+    }
+    root.classList.toggle("is-standalone", standaloneNav || standaloneMq);
+  } catch (_) {}
+})();
+
     // ==================== STATE & PALETTE CONFIG ====================
     const COLOR_PALETTE = [
       "#a0a0a0", "#cc0000", "#e69138", "#f1c232", "#6aa84f", "#45818e", "#3c78d8", "#3d85c6",

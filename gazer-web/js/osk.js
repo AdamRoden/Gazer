@@ -651,6 +651,12 @@
     }
     root.innerHTML = "";
     root.classList.add("osk-panel");
+    /* Keys, chips, and key gutters must not take focus, or auto-hide flickers/dismisses the panel. */
+    const keepComposeFocus = (e) => {
+      if (e && typeof e.preventDefault === "function") e.preventDefault();
+    };
+    root.addEventListener("pointerdown", keepComposeFocus);
+    root.addEventListener("mousedown", keepComposeFocus);
     const top = el("div", "osk-top-strip");
     predRow = el("div", "osk-pred-row");
     predRow.style.setProperty("--osk-pred-gap", PRED_GAP_PX + "px");
@@ -757,30 +763,58 @@
     }
   }
 
+  /** Compose field itself has focus (not the keyboard chrome). */
+  function isComposeFocused() {
+    const displayInput = opts && opts.displayInput;
+    const active = document.activeElement;
+    if (!displayInput || !active) return false;
+    if (active === displayInput) return true;
+    return !!(displayInput.contains && displayInput.contains(active));
+  }
+
+  /**
+   * Focus that should keep the keyboard open: the compose field, the panel
+   * (keys and prediction chips), or the Harper bar.
+   */
+  function focusKeepsOsk(el) {
+    if (!el) return false;
+    if (isComposeFocused() && (el === document.activeElement)) return true;
+    const displayInput = opts && opts.displayInput;
+    if (displayInput && (el === displayInput || (displayInput.contains && displayInput.contains(el)))) return true;
+    if (root && (el === root || (root.contains && root.contains(el)))) return true;
+    if (typeof el.closest === "function") {
+      if (el.closest("#osk-panel") || el.closest("#harper-bar") || el.closest(".harper-bar")) return true;
+    }
+    return false;
+  }
+
   /**
    * Apply allowed ∧ preference → DOM, soft-KB policy, chrome.
+   * enabled stays on while the panel auto-hides, so the Settings toggle and
+   * inputmode=none stay put. shown also requires compose (or keyboard chrome) focus.
    * Never writes localStorage (preference is only persisted on explicit toggle).
    */
   function applyOskMode() {
     const allowed = oskAllowed();
-    const on = allowed && !!userPrefersOsk;
-    visible = on;
+    const enabled = allowed && !!userPrefersOsk;
+    const shown = enabled && (isComposeFocused() || focusKeepsOsk(document.activeElement));
+    visible = shown;
 
     if (root) {
-      root.hidden = !on;
-      root.classList.toggle("osk-open", on);
+      root.hidden = !shown;
+      root.classList.toggle("osk-open", shown);
     }
     if (document.body) {
-      document.body.classList.toggle("osk-visible", on);
+      document.body.classList.toggle("osk-visible", shown);
       document.body.classList.toggle("osk-unavailable", !allowed);
     }
 
-    syncSettingsToggle(opts && opts.settingsToggle, on, allowed);
+    syncSettingsToggle(opts && opts.settingsToggle, enabled, allowed);
 
     const displayInput = opts && opts.displayInput;
-    applySoftKeyboardPolicy(on, displayInput);
+    applySoftKeyboardPolicy(enabled, displayInput);
 
-    if (on) {
+    if (shown) {
       try {
         if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.hide === "function") {
           navigator.virtualKeyboard.hide();
@@ -795,14 +829,38 @@
     }
 
     if (opts && typeof opts.onLayout === "function") {
-      opts.onLayout({ oskVisible: on });
+      opts.onLayout({ oskVisible: shown });
     }
+  }
+
+  /** After blur, hide only if focus did not land in the compose field or keyboard chrome. */
+  function scheduleOskHideCheck() {
+    const check = () => {
+      if (focusKeepsOsk(document.activeElement)) return;
+      applyOskMode();
+    };
+    if (typeof queueMicrotask === "function") queueMicrotask(check);
+    else setTimeout(check, 0);
+  }
+
+  function onComposeFocusLeft(e) {
+    const displayInput = opts && opts.displayInput;
+    if (!displayInput) return;
+    const from = e && e.target;
+    const leftKeep = !from || focusKeepsOsk(from);
+    if (!leftKeep) return;
+    if (focusKeepsOsk(e.relatedTarget)) return;
+    scheduleOskHideCheck();
   }
 
   /** Public: set user preference and apply (persists when bindCompose supplied lsSet). */
   function setVisible(on) {
     userPrefersOsk = !!on;
     if (opts && typeof opts.persistPref === "function") opts.persistPref(userPrefersOsk);
+    const displayInput = opts && opts.displayInput;
+    if (userPrefersOsk && displayInput && typeof displayInput.focus === "function" && !isComposeFocused()) {
+      try { displayInput.focus(); } catch (_) {}
+    }
     applyOskMode();
   }
 
@@ -905,16 +963,13 @@
     } catch (_) {}
 
     if (displayInput) {
-      // Re-assert soft-KB suppression if iOS tries to surface it while OSK is up.
-      displayInput.addEventListener("focus", () => {
-        if (!isVisible()) return;
-        applySoftKeyboardPolicy(true, displayInput);
-        try {
-          if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.hide === "function") {
-            navigator.virtualKeyboard.hide();
-          }
-        } catch (_) {}
-      });
+      const showForCompose = () => applyOskMode();
+      displayInput.addEventListener("focus", showForCompose);
+      displayInput.addEventListener("focusin", showForCompose);
+      displayInput.addEventListener("blur", onComposeFocusLeft);
+      if (typeof document !== "undefined" && document.addEventListener) {
+        document.addEventListener("focusout", onComposeFocusLeft);
+      }
 
       if (typeof composeInsert === "function") {
         displayInput.addEventListener("beforeinput", (e) => {
