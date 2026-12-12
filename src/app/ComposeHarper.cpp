@@ -547,13 +547,11 @@ void ComposeUi::rebuildHarperBubble()
     QVector<Applied> edits;
     for (int i = 0; i < snap.visible.size(); ++i) {
         const HarperLint& row = snap.visible.at(i);
-        if (row.suggestions.isEmpty()) {
+        const QVector<HarperEdit> parsed = harperEditsForLint(row);
+        if (parsed.isEmpty()) {
             continue;
         }
-        const HarperEdit edit = harperEditForSuggestion(row.suggestions.front(), row.span.start, row.span.end);
-        if (edit.label.isEmpty()) {
-            continue;
-        }
+        const HarperEdit& edit = parsed.front();
         edits.push_back(Applied{edit.start, edit.end, edit.text, i == latest});
     }
     if (edits.isEmpty()) {

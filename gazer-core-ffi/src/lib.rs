@@ -62,6 +62,33 @@ mod ffi {
         Style,
     }
 
+    struct HarperSuggestionEdit {
+        label: String,
+        replacement: String,
+        start: i32,
+        end: i32,
+    }
+
+    struct HarperEngineLint {
+        rule: String,
+        kind: String,
+        group: HarperLintGroup,
+        message: String,
+        start: i32,
+        end: i32,
+        suggestions: Vec<HarperSuggestionEdit>,
+    }
+
+    struct HarperLintConfig {
+        dialect: String,
+        spelling: bool,
+        grammar: bool,
+        capitalization: bool,
+        punctuation: bool,
+        style: bool,
+        ignored_words: Vec<String>,
+    }
+
     extern "Rust" {
         fn tokenize(text: &str) -> Vec<Token>;
         fn pad_insert(text: &str, start: i32, insert: &str) -> String;
@@ -88,6 +115,15 @@ mod ffi {
             rules: Vec<HarperReplacement>,
         ) -> HarperAutoReplace;
         fn harper_lint_group(kind_or_rule: &str) -> HarperLintGroup;
+
+        type HarperEngine;
+        fn new_harper_engine() -> Box<HarperEngine>;
+        fn lint(
+            self: &mut HarperEngine,
+            phrase: &str,
+            caret: i32,
+            config: &HarperLintConfig,
+        ) -> Vec<HarperEngineLint>;
     }
 
     unsafe extern "C++" {
@@ -248,14 +284,100 @@ fn match_harper_auto_replace(
     }
 }
 
-fn harper_lint_group(kind_or_rule: &str) -> ffi::HarperLintGroup {
-    match gazer_core::harper_lint_group(kind_or_rule) {
+/// Opaque wrapper. The curated dictionary stays inside `gazer_harper::HarperEngine`.
+struct HarperEngine {
+    inner: gazer_harper::HarperEngine,
+}
+
+fn new_harper_engine() -> Box<HarperEngine> {
+    Box::new(HarperEngine {
+        inner: gazer_harper::HarperEngine::new(),
+    })
+}
+
+impl HarperEngine {
+    fn lint(
+        &mut self,
+        phrase: &str,
+        caret: i32,
+        config: &ffi::HarperLintConfig,
+    ) -> Vec<ffi::HarperEngineLint> {
+        lint_with(self, phrase, caret, config)
+    }
+}
+
+fn lint_with(
+    engine: &mut HarperEngine,
+    phrase: &str,
+    caret: i32,
+    config: &ffi::HarperLintConfig,
+) -> Vec<ffi::HarperEngineLint> {
+    let config = gazer_harper::LintConfig {
+        dialect: config.dialect.clone(),
+        spelling: config.spelling,
+        grammar: config.grammar,
+        capitalization: config.capitalization,
+        punctuation: config.punctuation,
+        style: config.style,
+        ignored_words: config.ignored_words.clone(),
+    };
+    // `caret < 0` skips the open-token filter. Desktop lints the whole phrase
+    // once and reapplies that filter locally when the caret moves.
+    let result = if caret < 0 {
+        engine.inner.lint_all(phrase, &config)
+    } else {
+        let caret = usize::try_from(caret).unwrap_or(usize::MAX);
+        engine.inner.lint(phrase, caret, &config)
+    };
+    result.lints.into_iter().filter_map(engine_lint).collect()
+}
+
+fn engine_lint(lint: gazer_harper::Lint) -> Option<ffi::HarperEngineLint> {
+    let start = i32::try_from(lint.start_utf16).ok()?;
+    let end = i32::try_from(lint.end_utf16).ok()?;
+    if end <= start {
+        return None;
+    }
+    let suggestions = lint
+        .suggestions
+        .into_iter()
+        .filter_map(|edit| {
+            let start = i32::try_from(edit.start_utf16).ok()?;
+            let end = i32::try_from(edit.end_utf16).ok()?;
+            if end < start {
+                return None;
+            }
+            Some(ffi::HarperSuggestionEdit {
+                label: edit.label,
+                replacement: edit.replacement,
+                start,
+                end,
+            })
+        })
+        .collect();
+    Some(ffi::HarperEngineLint {
+        rule: lint.rule,
+        kind: lint.kind,
+        group: lint_group(lint.group),
+        message: lint.message,
+        start,
+        end,
+        suggestions,
+    })
+}
+
+fn lint_group(group: gazer_core::HarperLintGroup) -> ffi::HarperLintGroup {
+    match group {
         gazer_core::HarperLintGroup::Spelling => ffi::HarperLintGroup::Spelling,
         gazer_core::HarperLintGroup::Grammar => ffi::HarperLintGroup::Grammar,
         gazer_core::HarperLintGroup::Capitalization => ffi::HarperLintGroup::Capitalization,
         gazer_core::HarperLintGroup::Punctuation => ffi::HarperLintGroup::Punctuation,
         gazer_core::HarperLintGroup::Style => ffi::HarperLintGroup::Style,
     }
+}
+
+fn harper_lint_group(kind_or_rule: &str) -> ffi::HarperLintGroup {
+    lint_group(gazer_core::harper_lint_group(kind_or_rule))
 }
 
 fn phrase_miss(caret: i32) -> ffi::PhraseEdit {
@@ -348,5 +470,124 @@ mod tests {
             super::harper_lint_group("The"),
             super::ffi::HarperLintGroup::Grammar
         ));
+    }
+
+    fn config(dialect: &str, ignored: &[&str]) -> super::ffi::HarperLintConfig {
+        super::ffi::HarperLintConfig {
+            dialect: dialect.to_owned(),
+            spelling: true,
+            grammar: true,
+            capitalization: true,
+            punctuation: true,
+            style: true,
+            ignored_words: ignored.iter().map(|word| (*word).to_owned()).collect(),
+        }
+    }
+
+    fn summary(text: &str, lints: &[super::ffi::HarperEngineLint]) -> String {
+        lints
+            .iter()
+            .map(|lint| format!("{}:{}", lint.rule, slice_utf16(text, lint.start, lint.end)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn slice_utf16(text: &str, start: i32, end: i32) -> String {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let start = usize::try_from(start).unwrap_or(0).min(units.len());
+        let end = usize::try_from(end)
+            .unwrap_or(0)
+            .max(start)
+            .min(units.len());
+        String::from_utf16(&units[start..end]).unwrap_or_default()
+    }
+
+    #[test]
+    fn engine_suggests_a_spelling_fix() {
+        let mut engine = super::new_harper_engine();
+        let phrase = "teh.";
+        let lints = engine.lint(phrase, -1, &config("American", &[]));
+        let hit = lints
+            .iter()
+            .find(|lint| slice_utf16(phrase, lint.start, lint.end) == "teh")
+            .unwrap_or_else(|| panic!("missing teh ({})", summary(phrase, &lints)));
+        assert!(matches!(hit.group, super::ffi::HarperLintGroup::Spelling));
+        assert!(!hit.suggestions.is_empty());
+        assert!(hit.suggestions.iter().any(|edit| edit.replacement == "the"));
+        let fix = hit
+            .suggestions
+            .iter()
+            .find(|edit| edit.replacement == "the")
+            .unwrap();
+        assert_eq!(fix.label, "the");
+        assert_eq!((fix.start, fix.end), (hit.start, hit.end));
+    }
+
+    #[test]
+    fn dialect_changes_colour() {
+        let mut engine = super::new_harper_engine();
+        let colour = "Do you like the colour?";
+        let american = engine.lint(colour, -1, &config("American", &[]));
+        assert!(
+            american
+                .iter()
+                .any(|lint| slice_utf16(colour, lint.start, lint.end) == "colour"),
+            "{}",
+            summary(colour, &american)
+        );
+        let british = engine.lint(colour, -1, &config("British", &[]));
+        assert!(
+            british
+                .iter()
+                .all(|lint| slice_utf16(colour, lint.start, lint.end) != "colour"),
+            "{}",
+            summary(colour, &british)
+        );
+
+        let color = "Do you like the color?";
+        let american_color = engine.lint(color, -1, &config("Klingon", &[]));
+        assert!(american_color
+            .iter()
+            .all(|lint| slice_utf16(color, lint.start, lint.end) != "color"));
+        let british_color = engine.lint(color, -1, &config("British", &[]));
+        assert!(british_color
+            .iter()
+            .any(|lint| slice_utf16(color, lint.start, lint.end) == "color"));
+    }
+
+    #[test]
+    fn ignored_words_drop_that_spelling() {
+        let mut engine = super::new_harper_engine();
+        let phrase = "zzqxj.";
+        let plain = engine.lint(phrase, -1, &config("American", &[]));
+        assert!(plain
+            .iter()
+            .any(|lint| slice_utf16(phrase, lint.start, lint.end) == "zzqxj"));
+        let hidden = engine.lint(phrase, -1, &config("American", &["ZZQXJ!"]));
+        assert!(hidden
+            .iter()
+            .all(|lint| slice_utf16(phrase, lint.start, lint.end) != "zzqxj"));
+    }
+
+    #[test]
+    fn negative_caret_keeps_the_open_token() {
+        let mut engine = super::new_harper_engine();
+        let bare = "zzqxj";
+        let caret = i32::try_from(bare.encode_utf16().count()).unwrap();
+        let hidden = engine.lint(bare, caret, &config("American", &[]));
+        assert!(
+            hidden
+                .iter()
+                .all(|lint| slice_utf16(bare, lint.start, lint.end) != "zzqxj"),
+            "{}",
+            summary(bare, &hidden)
+        );
+        let kept = engine.lint(bare, -1, &config("American", &[]));
+        assert!(
+            kept.iter()
+                .any(|lint| slice_utf16(bare, lint.start, lint.end) == "zzqxj"),
+            "{}",
+            summary(bare, &kept)
+        );
     }
 }

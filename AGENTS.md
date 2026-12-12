@@ -67,9 +67,9 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | `tests/` | Qt Test binaries (`GazerPageTests`, `GazerDwellTests`, `GazerSpeechTests`, `GazerPredictTests`) |
 | `gazer-web/` | Browser speech board (MIT). Pages copies an allowlist to `website/site/app/` |
 | `gazer-core/` | Compose and Language Control text rules in Rust (no Qt, MIT). `shared-tests/` must pass in Rust, C++ and JS. |
-| `gazer-core-ffi/` | cxx staticlib over `gazer-core` (MIT). Desktop `ComposeBuffer`, `planPhraseInsert`, and Harper rules call this. |
+| `gazer-core-ffi/` | cxx staticlib over `gazer-core` and `gazer-harper` (MIT). Desktop `ComposeBuffer`, `planPhraseInsert`, Harper rules, and `HarperClient` call this. `HarperEngine::lint` with a caret below zero skips the open-token filter. |
 | `gazer-core-wasm/` | wasm-bindgen bindings over `gazer-core` (MIT). `tools/build-core-wasm.sh` writes gitignored `gazer-web/js/core/`. |
-| `gazer-harper/` | Harper lint engine in Rust (MIT, wraps `harper-core` Apache-2.0). Caches the curated dictionary and rebuilds the merged dictionary only when dialect or ignored words change. |
+| `gazer-harper/` | Harper lint engine in Rust (MIT, wraps `harper-core` Apache-2.0). Caches the curated dictionary and rebuilds the merged dictionary only when dialect or ignored words change. Desktop calls it in-process through `gazer-core-ffi` on a worker thread. `lint_all` keeps the open token. |
 | `gazer-harper-wasm/` | wasm-bindgen bindings over `gazer-harper` (MIT). `tools/build-harper-wasm.sh` writes gitignored `gazer-web/js/harper/`. Not loaded at startup. |
 
 ## Naming traps

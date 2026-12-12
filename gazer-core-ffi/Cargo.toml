@@ -12,5 +12,6 @@ crate-type = ["staticlib"]
 
 [dependencies]
 gazer-core = { path = "../gazer-core" }
+gazer-harper = { path = "../gazer-harper" }
 # Exact pin. Corrosion builds the matching cxxbridge-cmd while generating the C++ side.
 cxx = "=1.0.206"

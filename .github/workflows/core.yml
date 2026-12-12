@@ -100,10 +100,10 @@ jobs:
         env:
           CC: gcc
           CXX: g++
-        run: cargo clippy -- -D warnings
-      - name: Check ffi
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test ffi
         working-directory: gazer-core-ffi
         env:
           CC: gcc
           CXX: g++
-        run: cargo check
+        run: cargo test

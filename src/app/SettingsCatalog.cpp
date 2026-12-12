@@ -105,7 +105,7 @@ constexpr SettingsCatalogEntry kEntries[] = {
     {"composePredictions", "Speak", "Word suggestions",
      "Show next-word chips on the Speak page.", "composePredictions"},
     {"harperEnabled", "Language", "Grammar checker",
-     "Underline completed words when Harper is installed.", "harperEnabled"},
+     "Underline completed words on Speak.", "harperEnabled"},
     {"harperDialect", "Language", "English dialect",
      "American, British, Canadian, Australian, or Indian.", "harperDialect"},
     {"harperSpelling", "Language", "Spelling",

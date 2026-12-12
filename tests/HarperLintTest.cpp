@@ -1,11 +1,9 @@
-#include "assist/HarperDiscovery.h"
+#include "assist/HarperClient.h"
+#include "assist/HarperCore.h"
+#include "assist/HarperEngineMap.h"
 #include "assist/HarperLint.h"
-#include "assist/HarperRelease.h"
 
-#include <QDir>
-#include <QFile>
-#include <QJsonArray>
-#include <QJsonObject>
+#include <QSignalSpy>
 #include <QtTest>
 
 using namespace gazer;
@@ -46,9 +44,10 @@ private slots:
     void autoReplaceLongestClosedToken();
     void autoReplaceDoesNotChain();
     void dictionaryLinesSplitAndDedupe();
-    void releaseJsonPicksCliZip();
-    void missingOverrideDescribesInstall();
-    void cleanup();
+    void engineKeepsRemovalAndInsertion();
+    void embeddedEngineDialectIgnoredAndCaret();
+    void clientLintsSpellingDialectAndIgnoredWords();
+    void clientDropsCancelledAndStaleReplies();
 };
 
 void HarperLintTest::parsesSuggestionsAndSpans()
@@ -300,49 +299,202 @@ void HarperLintTest::dictionaryLinesSplitAndDedupe()
     QCOMPARE(lines, QStringList({QStringLiteral("yes"), QStringLiteral("please"), QStringLiteral("don't")}));
 }
 
-void HarperLintTest::releaseJsonPicksCliZip()
+bool lintMatches(const QVector<HarperLint>& lints, const QString& word)
 {
-    QJsonObject release;
-    QJsonArray assets;
-    auto add = [&](const QString& name) {
-        QJsonObject asset;
-        asset.insert(QStringLiteral("name"), name);
-        asset.insert(QStringLiteral("browser_download_url"),
-                     QStringLiteral("https://example.test/") + name);
-        assets.append(asset);
+    for (const HarperLint& lint : lints) {
+        if (lint.matched == word) {
+            return true;
+        }
+    }
+    return false;
+}
+
+core_ffi::HarperLintConfig engineConfig(const QString& dialect, const QStringList& words)
+{
+    core_ffi::HarperLintConfig config;
+    config.dialect = harper_core::rustString(dialect);
+    config.spelling = true;
+    config.grammar = true;
+    config.capitalization = true;
+    config.punctuation = true;
+    config.style = true;
+    config.ignored_words = harper_core::rustStrings(words);
+    return config;
+}
+
+void HarperLintTest::engineKeepsRemovalAndInsertion()
+{
+    core_ffi::HarperEngineLint src;
+    src.rule = harper_core::rustString(QStringLiteral("Punctuation"));
+    src.kind = harper_core::rustString(QStringLiteral("Punctuation"));
+    src.group = core_ffi::HarperLintGroup::Punctuation;
+    src.message = harper_core::rustString(QStringLiteral("fix"));
+    src.start = 0;
+    src.end = 3;
+    core_ffi::HarperSuggestionEdit remove;
+    remove.label = harper_core::rustString(QStringLiteral("Remove"));
+    remove.replacement = harper_core::rustString(QString());
+    remove.start = 0;
+    remove.end = 3;
+    core_ffi::HarperSuggestionEdit insert;
+    insert.label = harper_core::rustString(QStringLiteral("Insert ,"));
+    insert.replacement = harper_core::rustString(QStringLiteral(","));
+    insert.start = 3;
+    insert.end = 3;
+    src.suggestions.push_back(std::move(remove));
+    src.suggestions.push_back(std::move(insert));
+
+    const HarperLint lint = harperLintFromEngine(QStringLiteral("teh"), src);
+    QCOMPARE(lint.matched, QStringLiteral("teh"));
+    QCOMPARE(lint.edits.size(), 2);
+    QVERIFY(lint.edits.at(0).text.isEmpty());
+    QCOMPARE(lint.edits.at(0).start, 0);
+    QCOMPARE(lint.edits.at(0).end, 3);
+    QCOMPARE(lint.edits.at(1).text, QStringLiteral(","));
+    QCOMPARE(lint.edits.at(1).start, 3);
+    QCOMPARE(lint.edits.at(1).end, 3);
+    const QVector<HarperChip> chips = harperChipsForLint(lint);
+    QCOMPARE(chips.size(), 2);
+    QVERIFY(chips.at(0).replacement.isEmpty());
+    QCOMPARE(chips.at(0).spanEnd, 3);
+    QCOMPARE(chips.at(1).replacement, QStringLiteral(","));
+    QCOMPARE(chips.at(1).spanStart, 3);
+    const HarperFixAll fix = harperFixAll(QStringLiteral("teh"), {lint});
+    QVERIFY(fix.available);
+    QCOMPARE(fix.phrase, QString());
+}
+
+void HarperLintTest::embeddedEngineDialectIgnoredAndCaret()
+{
+    rust::Box<core_ffi::HarperEngine> engine = core_ffi::new_harper_engine();
+    const QString colour = QStringLiteral("Do you like the colour?");
+    const QByteArray colourUtf8 = colour.toUtf8();
+    const rust::Vec<core_ffi::HarperEngineLint> american =
+        engine->lint(core_text::viewUtf8(colourUtf8), -1, engineConfig(QStringLiteral("American"), {}));
+    bool colourHit = false;
+    for (const core_ffi::HarperEngineLint& lint : american) {
+        const HarperLint mapped = harperLintFromEngine(colour, lint);
+        if (mapped.matched != QLatin1String("colour")) {
+            continue;
+        }
+        colourHit = true;
+        const QVector<HarperChip> chips = harperChipsForLint(mapped);
+        QVERIFY(!chips.isEmpty());
+        QCOMPARE(chips.first().replacement, QStringLiteral("color"));
+        QCOMPARE(chips.first().spanStart, mapped.span.start);
+        QCOMPARE(chips.first().spanEnd, mapped.span.end);
+    }
+    QVERIFY(colourHit);
+    const rust::Vec<core_ffi::HarperEngineLint> british =
+        engine->lint(core_text::viewUtf8(colourUtf8), -1, engineConfig(QStringLiteral("British"), {}));
+    for (const core_ffi::HarperEngineLint& lint : british) {
+        QVERIFY(harperLintFromEngine(colour, lint).matched != QLatin1String("colour"));
+    }
+
+    const QString bare = QStringLiteral("zzqxj");
+    const QByteArray bareUtf8 = bare.toUtf8();
+    const rust::Vec<core_ffi::HarperEngineLint> open =
+        engine->lint(core_text::viewUtf8(bareUtf8), int(bare.size()),
+                     engineConfig(QStringLiteral("American"), {}));
+    bool openHit = false;
+    for (const core_ffi::HarperEngineLint& lint : open) {
+        if (harperLintFromEngine(bare, lint).matched == bare) {
+            openHit = true;
+        }
+    }
+    QVERIFY(!openHit);
+    const rust::Vec<core_ffi::HarperEngineLint> all =
+        engine->lint(core_text::viewUtf8(bareUtf8), -1, engineConfig(QStringLiteral("American"), {}));
+    bool kept = false;
+    for (const core_ffi::HarperEngineLint& lint : all) {
+        if (harperLintFromEngine(bare, lint).matched == bare) {
+            kept = true;
+        }
+    }
+    QVERIFY(kept);
+
+    const QString word = QStringLiteral("zzqxj.");
+    const QByteArray wordUtf8 = word.toUtf8();
+    const rust::Vec<core_ffi::HarperEngineLint> ignored = engine->lint(
+        core_text::viewUtf8(wordUtf8), -1, engineConfig(QStringLiteral("American"), {QStringLiteral("ZZQXJ")}));
+    for (const core_ffi::HarperEngineLint& lint : ignored) {
+        QVERIFY(harperLintFromEngine(word, lint).matched != QLatin1String("zzqxj"));
+    }
+}
+
+void HarperLintTest::clientLintsSpellingDialectAndIgnoredWords()
+{
+    HarperClient client;
+    QSignalSpy spy(&client, &HarperClient::ready);
+    auto ask = [&](const QString& phrase, const QString& dialect, const QStringList& words) {
+        const int before = spy.count();
+        HarperRequest req;
+        req.phrase = phrase;
+        req.dialect = dialect;
+        req.words = words;
+        client.request(req);
+        return spy.wait(60000) && spy.count() == before + 1 && client.resultPhrase() == phrase;
     };
-    add(QStringLiteral("harper-ls-x86_64-pc-windows-msvc.zip"));
-    add(QStringLiteral("harper-cli-x86_64-pc-windows-msvc.zip"));
-    release.insert(QStringLiteral("assets"), assets);
-    QString err;
-    const QString url =
-        harperCliZipUrlFromReleaseJson(QJsonDocument(release).toJson(QJsonDocument::Compact), &err);
-    QVERIFY(err.isEmpty());
-    QVERIFY(url.endsWith(QStringLiteral("harper-ls-x86_64-pc-windows-msvc.zip")));
-    QVERIFY(harperCliZipUrlFromReleaseJson(QByteArrayLiteral("{}"), &err).isEmpty());
-    QVERIFY(!err.isEmpty());
+
+    QVERIFY(ask(QStringLiteral("teh."), QStringLiteral("American"), {}));
+    QVERIFY(lintMatches(client.resultLints(), QStringLiteral("teh")));
+    bool suggested = false;
+    for (const HarperLint& lint : client.resultLints()) {
+        if (lint.matched != QLatin1String("teh")) {
+            continue;
+        }
+        for (const HarperChip& chip : harperChipsForLint(lint)) {
+            if (chip.replacement == QLatin1String("the")) {
+                suggested = true;
+                QCOMPARE(chip.spanStart, lint.span.start);
+                QCOMPARE(chip.spanEnd, lint.span.end);
+            }
+        }
+    }
+    QVERIFY(suggested);
+
+    const QString colour = QStringLiteral("Do you like the colour?");
+    QVERIFY(ask(colour, QStringLiteral("American"), {}));
+    QVERIFY(lintMatches(client.resultLints(), QStringLiteral("colour")));
+    QVERIFY(ask(colour, QStringLiteral("British"), {}));
+    QVERIFY(!lintMatches(client.resultLints(), QStringLiteral("colour")));
+
+    QVERIFY(ask(QStringLiteral("zzqxj."), QStringLiteral("American"), {QStringLiteral("zzqxj")}));
+    QVERIFY(!lintMatches(client.resultLints(), QStringLiteral("zzqxj")));
+
+    const QString bare = QStringLiteral("zzqxj");
+    QVERIFY(ask(bare, QStringLiteral("American"), {}));
+    QVERIFY(lintMatches(client.resultLints(), bare));
+    QCOMPARE(visibleHarperLints(client.resultLints(), bare, bare.size(), {}, {}).size(), 0);
 }
 
-void HarperLintTest::missingOverrideDescribesInstall()
+void HarperLintTest::clientDropsCancelledAndStaleReplies()
 {
-    HarperDiscovery::setExeOverride(QString());
-    QVERIFY(HarperDiscovery::findExe().isEmpty());
-    QCOMPARE(HarperDiscovery::describeInstall(),
-             QStringLiteral("Not installed. Dwell Download to get the official Harper checker."));
-    const QString path = QDir::temp().filePath(QStringLiteral("gazer-harper-test.exe"));
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write("x");
-    file.close();
-    HarperDiscovery::setExeOverride(path);
-    QCOMPARE(HarperDiscovery::findExe(), QDir::cleanPath(path));
-    QVERIFY(HarperDiscovery::describeInstall().startsWith(QStringLiteral("Ready")));
-    QFile::remove(path);
-}
+    HarperClient client;
+    QSignalSpy spy(&client, &HarperClient::ready);
+    HarperRequest first;
+    first.phrase = QStringLiteral("teh.");
+    first.dialect = QStringLiteral("American");
+    client.request(first);
+    client.cancel();
+    QTest::qWait(700);
+    QCOMPARE(spy.count(), 0);
+    QCOMPARE(client.resultPhrase(), QString());
 
-void HarperLintTest::cleanup()
-{
-    HarperDiscovery::setExeOverride(std::nullopt);
+    client.request(first);
+    QVERIFY(spy.wait(60000));
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(client.resultPhrase(), first.phrase);
+
+    HarperRequest dropped;
+    dropped.phrase = QStringLiteral("helo world.");
+    dropped.dialect = QStringLiteral("American");
+    client.request(dropped);
+    QTest::qWait(200);
+    client.request(first);
+    QVERIFY(spy.wait(60000));
+    QCOMPARE(spy.count(), 2);
+    QCOMPARE(client.resultPhrase(), first.phrase);
 }
 
 QObject* createHarperLintTest()
