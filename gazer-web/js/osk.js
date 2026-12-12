@@ -805,7 +805,7 @@
       root.classList.toggle("osk-open", shown);
     }
     if (document.body) {
-      document.body.classList.toggle("osk-visible", shown);
+      document.body.classList.toggle("osk-visible", enabled);
       document.body.classList.toggle("osk-unavailable", !allowed);
     }
 
@@ -964,7 +964,17 @@
 
     if (displayInput) {
       const showForCompose = () => applyOskMode();
-      displayInput.addEventListener("focus", showForCompose);
+      // Re-assert soft-KB suppression if iOS tries to surface it while OSK is enabled.
+      displayInput.addEventListener("focus", () => {
+        applyOskMode();
+        if (!(oskAllowed() && !!userPrefersOsk)) return;
+        applySoftKeyboardPolicy(true, displayInput);
+        try {
+          if (navigator.virtualKeyboard && typeof navigator.virtualKeyboard.hide === "function") {
+            navigator.virtualKeyboard.hide();
+          }
+        } catch (_) {}
+      });
       displayInput.addEventListener("focusin", showForCompose);
       displayInput.addEventListener("blur", onComposeFocusLeft);
       if (typeof document !== "undefined" && document.addEventListener) {
