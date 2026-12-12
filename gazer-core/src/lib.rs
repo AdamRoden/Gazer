@@ -245,7 +245,9 @@ pub fn plan_phrase_insert(
     if ch == ' ' && is_im(word) {
         return hit(word_at, caret, encode("I'm "), false);
     }
-    if (ch == ' ' || ch == '\'') && wants_capital(&units, word_at, word, is_proper) {
+    if (ch == ' ' || ch == '\'' || stuck_punct(ch))
+        && wants_capital(&units, word_at, word, is_proper)
+    {
         return hit(word_at, caret, append_char(capitalize(word), ch), false);
     }
     AutoTypeEdit::miss(caret)
@@ -653,5 +655,30 @@ mod tests {
         assert!(edit.apply);
         assert_eq!(edit.text, "john");
         assert!(!edit.punct_undo);
+    }
+
+    fn undo_backspace(text: &str) -> String {
+        let caret = i32::try_from(text.encode_utf16().count()).unwrap();
+        let edit = plan_phrase_backspace(text, caret, false, &is_proper_name);
+        assert!(edit.apply, "{text:?}");
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut next = Vec::new();
+        next.extend_from_slice(&units[..edit.start as usize]);
+        next.extend(edit.text.encode_utf16());
+        next.extend_from_slice(&units[edit.end as usize..]);
+        String::from_utf16(&next).unwrap()
+    }
+
+    #[test]
+    fn proper_name_punct_and_backspace() {
+        assert_eq!(apply_insert("hello adam", '.'), "hello Adam.");
+        assert_eq!(apply_insert("see monday", ','), "see Monday,");
+        assert_eq!(apply_insert("hello i", '?'), "hello I?");
+        assert_eq!(apply_insert("hello", '.'), "Hello.");
+        let plain = plan_phrase_insert("see hello", 9, '.', &is_proper_name);
+        assert!(!plain.apply);
+        assert_eq!(undo_backspace("hello Adam."), "hello adam");
+        assert_eq!(undo_backspace("see Monday,"), "see monday");
+        assert_eq!(undo_backspace("hello I?"), "hello i");
     }
 }

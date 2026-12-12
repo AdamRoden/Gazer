@@ -243,8 +243,9 @@
         "ch": ".",
         "proper": []
       },
+      "note": "A sentence-start word closed with punctuation is capitalized, same as a closing space.",
       "expect": {
-        "text": "hello.",
+        "text": "Hello.",
         "caret": 6
       }
     },
@@ -502,6 +503,92 @@
       "expect": {
         "text": "to london",
         "caret": 9
+      }
+    },
+    {
+      "id": "phrase-proper-period-direct",
+      "op": "phraseInsert",
+      "input": {
+        "text": "hello adam",
+        "caret": 10,
+        "ch": ".",
+        "proper": ["adam"]
+      },
+      "note": "Punctuation typed against a lexicon name capitalizes it and keeps the mark.",
+      "expect": {
+        "text": "hello Adam.",
+        "caret": 11
+      }
+    },
+    {
+      "id": "phrase-proper-comma-direct",
+      "op": "phraseInsert",
+      "input": {
+        "text": "see monday",
+        "caret": 10,
+        "ch": ",",
+        "proper": ["monday"]
+      },
+      "expect": {
+        "text": "see Monday,",
+        "caret": 11
+      }
+    },
+    {
+      "id": "phrase-i-question-direct",
+      "op": "phraseInsert",
+      "input": {
+        "text": "hello i",
+        "caret": 7,
+        "ch": "?",
+        "proper": []
+      },
+      "expect": {
+        "text": "hello I?",
+        "caret": 8
+      }
+    },
+    {
+      "id": "phrase-backspace-undoes-proper-period",
+      "op": "phraseBackspace",
+      "input": {
+        "text": "hello Adam.",
+        "caret": 11,
+        "punctUndo": false,
+        "proper": ["adam"]
+      },
+      "note": "Immediate backspace drops the mark and the capital it added.",
+      "expect": {
+        "text": "hello adam",
+        "caret": 10
+      }
+    },
+    {
+      "id": "phrase-backspace-undoes-proper-comma",
+      "op": "phraseBackspace",
+      "input": {
+        "text": "see Monday,",
+        "caret": 11,
+        "punctUndo": false,
+        "proper": ["monday"]
+      },
+      "expect": {
+        "text": "see monday",
+        "caret": 10
+      }
+    },
+    {
+      "id": "phrase-backspace-undoes-i-question",
+      "op": "phraseBackspace",
+      "input": {
+        "text": "hello I?",
+        "caret": 8,
+        "punctUndo": false,
+        "proper": []
+      },
+      "expect": {
+        "text": "hello i",
+        "caret": 7
       }
     }
   ]
