@@ -881,9 +881,13 @@
       </div>
       <div id="button-assign-group" hidden>
         <div class="sidebar-setting-group">
-          <label for="button-voice-input">Voice</label>
-          <div class="button-assign-row">
-            <input type="text" id="button-voice-input" class="modal-input" placeholder="None" autocomplete="off" spellcheck="false" aria-label="Voice id">
+          <label id="button-voice-label">Voice</label>
+          <div class="button-assign-row" id="button-voice-row">
+            <span id="button-voice-val" class="button-action-val">None</span>
+            <input type="hidden" id="button-voice-input" value="">
+            <button type="button" class="icon-studio-inline-btn" id="button-voice-edit" title="Choose voice" aria-label="Choose voice">
+              <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+            </button>
             <button class="modal-btn secondary" id="button-voice-none" type="button">None</button>
           </div>
         </div>

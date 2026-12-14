@@ -650,22 +650,20 @@
       global.VoicePredict && typeof VoicePredict.openPrefix === "function"
         ? VoicePredict.openPrefix(text, pos)
         : "";
-    if (!prefixWord || chips.length >= 5) {
-      spellFor = "";
-      spellHits = [];
-    } else if (prefixWord !== spellFor) {
+    if (prefixWord && chips.length < 5 && prefixWord !== spellFor &&
+        global.AacHarper && typeof AacHarper.spellWord === "function") {
       spellFor = prefixWord;
       spellHits = [];
-      if (global.AacHarper && typeof AacHarper.spellWord === "function") {
-        AacHarper.spellWord(prefixWord, (words) => {
-          if (spellFor !== prefixWord) return;
-          spellHits = Array.isArray(words) ? words : [];
-          refresh();
-        });
-      }
+      AacHarper.spellWord(prefixWord, (words) => {
+        if (spellFor !== prefixWord) return;
+        spellHits = Array.isArray(words) ? words : [];
+        refresh();
+      });
+    } else if (!prefixWord || prefixWord !== spellFor) {
+      spellFor = prefixWord;
+      spellHits = [];
     }
-    if (spellFor === prefixWord && spellHits.length && chips.length < 5 &&
-        global.VoicePredict && typeof VoicePredict.mergeSpelling === "function") {
+    if (global.VoicePredict && typeof VoicePredict.mergeSpelling === "function") {
       const labels = chips.map((chip) => chipLabel(chip));
       const merged = VoicePredict.mergeSpelling(labels, spellHits, 9);
       chips = merged.map((word) => ({ text: word, action: "append" }));

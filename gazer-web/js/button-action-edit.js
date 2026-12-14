@@ -131,6 +131,7 @@
       if (voice) voice.value = action.voiceId || "";
       if (style) style.value = action.style || "";
       if (tag) tag.value = action.tag || "";
+      paintVoice();
       const file = ctx.$("button-audio-file");
       if (file) file.value = "";
       syncFields();
@@ -195,9 +196,32 @@
       ctx.modalCommand = COMMANDS[next][0];
       syncFields();
     });
+    function paintVoice() {
+      const input = ctx.$("button-voice-input");
+      const val = ctx.$("button-voice-val");
+      if (!val) return;
+      const id = ctx.trim(input?.value || "");
+      if (!id) {
+        val.textContent = "None";
+        return;
+      }
+      const named = typeof ctx.voiceLabel === "function" ? ctx.trim(ctx.voiceLabel(id) || "") : "";
+      val.textContent = named || id;
+    }
+
+    ctx.$("button-voice-edit")?.addEventListener("click", () => {
+      if (typeof ctx.pickVoice !== "function") return;
+      const current = ctx.trim(ctx.$("button-voice-input")?.value || "");
+      ctx.pickVoice(current, (id) => {
+        const input = ctx.$("button-voice-input");
+        if (input) input.value = ctx.trim(id || "");
+        paintVoice();
+      });
+    });
     ctx.$("button-voice-none")?.addEventListener("click", () => {
       const input = ctx.$("button-voice-input");
       if (input) input.value = "";
+      paintVoice();
     });
     ctx.$("button-style-none")?.addEventListener("click", () => {
       const input = ctx.$("button-style-input");

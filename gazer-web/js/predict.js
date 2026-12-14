@@ -736,31 +736,56 @@
     return rustChips(text, caretPos);
   }
 
+  const SPELL_BELOW = 5;
+
   function openPrefix(text, caretPos) {
     const api = rustApi();
-    if (!api || typeof api.openPrefix !== "function") return "";
-    try {
-      return String(api.openPrefix(String(text || ""), caretPos | 0) || "");
-    } catch (_) {
-      return "";
+    if (api && typeof api.openPrefix === "function") {
+      try {
+        return String(api.openPrefix(String(text || ""), caretPos | 0) || "");
+      } catch (_) {
+        /* local splitter below */
+      }
     }
+    if (!ready) init();
+    return parseContext(text, caretPos).activePrefix || "";
+  }
+
+  function mergeSpellingLocal(words, spelling, limit) {
+    const cap = limit | 0;
+    const out = (words || []).map((word) => String(word || "")).filter(Boolean);
+    if (cap >= 0 && out.length > cap) out.length = cap;
+    if (out.length >= SPELL_BELOW || out.length >= cap) return out;
+    const seen = new Set(out.map((word) => word.toLowerCase()));
+    const extra = spelling || [];
+    for (let i = 0; i < extra.length; i++) {
+      const word = String(extra[i] || "").trim();
+      const key = word.toLowerCase();
+      if (!word || seen.has(key)) continue;
+      seen.add(key);
+      out.push(word);
+      if (out.length >= cap) break;
+    }
+    return out;
   }
 
   function mergeSpelling(words, spelling, limit) {
     const api = rustApi();
-    if (!api || typeof api.mergeSpelling !== "function") return words || [];
-    try {
-      const merged = api.mergeSpelling(words || [], spelling || [], limit | 0);
-      const out = [];
-      const n = (merged && merged.length) || 0;
-      for (let i = 0; i < n; i++) {
-        const label = String(merged[i] || "");
-        if (label) out.push(label);
+    if (api && typeof api.mergeSpelling === "function") {
+      try {
+        const merged = api.mergeSpelling(words || [], spelling || [], limit | 0);
+        const out = [];
+        const n = (merged && merged.length) || 0;
+        for (let i = 0; i < n; i++) {
+          const label = String(merged[i] || "");
+          if (label) out.push(label);
+        }
+        return out;
+      } catch (_) {
+        /* local merge below */
       }
-      return out;
-    } catch (_) {
-      return words || [];
     }
+    return mergeSpellingLocal(words, spelling, limit);
   }
 
   function suggest(text, caretPos) {

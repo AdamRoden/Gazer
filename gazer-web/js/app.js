@@ -1046,6 +1046,8 @@
         if (Voices.isElevenModelSelected && Voices.isElevenModelSelected()) Voices.setElevenVoiceId(id);
         else if (Voices.setBrowserVoiceIndex) Voices.setBrowserVoiceIndex(id);
       },
+      pickVoice: (currentId, onPick) => Voices?.pickVoice?.(currentId, onPick),
+      voiceLabel: (id) => (Voices && typeof Voices.voiceLabel === "function" ? Voices.voiceLabel(id) : ""),
       assignStyle: (name) => Voices && Voices.applyVoiceStyle && Voices.applyVoiceStyle(name),
       assignTag: (name) => ComposeDisplay && ComposeDisplay.insertBracketTag && ComposeDisplay.insertBracketTag(name),
       runButtonCommand: (id) => runBoardCommand(id),

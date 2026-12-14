@@ -520,6 +520,9 @@ function defaultLoadKeys(storageKey) {
       return !!$("voices-panel")?.classList.contains("open");
     }
 
+    /** Set while the button editor is choosing a voice. Does not change the standing voice. */
+    let voicePick = null;
+
     const DEFAULT_VOICE_MODEL = "browser_tts";
 
     /** Switch off Eleven models when key is missing or rejected by the API. */
@@ -788,12 +791,102 @@ function defaultLoadKeys(storageKey) {
       }
     }
 
-    function closeVoicesPanel(opts) {
+    function liftPickPanel(panel) {
+      if (!panel || panel.dataset.pickLifted === "1") {
+        panel?.classList.add("voices-panel--pick");
+        return;
+      }
+      if (!document.body || typeof document.body.appendChild !== "function") return;
+      panel.dataset.pickLifted = "1";
+      panel._pickHome = panel.parentElement;
+      panel._pickNext = panel.nextSibling;
+      document.body.appendChild(panel);
+      panel.classList.add("voices-panel--pick");
+    }
+
+    function unmountPickPanel() {
       const panel = $("voices-panel");
-      if (!panel || !panel.classList.contains("open")) return;
-      panel.classList.remove("open");
-      panel.setAttribute("aria-hidden", "true");
-      if (opts && opts.focus === false) return;
+      if (!panel || panel.dataset.pickLifted !== "1") return;
+      panel.classList.remove("voices-panel--pick");
+      delete panel.dataset.pickLifted;
+      const home = panel._pickHome;
+      const next = panel._pickNext;
+      panel._pickHome = null;
+      panel._pickNext = null;
+      if (!home || typeof home.appendChild !== "function") return;
+      if (next && next.parentNode === home && typeof home.insertBefore === "function") {
+        home.insertBefore(panel, next);
+      } else {
+        home.appendChild(panel);
+      }
+    }
+
+    function acceptVoicePick(id) {
+      const pick = voicePick;
+      closeVoicesPanel({ focus: false });
+      const chosen = String(id || "").trim();
+      if (pick && typeof pick.onPick === "function") pick.onPick(chosen);
+    }
+
+    let modelSelectLocked = false;
+
+    function lockModelSelect(locked) {
+      if (!modelSelect) return;
+      if (locked) {
+        if (modelSelectLocked) return;
+        modelSelectLocked = true;
+        modelSelect.disabled = true;
+        return;
+      }
+      if (!modelSelectLocked) return;
+      modelSelectLocked = false;
+      modelSelect.disabled = false;
+    }
+
+    /** Open the voice catalog over the button editor. onPick receives the id. */
+    function pickVoice(currentId, onPick) {
+      const panel = $("voices-panel");
+      if (!panel || typeof onPick !== "function") return false;
+      if (!document.body || typeof document.body.appendChild !== "function") return false;
+      voicePick = { id: String(currentId || "").trim(), onPick };
+      lockModelSelect(true);
+      liftPickPanel(panel);
+      applyVoiceModelList(currentVoiceGroup(), { resetSearch: true });
+      panel.classList.add("open");
+      panel.setAttribute("aria-hidden", "false");
+      return true;
+    }
+
+    function voiceLabel(id) {
+      const raw = String(id || "").trim();
+      if (!raw) return "";
+      const cached = (elevenVoicesCache || []).find((v) => String(v.voice_id) === raw);
+      if (cached && cached.name) return String(cached.name);
+      const voices = (typeof window !== "undefined" && window.speechSynthesis)
+        ? window.speechSynthesis.getVoices()
+        : [];
+      const idx = Number(raw);
+      if (Number.isInteger(idx) && idx >= 0 && voices[idx] && voices[idx].name) {
+        return String(voices[idx].name);
+      }
+      return raw;
+    }
+
+    function closeVoicesPanel(opts) {
+      const pick = voicePick;
+      voicePick = null;
+      const panel = $("voices-panel");
+      const open = !!(panel && panel.classList.contains("open"));
+      if (open) {
+        panel.classList.remove("open");
+        panel.setAttribute("aria-hidden", "true");
+      }
+      if (pick) {
+        lockModelSelect(false);
+        unmountPickPanel();
+      }
+      if (!open) return;
+      if (pick || (opts && opts.focus === false)) return;
       const voiceForm = $("voice-form");
       if (voiceForm && !voiceForm.hidden) {
         try { voiceForm.focus({ preventScroll: true }); } catch (_) { voiceForm.focus(); }
@@ -959,6 +1052,25 @@ function defaultLoadKeys(storageKey) {
         }
       }
     };
+
+    function routeVoicePick(provider) {
+      const toRow = provider.toRow;
+      const onSelect = provider.onSelect;
+      provider.toRow = (voice, index) => {
+        const row = toRow(voice, index);
+        if (voicePick) row.selected = String(voicePick.id) === String(row.id);
+        return row;
+      };
+      provider.onSelect = (item) => {
+        if (voicePick) {
+          acceptVoicePick(String(item && item.id != null ? item.id : ""));
+          return;
+        }
+        onSelect(item);
+      };
+    }
+    routeVoicePick(providers.browser);
+    routeVoicePick(providers.eleven);
 
     async function renderProviderCatalog(group) {
       const mode = group || currentVoiceGroup();
@@ -1152,6 +1264,16 @@ function defaultLoadKeys(storageKey) {
       notifyVoiceContextChanged();
     }
 
+    if (typeof document !== "undefined" && document.addEventListener) {
+      document.addEventListener("keydown", (event) => {
+        if (!voicePick || !event || event.key !== "Escape") return;
+        event.preventDefault();
+        if (typeof event.stopPropagation === "function") event.stopPropagation();
+        if (typeof event.stopImmediatePropagation === "function") event.stopImmediatePropagation();
+        closeVoicesPanel({ focus: false });
+      }, true);
+    }
+
     function setModel(id) {
       const mid = persistModel(id);
       if (modelSelect) {
@@ -1180,6 +1302,8 @@ function defaultLoadKeys(storageKey) {
       isVoicesPanelOpen,
       openVoicesPanel,
       closeVoicesPanel,
+      pickVoice,
+      voiceLabel,
       hasElevenApiKey,
       getBrowserVoiceIndex: () => browserVoiceIndex,
       getElevenVoiceId: () => elevenVoiceId,
