@@ -1,0 +1,94 @@
+diff --git a/cmake/Corrosion.cmake b/cmake/Corrosion.cmake
+index d9c8656..ee06b2f 100644
+--- a/cmake/Corrosion.cmake
++++ b/cmake/Corrosion.cmake
+@@ -816,8 +816,43 @@ function(_add_cargo_build out_cargo_build_out_dir)
+ 
+     message(DEBUG "TARGET ${target_name} produces byproducts ${byproducts}")
+ 
+-    add_custom_target(
+-        _cargo-build_${target_name}
++    # Ninja treats a custom target with no output file as dirty on every build,
++    # so cargo rustc ran even when sources were unchanged. A stamp that depends
++    # on the crate and its path dependencies makes that edge incremental.
++    set(_corrosion_stamp "${CMAKE_CURRENT_BINARY_DIR}/corrosion_stamps/cargo-build_${target_name}.stamp")
++    set(_corrosion_inputs "${path_to_toml}")
++    set(_corrosion_manifests "${path_to_toml}")
++    set(_corrosion_manifest_seen "${path_to_toml}")
++    while(_corrosion_manifests)
++        list(POP_FRONT _corrosion_manifests _corrosion_manifest)
++        get_filename_component(_corrosion_manifest_dir "${_corrosion_manifest}" DIRECTORY)
++        if(EXISTS "${_corrosion_manifest_dir}/Cargo.lock")
++            list(APPEND _corrosion_inputs "${_corrosion_manifest_dir}/Cargo.lock")
++        endif()
++        if(EXISTS "${_corrosion_manifest_dir}/.cargo/config.toml")
++            list(APPEND _corrosion_inputs "${_corrosion_manifest_dir}/.cargo/config.toml")
++        endif()
++        if(EXISTS "${_corrosion_manifest_dir}/build.rs")
++            list(APPEND _corrosion_inputs "${_corrosion_manifest_dir}/build.rs")
++        endif()
++        file(GLOB_RECURSE _corrosion_rs "${_corrosion_manifest_dir}/src/*.rs")
++        list(APPEND _corrosion_inputs ${_corrosion_rs})
++        file(READ "${_corrosion_manifest}" _corrosion_manifest_text)
++        string(REGEX MATCHALL "path[ \t]*=[ \t]*\"[^\"]+\"" _corrosion_path_deps "${_corrosion_manifest_text}")
++        foreach(_corrosion_path_dep IN LISTS _corrosion_path_deps)
++            string(REGEX REPLACE "path[ \t]*=[ \t]*\"([^\"]+)\"" "\\1" _corrosion_rel "${_corrosion_path_dep}")
++            get_filename_component(_corrosion_dep_dir "${_corrosion_rel}" ABSOLUTE BASE_DIR "${_corrosion_manifest_dir}")
++            set(_corrosion_dep_manifest "${_corrosion_dep_dir}/Cargo.toml")
++            if(EXISTS "${_corrosion_dep_manifest}" AND NOT "${_corrosion_dep_manifest}" IN_LIST _corrosion_manifest_seen)
++                list(APPEND _corrosion_manifests "${_corrosion_dep_manifest}")
++                list(APPEND _corrosion_manifest_seen "${_corrosion_dep_manifest}")
++                list(APPEND _corrosion_inputs "${_corrosion_dep_manifest}")
++            endif()
++        endforeach()
++    endwhile()
++
++    add_custom_command(
++        OUTPUT "${_corrosion_stamp}"
+         # Build crate
+         COMMAND
+             ${CMAKE_COMMAND} -E env
+@@ -853,11 +888,18 @@ function(_add_cargo_build out_cargo_build_out_dir)
+         # BYPRODUCTS  ${build_byproducts}
+         # The build is conducted in the directory of the Manifest, so that configuration files such as
+         # `.cargo/config.toml` or `toolchain.toml` are applied as expected.
++        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/corrosion_stamps"
++        COMMAND "${CMAKE_COMMAND}" -E touch "${_corrosion_stamp}"
++        DEPENDS ${_corrosion_inputs}
+         WORKING_DIRECTORY "${workspace_toml_dir}"
+         USES_TERMINAL
+         COMMAND_EXPAND_LISTS
+         VERBATIM
+     )
++    add_custom_target(
++        _cargo-build_${target_name}
++        DEPENDS "${_corrosion_stamp}"
++    )
+ 
+     # User exposed custom target, that depends on the internal target.
+     # Corrosion post build steps are added on the internal target, which
+@@ -1495,6 +1537,16 @@ function(corrosion_add_cxxbridge cxx_target)
+     # No suitable version of cxxbridge was installed, so use custom target to build correct version.
+     if(NOT cxxbridge)
+         if(NOT TARGET "cxxbridge_v${cxx_required_version}")
++            # cargo install writes cxxbridge.exe on Windows. The recorded output
++            # is bin/cxxbridge, so copy the real binary onto that path or Ninja
++            # reruns the install on every build.
++            set(_corrosion_cxxbridge_copy "")
++            if(WIN32)
++                set(_corrosion_cxxbridge_copy
++                    COMMAND ${CMAKE_COMMAND} -E copy_if_different
++                        "${CMAKE_BINARY_DIR}/corrosion/cxxbridge_v${cxx_required_version}/bin/cxxbridge.exe"
++                        "${CMAKE_BINARY_DIR}/corrosion/cxxbridge_v${cxx_required_version}/bin/cxxbridge")
++            endif()
+             add_custom_command(OUTPUT "${CMAKE_BINARY_DIR}/corrosion/cxxbridge_v${cxx_required_version}/bin/cxxbridge"
+                 COMMAND
+                 ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/corrosion/cxxbridge_v${cxx_required_version}"
+@@ -1507,6 +1559,7 @@ function(corrosion_add_cxxbridge cxx_target)
+                     --root "${CMAKE_BINARY_DIR}/corrosion/cxxbridge_v${cxx_required_version}"
+                     --quiet
+                     # todo: use --target-dir to potentially reuse artifacts
++                ${_corrosion_cxxbridge_copy}
+                 COMMENT "Building cxxbridge (version ${cxx_required_version})"
+                 )
+             add_custom_target("cxxbridge_v${cxx_required_version}"

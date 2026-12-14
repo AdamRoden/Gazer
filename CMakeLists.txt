@@ -46,15 +46,27 @@ endif()
 
 include(FetchContent)
 # v0.5.2 (CMake 3.15+). v0.6 requires CMake 3.22, above this project's minimum.
+# The patch gives cargo a real stamp and copies cxxbridge.exe onto the path
+# Ninja records, so an unchanged tree does not rebuild.
+set(_gazer_corrosion_patch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CorrosionIncremental.patch")
 FetchContent_Declare(
     Corrosion
     GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
     GIT_TAG v0.5.2
+    PATCH_COMMAND ${CMAKE_COMMAND}
+        -DPATCH=${_gazer_corrosion_patch}
+        -DSOURCE=<SOURCE_DIR>
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ApplyCorrosionPatch.cmake"
 )
 set(CORROSION_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(Corrosion)
 
 corrosion_import_crate(MANIFEST_PATH "${CMAKE_SOURCE_DIR}/gazer-core-ffi/Cargo.toml")
+# Empty hook. Ninja treats a phony with no inputs as dirty until this path
+# exists, and that dirties the archive copy on every build.
+if(NOT EXISTS "${CMAKE_BINARY_DIR}/cargo-prebuild_gazer_core_ffi")
+    file(WRITE "${CMAKE_BINARY_DIR}/cargo-prebuild_gazer_core_ffi" "")
+endif()
 corrosion_add_cxxbridge(gazer_core_ffi_cxx
     CRATE gazer_core_ffi
     FILES lib.rs)
