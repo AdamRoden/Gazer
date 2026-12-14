@@ -180,7 +180,10 @@ impl HarperEngine {
                 if replacement.is_empty() || replacement.eq_ignore_ascii_case(word) {
                     continue;
                 }
-                if out.iter().any(|seen| seen.eq_ignore_ascii_case(&replacement)) {
+                if out
+                    .iter()
+                    .any(|seen| seen.eq_ignore_ascii_case(&replacement))
+                {
                     continue;
                 }
                 out.push(replacement);
