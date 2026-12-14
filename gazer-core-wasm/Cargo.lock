@@ -47,9 +47,14 @@ name = "gazer-core-wasm"
 version = "0.1.0"
 dependencies = [
  "gazer-core",
+ "gazer-predict",
  "js-sys",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "gazer-predict"
+version = "0.1.0"
 
 [[package]]
 name = "js-sys"

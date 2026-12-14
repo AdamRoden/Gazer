@@ -682,6 +682,10 @@
 
   function learnText(text) {
     if (!text || !String(text).trim()) return;
+    if (rustApi()) {
+      noteRust(text);
+      return;
+    }
     learnWordNgrams(String(text), 2);
     try {
       const prev = localStorage.getItem(D.LS_PERSONAL_TEXT_KEY) || "";
@@ -694,6 +698,42 @@
   function applyInsert(text, start, end, chunk) {
     if (!ready) init();
     return T.applyInsert(text, start, end, chunk);
+  }
+
+  function rustApi() {
+    const api = globalThis.wasm_bindgen;
+    return api && typeof api.predictWords === "function" ? api : null;
+  }
+
+  function rustChips(text, caretPos) {
+    const api = rustApi();
+    if (!api) return null;
+    try {
+      const words = api.predictWords(String(text || ""), caretPos | 0, D.CHIP_LIMIT || 9);
+      const chips = [];
+      const n = (words && words.length) || 0;
+      for (let i = 0; i < n; i++) {
+        const label = String(words[i] || "");
+        if (label) chips.push({ text: label, action: "append" });
+      }
+      return chips;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function noteRust(text) {
+    const api = rustApi();
+    if (!api || typeof api.noteSpoken !== "function") return;
+    try {
+      api.noteSpoken(String(text || ""));
+    } catch (_) {
+      /* the JS bank still records the line */
+    }
+  }
+
+  function predictRust(text, caretPos) {
+    return rustChips(text, caretPos);
   }
 
   function suggest(text, caretPos) {
@@ -724,6 +764,11 @@
     formatSuggestion: T.formatSuggestion.bind(T),
     recordAccept,
     learnText,
+    predictRust,
+    noteSpoken: noteRust,
+    rustReady: function () {
+      return !!rustApi();
+    },
     loadModels,
     /** @deprecated alias of loadModels */
     loadFrequencyList: loadModels,

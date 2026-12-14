@@ -1,0 +1,344 @@
+# Extra lines for the shared phrase bank.
+# Desktop starter sentences are loaded beside this file.
+# These are ordinary things people say: requests, replies, and old idioms.
+# One utterance per line.
+
+How are you?
+How are you doing?
+What is up?
+What are you doing?
+Where are you?
+Where are we going?
+When do you want to leave?
+Who is that?
+Why not?
+Can you help me?
+Could you say that again?
+Would you like to come?
+Do you want to talk?
+Do you need anything?
+I would like some water.
+I would like to go home.
+I would like to rest.
+I am okay.
+I am not okay.
+I am happy.
+I am sad.
+I am angry.
+I am scared.
+I am worried.
+I am excited.
+I am frustrated.
+I am bored.
+I am confused.
+I feel lonely.
+I feel calm.
+I feel sick.
+I feel better.
+I love you.
+I miss you.
+I am sorry.
+You are welcome.
+No worries.
+No problem.
+Sounds like a plan.
+That sounds good.
+That makes sense.
+I see what you mean.
+Tell me more.
+Say that again.
+Please speak slowly.
+I did not understand.
+Can we try again?
+Give me a minute.
+Hang on a second.
+I will be right back.
+See you later.
+See you soon.
+Talk to you later.
+Have a good day.
+Good morning.
+Good night.
+Good afternoon.
+Nice to meet you.
+Long time no see.
+What time is it?
+I am on my way.
+I am running late.
+Better late than never.
+Break a leg.
+Piece of cake.
+Easy does it.
+So far so good.
+Hang in there.
+Keep me posted.
+Let me know.
+I will let you know.
+Call me later.
+Text me later.
+I am thinking of you.
+I am proud of you.
+You can do it.
+I believe you.
+I trust you.
+Thank you for telling me.
+Thank you for waiting.
+Thank you for your help.
+I appreciate it.
+I owe you one.
+Don't mention it.
+Excuse me.
+After you.
+Bless you.
+Congratulations.
+Happy birthday.
+Good luck.
+Well done.
+I am here.
+I am listening.
+I am ready when you are.
+Let us go.
+Let us eat.
+Let us take a break.
+I need a break.
+I need to sit down.
+I need to lie down.
+I need my medicine.
+I need the bathroom.
+I am in pain.
+It hurts here.
+Please be gentle.
+Please stop.
+Please wait for me.
+Come here.
+Stay with me.
+Don't leave.
+I want to go outside.
+I want to watch something.
+I want to listen to music.
+I want to play a game.
+Tell me a story.
+What do you think?
+I agree with you.
+I disagree.
+Maybe later.
+Not right now.
+Yes please.
+No thank you.
+I don't know yet.
+Let me think about it.
+I changed my mind.
+Never mind.
+Forget it.
+Start over.
+Try again.
+One more time.
+That is enough.
+I am finished.
+All done.
+See you tomorrow.
+Good to see you.
+I had a good time.
+This is fun.
+This is hard.
+I am doing my best.
+Please be patient.
+I use this to talk.
+Please give me time to answer.
+I am still typing.
+Look at my screen.
+Read this out loud.
+Can you hear me?
+I can hear you.
+Turn it up.
+Turn it down.
+A little more.
+A little less.
+That is perfect.
+Right there.
+Not that one.
+The other one.
+This one.
+I like that.
+I do not like that.
+My favorite.
+Tell me about your day.
+How was your day?
+What did you do?
+I want to hear about it.
+You are funny.
+That is funny.
+I am laughing.
+I am tired of this.
+Can we stop?
+I need help with this.
+Can you show me?
+Show me how.
+I will try.
+We can do this.
+Together.
+I am glad you are here.
+Stay a while.
+Come back soon.
+I will miss you.
+Take care.
+Get well soon.
+Feel better.
+I hope so.
+We will see.
+Time will tell.
+One day at a time.
+Here we go.
+After you.
+I thought so.
+Told you so.
+No way.
+You bet.
+Of course.
+Absolutely.
+Definitely.
+Maybe.
+I guess so.
+If you say so.
+Fair enough.
+Good point.
+I never thought of that.
+That is a good idea.
+Let us do that.
+Count me in.
+I will pass.
+Maybe next time.
+Rain check.
+Same time tomorrow.
+See you then.
+Drive safe.
+Be careful.
+I love that for you.
+Tell me the truth.
+Be honest with me.
+I am on your side.
+I have your back.
+You are not alone.
+I am with you.
+We are a team.
+Say hi for me.
+Give them my love.
+I will be there.
+Save me a seat.
+I am hungry for pizza.
+What is for dinner?
+I could use a coffee.
+Want to hang out?
+Come over.
+I am outside.
+The door is open.
+Come on in.
+Make yourself at home.
+Sit anywhere.
+Can I get you anything?
+Water is fine.
+I am good.
+All good.
+We are good.
+It is okay.
+Everything is okay.
+I am safe.
+I need a doctor.
+Call a nurse.
+Call my family.
+This is important.
+Please listen.
+I have something to say.
+Let me finish.
+Your turn.
+Go ahead.
+I am done talking.
+What about you?
+And you?
+How about you?
+Me too.
+Same here.
+Me neither.
+Not me.
+I thought of you.
+This reminded me of you.
+You would love this.
+Remember when.
+Those were the days.
+Plain and simple.
+Long story short.
+To make a long story short.
+The more the merrier.
+Better safe than sorry.
+Practice makes perfect.
+Easy come easy go.
+So far so good.
+Actions speak louder than words.
+Better late than never.
+Two heads are better than one.
+Look before you leap.
+The early bird catches the worm.
+When it rains it pours.
+Every cloud has a silver lining.
+Where there is a will there is a way.
+All is well that ends well.
+Time flies.
+Here today gone tomorrow.
+Live and learn.
+Such is life.
+It is what it is.
+We will figure it out.
+One step at a time.
+I am just getting started.
+Talk soon.
+Love you lots.
+Hugs.
+I am waving.
+Hello again.
+Goodbye for now.
+See you on the other side of the week.
+Catch you later.
+I will text you.
+I will call you.
+Leave me a message.
+I got your message.
+Thanks for the message.
+On my way home.
+Almost there.
+Five minutes.
+Give me ten minutes.
+I need an hour.
+Today was a good day.
+Tomorrow is a new day.
+Sleep well.
+Sweet dreams.
+I am going to bed.
+Wake me up.
+I am awake.
+Coffee first.
+Breakfast is ready.
+Lunch time.
+Dinner time.
+I am starving.
+I am full.
+That was delicious.
+May I have some more?
+No more for me.
+I will have what you are having.
+Cheers.
+To us.
+I am grateful.
+Thank you for being here.
+You mean a lot to me.
+I am lucky to know you.
+Stay kind.
+Be yourself.
+I like you.
+You are my friend.
+Want to be friends?
+Tell me your name.
+My name is ready when you are.
+Nice talking with you.
+This conversation matters to me.
+I am glad we talked.
+Let us talk again soon.

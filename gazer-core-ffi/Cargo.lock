@@ -2008,6 +2008,7 @@ dependencies = [
  "cxx",
  "gazer-core",
  "gazer-harper",
+ "gazer-predict",
 ]
 
 [[package]]
@@ -2019,6 +2020,10 @@ dependencies = [
  "getrandom 0.4.4",
  "harper-core",
 ]
+
+[[package]]
+name = "gazer-predict"
+version = "0.1.0"
 
 [[package]]
 name = "gemm"

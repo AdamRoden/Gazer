@@ -115,6 +115,8 @@ mod ffi {
             rules: Vec<HarperReplacement>,
         ) -> HarperAutoReplace;
         fn harper_lint_group(kind_or_rule: &str) -> HarperLintGroup;
+        fn predict_words(text: &str, caret: i32, limit: i32) -> Vec<String>;
+        fn note_spoken(text: &str);
 
         type HarperEngine;
         fn new_harper_engine() -> Box<HarperEngine>;
@@ -374,6 +376,15 @@ fn lint_group(group: gazer_core::HarperLintGroup) -> ffi::HarperLintGroup {
         gazer_core::HarperLintGroup::Punctuation => ffi::HarperLintGroup::Punctuation,
         gazer_core::HarperLintGroup::Style => ffi::HarperLintGroup::Style,
     }
+}
+
+fn predict_words(text: &str, caret: i32, limit: i32) -> Vec<String> {
+    let limit = usize::try_from(limit).unwrap_or(0);
+    gazer_predict::suggest(text, caret, limit)
+}
+
+fn note_spoken(text: &str) {
+    gazer_predict::note_line(text);
 }
 
 fn harper_lint_group(kind_or_rule: &str) -> ffi::HarperLintGroup {

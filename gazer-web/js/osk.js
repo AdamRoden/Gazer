@@ -464,7 +464,10 @@
     if (typeof opts.setText === "function") {
       opts.setText(text.slice(0, start) + piece + text.slice(end), start + piece.length);
     }
-    if (global.VoicePredict && typeof VoicePredict.recordAccept === "function") {
+    if (global.VoicePredict && typeof VoicePredict.rustReady === "function" && VoicePredict.rustReady()) {
+      const spoken = opts.getText ? opts.getText() : "";
+      if (typeof VoicePredict.noteSpoken === "function") VoicePredict.noteSpoken(spoken);
+    } else if (global.VoicePredict && typeof VoicePredict.recordAccept === "function") {
       const ctx = replacePrev
         ? (lastSnap.ctxWords || []).slice(0, -1)
         : lastSnap.ctxWords || [];
@@ -619,7 +622,13 @@
     let chips = [];
     let prefix = "";
     let ctxWords = [];
-    if (global.VoicePredict && typeof VoicePredict.suggest === "function") {
+    const rust =
+      global.VoicePredict &&
+      typeof VoicePredict.predictRust === "function" &&
+      VoicePredict.predictRust(text, pos);
+    if (rust) {
+      chips = rust;
+    } else if (global.VoicePredict && typeof VoicePredict.suggest === "function") {
       try {
         if (!VoicePredict.ready) VoicePredict.init();
         const res = VoicePredict.suggest(text, pos);

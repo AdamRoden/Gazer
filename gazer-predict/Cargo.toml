@@ -1,0 +1,12 @@
+[package]
+name = "gazer-predict"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Shared next-word and prefix prediction for the Gazer desktop and web apps"
+publish = false
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]

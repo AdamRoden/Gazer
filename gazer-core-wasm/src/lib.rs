@@ -9,6 +9,23 @@
 use js_sys::{Array, Function, Object, Reflect};
 use wasm_bindgen::prelude::*;
 
+/// Next-word chips from the shared phrase bank. Each entry is display text.
+#[wasm_bindgen(js_name = predictWords)]
+pub fn predict_words(text: &str, caret: i32, limit: i32) -> Array {
+    let limit = usize::try_from(limit).unwrap_or(0);
+    let out = Array::new();
+    for word in gazer_predict::suggest(text, caret, limit) {
+        out.push(&JsValue::from_str(&word));
+    }
+    out
+}
+
+/// Remember a line this person just said. Later typing that line continues it.
+#[wasm_bindgen(js_name = noteSpoken)]
+pub fn note_spoken(text: &str) {
+    gazer_predict::note_line(text);
+}
+
 /// `{ apply, start, end, text, caret, punctUndo }`.
 #[wasm_bindgen(js_name = planPhraseInsert)]
 pub fn plan_phrase_insert(text: &str, caret: i32, ch: &str, is_proper: JsValue) -> JsValue {

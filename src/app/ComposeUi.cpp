@@ -8,6 +8,7 @@
 #include "app/IconCatalog.h"
 #include "app/SettingsPageBuild.h"
 #include "assist/ElevenClient.h"
+#include "assist/GazerCoreText.h"
 #include "assist/ElevenRequest.h"
 #include "assist/SpeechEngine.h"
 #include "assist/SoundboardStore.h"
@@ -35,6 +36,7 @@
 #include <QVector>
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace gazer {
 
@@ -882,10 +884,7 @@ void ComposeUi::loadPredictor()
 void ComposeUi::updatePredictions()
 {
     m_shown.clear();
-    if (capturingPhrase()) {
-        return;
-    }
-    if (!m_settings.composePredictions || !m_predictor.isLoaded()) {
+    if (capturingPhrase() || !m_settings.composePredictions) {
         return;
     }
     appendWordPredictions();
@@ -896,28 +895,23 @@ void ComposeUi::appendWordPredictions()
     const QString text = m_buffer.text();
     const int caret = m_buffer.hasSelection() ? m_buffer.selectionEnd() : m_buffer.caret();
     const WordPredictor::Query q = WordPredictor::fromPhrase(text, caret);
-    const QVector<WordPredictor::Hit> hits = m_predictor.suggest(q, WordPredictor::kMaxSuggestions);
-    for (const WordPredictor::Hit& hit : hits) {
+    const QByteArray utf8 = text.toUtf8();
+    const rust::Vec<rust::String> hits = core_ffi::predict_words(
+        core_text::viewUtf8(utf8), static_cast<int32_t>(caret), WordPredictor::kMaxSuggestions);
+    for (const rust::String& hit : hits) {
+        const QString word = core_text::qFromRust(hit);
         ShownPrediction shown;
         int start = caret;
         int end = caret;
         bool trailing = true;
-        bool cap = q.sentenceStart || hit.proper;
         QString raw;
-        if (hit.replacesPrevious && q.previousStart >= 0) {
-            start = q.previousStart;
-            end = q.previousEnd;
-            trailing = false;
-            cap = q.sentenceWords.size() == 1 || hit.proper;
-            raw = text.mid(start, end - start);
-        } else if (!q.typed.isEmpty()) {
+        if (!q.typed.isEmpty()) {
             start = q.activeStart;
             end = q.activeEnd;
             trailing = end >= text.size();
-            cap = q.sentenceWords.isEmpty() || hit.proper;
             raw = text.mid(start, end - start);
         }
-        shown.label = displayWord(hit.word, raw, cap);
+        shown.label = displayWord(word, raw, false);
         shown.start = start;
         shown.end = end;
         QString piece = shown.label;
@@ -929,11 +923,8 @@ void ComposeUi::appendWordPredictions()
             piece.prepend(QLatin1Char(' '));
         }
         shown.insertText = piece;
-        shown.learnWord = hit.word;
+        shown.learnWord = word;
         shown.learnLeft = q.sentenceWords;
-        if (hit.replacesPrevious && !shown.learnLeft.isEmpty()) {
-            shown.learnLeft.removeLast();
-        }
         m_shown.push_back(std::move(shown));
     }
 }
@@ -946,13 +937,8 @@ void ComposeUi::acceptPrediction(int slot)
     const ShownPrediction shown = m_shown[slot];
     dismissPhraseChooser();
     m_buffer.replaceRange(shown.start, shown.end, shown.insertText);
-    if (m_settings.composePredictions && !shown.learnWord.isEmpty()) {
-        if (m_typing) {
-            m_typing->noteAcceptedWord(shown.learnLeft, shown.learnWord);
-        } else {
-            m_predictor.observe(shown.learnLeft, shown.learnWord);
-        }
-    }
+    const QByteArray spoken = m_buffer.text().toUtf8();
+    core_ffi::note_spoken(core_text::viewUtf8(spoken));
     commitEdit();
 }
 

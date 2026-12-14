@@ -42,7 +42,7 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | Builtins / mapping fallthrough | `src/app/Commands.md`, then the file listed in that table |
 | Assist (look-to maps, mag, dwell-move) | `src/assist/README.md` |
 | Composer / speech | `src/app/ComposeUi.h`, `src/assist/SpeechEngine.h`, `src/app/Commands.md`. `docs/composer-elevenlabs.md` is a frozen 2026-09-03 spec — live behavior is Commands.md / shipped XML. |
-| Word prediction | `src/predict/README.md`. Sentence model for the Speak page suggestion row. |
+| Word prediction | Suggestion chips: `gazer-predict` (`suggest` / `note_line`), called from desktop `ComposeUi::appendWordPredictions` through `gazer-core-ffi` and from `gazer-web/js/predict.js` when `predictWords` is on the loaded wasm module. Phrase lines: `resources/predict/starter-sentences.txt` and `gazer-predict/data/spoken.txt`. Likely keys still use `src/predict/` (`nextCharMass`). |
 | Page designer | `src/editor/README.md` |
 | Paint / host window / theme | `src/ui/README.md`. Startup dock tour: `ui/SplashOverlay` (`showSplash` setting, Assist overlay) |
 | Material palettes (theme) | `src/ui/MaterialPalette.h`, `resources/layouts/main_settings_theme.xml` |
@@ -67,6 +67,7 @@ Do not `raise()` / `HWND_TOP` an overlay on every gaze sample. `showOverlay()` i
 | `tests/` | Qt Test binaries (`GazerPageTests`, `GazerDwellTests`, `GazerSpeechTests`, `GazerPredictTests`) |
 | `gazer-web/` | Browser speech board (MIT). Pages copies an allowlist to `website/site/app/` |
 | `gazer-core/` | Compose and Language Control text rules in Rust (no Qt, MIT). `shared-tests/` must pass in Rust, C++ and JS. |
+| `gazer-predict/` | Shared next-word and phrase ranker in Rust (MIT, no Qt). Desktop and web chips call it. |
 | `gazer-core-ffi/` | cxx staticlib over `gazer-core` and `gazer-harper` (MIT). Desktop `ComposeBuffer`, `planPhraseInsert`, Harper rules, and `HarperClient` call this. `HarperEngine::lint` with a caret below zero skips the open-token filter. |
 | `gazer-core-wasm/` | wasm-bindgen bindings over `gazer-core` (MIT). `tools/build-core-wasm.sh` writes gitignored `gazer-web/js/core/`. |
 | `gazer-harper/` | Harper lint engine in Rust (MIT, wraps `harper-core` Apache-2.0). Caches the curated dictionary and rebuilds the merged dictionary only when dialect or ignored words change. Desktop calls it in-process through `gazer-core-ffi` on a worker thread. `lint_all` keeps the open token. |
