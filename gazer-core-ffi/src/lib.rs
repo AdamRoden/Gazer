@@ -116,6 +116,8 @@ mod ffi {
         ) -> HarperAutoReplace;
         fn harper_lint_group(kind_or_rule: &str) -> HarperLintGroup;
         fn predict_words(text: &str, caret: i32, limit: i32) -> Vec<String>;
+        fn open_prefix(text: &str, caret: i32) -> String;
+        fn merge_spelling(words: Vec<String>, spelling: Vec<String>, limit: i32) -> Vec<String>;
         fn note_spoken(text: &str);
 
         type HarperEngine;
@@ -126,6 +128,7 @@ mod ffi {
             caret: i32,
             config: &HarperLintConfig,
         ) -> Vec<HarperEngineLint>;
+        fn spell(self: &mut HarperEngine, word: &str) -> Vec<String>;
     }
 
     unsafe extern "C++" {
@@ -306,6 +309,10 @@ impl HarperEngine {
     ) -> Vec<ffi::HarperEngineLint> {
         lint_with(self, phrase, caret, config)
     }
+
+    fn spell(&mut self, word: &str) -> Vec<String> {
+        self.inner.spelling_replacements(word)
+    }
 }
 
 fn lint_with(
@@ -381,6 +388,15 @@ fn lint_group(group: gazer_core::HarperLintGroup) -> ffi::HarperLintGroup {
 fn predict_words(text: &str, caret: i32, limit: i32) -> Vec<String> {
     let limit = usize::try_from(limit).unwrap_or(0);
     gazer_predict::suggest(text, caret, limit)
+}
+
+fn open_prefix(text: &str, caret: i32) -> String {
+    gazer_predict::open_prefix(text, caret)
+}
+
+fn merge_spelling(words: Vec<String>, spelling: Vec<String>, limit: i32) -> Vec<String> {
+    let limit = usize::try_from(limit).unwrap_or(0);
+    gazer_predict::merge_spelling(words, &spelling, limit)
 }
 
 fn note_spoken(text: &str) {

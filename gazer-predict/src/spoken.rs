@@ -30,6 +30,36 @@ fn corpus_lines() -> Vec<String> {
     lines
 }
 
+/// Ask Harper only when the word list is shorter than this.
+pub const SPELL_BELOW: usize = 5;
+
+/// The open word at `caret`, already normalized. Empty when the caret is not inside a word.
+pub fn open_prefix(text: &str, caret: i32) -> String {
+    query_at(text, caret).prefix
+}
+
+/// Word chips first. Spelling is appended only when there are fewer than [`SPELL_BELOW`]
+/// of them, skipping duplicates, and the list stops at `limit`.
+pub fn merge_spelling(mut words: Vec<String>, spelling: &[String], limit: usize) -> Vec<String> {
+    if limit < words.len() {
+        words.truncate(limit);
+    }
+    if words.len() >= SPELL_BELOW || words.len() >= limit {
+        return words;
+    }
+    for word in spelling {
+        let word = word.trim();
+        if word.is_empty() || words.iter().any(|seen| seen.eq_ignore_ascii_case(word)) {
+            continue;
+        }
+        words.push(word.to_string());
+        if words.len() >= limit {
+            break;
+        }
+    }
+    words
+}
+
 /// Next words for the phrase to the left of `caret`. Casing is already applied.
 pub fn suggest(text: &str, caret: i32, limit: usize) -> Vec<String> {
     let query = query_at(text, caret);
@@ -59,6 +89,31 @@ mod tests {
         let hits = suggest("I want ", end("I want "), 64);
         assert_eq!(hits.first().map(String::as_str), Some("to"));
         assert!(hits.iter().any(|hit| hit == "water"));
+    }
+
+    #[test]
+    fn spelling_is_appended_only_under_five_word_chips() {
+        let short = merge_spelling(
+            vec!["to".to_string(), "water".to_string()],
+            &["the".to_string(), "to".to_string()],
+            8,
+        );
+        assert_eq!(short, ["to", "water", "the"]);
+        let full = merge_spelling(
+            ["a", "b", "c", "d", "e"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            &["zzz".to_string()],
+            8,
+        );
+        assert_eq!(full, ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn open_prefix_is_the_word_being_typed() {
+        assert_eq!(open_prefix("I wa", end("I wa")), "wa");
+        assert_eq!(open_prefix("I want ", end("I want ")), "");
     }
 
     #[test]

@@ -32,5 +32,5 @@ pub use quant::{
     backoff_penalty, backoff_step, log_from_score, pack_candidate, quantize_log, unpack_candidate,
     BACKOFF_ALPHA, LOG_MIN, SCORE_BITS, SCORE_MAX,
 };
-pub use spoken::{note_line, suggest};
+pub use spoken::{merge_spelling, note_line, open_prefix, suggest, SPELL_BELOW};
 pub use tokenize::{normalize_word, query_at, sentences, Query, Token};

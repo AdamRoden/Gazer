@@ -1,6 +1,6 @@
 /**
  * Harper underlines and the "Did you mean" strip for the speak box.
- * Pure helpers are safe to call from Node tests. The worker starts only from attach().
+ * Pure helpers are safe to call from Node tests. The worker starts from attach() or spellWord().
  */
 (function (root, factory) {
   "use strict";
@@ -195,6 +195,62 @@
     return "harper-worker.js";
   }
 
+  let sharedWorker = null;
+  let sharedFailed = false;
+  let lintHandler = null;
+  let lintFail = null;
+  let spellSeq = 0;
+  const spellWaiters = new Map();
+
+  function onSharedMessage(event) {
+    const msg = event.data || {};
+    if (msg.type === "spell") {
+      const done = spellWaiters.get(msg.id);
+      spellWaiters.delete(msg.id);
+      if (typeof done === "function") done(Array.isArray(msg.words) ? msg.words : []);
+      return;
+    }
+    if (typeof lintHandler === "function") lintHandler(event);
+  }
+
+  function ensureSharedWorker() {
+    if (sharedFailed) return null;
+    if (sharedWorker) return sharedWorker;
+    if (typeof root.Worker !== "function") {
+      sharedFailed = true;
+      return null;
+    }
+    try {
+      sharedWorker = new root.Worker(workerUrl());
+    } catch (_) {
+      sharedFailed = true;
+      sharedWorker = null;
+      return null;
+    }
+    sharedWorker.onmessage = onSharedMessage;
+    sharedWorker.onerror = function () {
+      sharedFailed = true;
+      try { sharedWorker.terminate(); } catch (_) {}
+      sharedWorker = null;
+      spellWaiters.forEach(function (done) { done([]); });
+      spellWaiters.clear();
+      if (typeof lintFail === "function") lintFail();
+    };
+    return sharedWorker;
+  }
+
+  function spellWord(word, done) {
+    const finish = typeof done === "function" ? done : function () {};
+    const client = ensureSharedWorker();
+    if (!client) {
+      finish([]);
+      return;
+    }
+    const id = ++spellSeq;
+    spellWaiters.set(id, finish);
+    client.postMessage({ type: "spell", id: id, word: word == null ? "" : String(word) });
+  }
+
   function readSettings(opts) {
     try {
       if (opts && typeof opts.getSettings === "function") {
@@ -224,7 +280,6 @@
       };
     }
 
-    let worker = null;
     let ready = false;
     let failed = false;
     let seq = 0;
@@ -245,7 +300,7 @@
 
     function syncSpellcheck() {
       const settings = readSettings(options);
-      const useHarper = !!(settings.enabled && ready && !failed && worker);
+      const useHarper = !!(settings.enabled && ready && !failed && sharedWorker);
       textarea.spellcheck = !useHarper;
     }
 
@@ -283,31 +338,20 @@
     }
 
     function ensureWorker() {
-      if (failed) return null;
-      if (worker) return worker;
-      if (typeof root.Worker !== "function") {
-        failed = true;
-        syncSpellcheck();
-        return null;
-      }
-      try {
-        worker = new root.Worker(workerUrl());
-      } catch (_) {
-        failed = true;
-        worker = null;
-        syncSpellcheck();
-        return null;
-      }
-      worker.onmessage = onMessage;
-      worker.onerror = function () {
+      lintHandler = onMessage;
+      lintFail = function () {
         failed = true;
         ready = false;
-        try { worker.terminate(); } catch (_) {}
-        worker = null;
         clearUi();
         syncSpellcheck();
       };
-      return worker;
+      const client = ensureSharedWorker();
+      if (!client) {
+        failed = true;
+        syncSpellcheck();
+        return null;
+      }
+      return client;
     }
 
     function send() {
@@ -557,6 +601,7 @@
     popupLeft: popupLeft,
     placePopup: placePopup,
     toWorkerConfig: toWorkerConfig,
-    attach: attach
+    attach: attach,
+    spellWord: spellWord
   };
 });

@@ -173,6 +173,8 @@
   let isSymbol = false;
   let predTimer = 0;
   let lastSnap = { chips: [], prefix: "", ctxWords: [] };
+  let spellFor = "";
+  let spellHits = [];
   let predResizeObserver = null;
   let keysResizeObserver = null;
 
@@ -644,7 +646,31 @@
         (t) => ({ text: t, action: "append" })
       );
     }
-    lastSnap = { chips, prefix, ctxWords };
+    const prefixWord =
+      global.VoicePredict && typeof VoicePredict.openPrefix === "function"
+        ? VoicePredict.openPrefix(text, pos)
+        : "";
+    if (!prefixWord || chips.length >= 5) {
+      spellFor = "";
+      spellHits = [];
+    } else if (prefixWord !== spellFor) {
+      spellFor = prefixWord;
+      spellHits = [];
+      if (global.AacHarper && typeof AacHarper.spellWord === "function") {
+        AacHarper.spellWord(prefixWord, (words) => {
+          if (spellFor !== prefixWord) return;
+          spellHits = Array.isArray(words) ? words : [];
+          refresh();
+        });
+      }
+    }
+    if (spellFor === prefixWord && spellHits.length && chips.length < 5 &&
+        global.VoicePredict && typeof VoicePredict.mergeSpelling === "function") {
+      const labels = chips.map((chip) => chipLabel(chip));
+      const merged = VoicePredict.mergeSpelling(labels, spellHits, 9);
+      chips = merged.map((word) => ({ text: word, action: "append" }));
+    }
+    lastSnap = { chips, prefix: prefixWord || prefix, ctxWords };
     renderPredictions(chips);
     syncHistButtons();
   }

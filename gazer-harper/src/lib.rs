@@ -154,6 +154,44 @@ impl HarperEngine {
         self.lint_at(phrase, Some(caret_utf16), config)
     }
 
+    /// Spelling replacements for one word the person is still typing.
+    ///
+    /// Empty when Harper does not treat `word` as a misspelling. Removals and
+    /// copies of `word` itself are left out.
+    #[must_use]
+    pub fn spelling_replacements(&mut self, word: &str) -> Vec<String> {
+        let word = word.trim();
+        if word.is_empty() {
+            return Vec::new();
+        }
+        let mut config = LintConfig::default();
+        config.grammar = false;
+        config.capitalization = false;
+        config.punctuation = false;
+        config.style = false;
+        let result = self.lint_all(word, &config);
+        let mut out: Vec<String> = Vec::new();
+        for lint in result.lints {
+            if lint.group != HarperLintGroup::Spelling {
+                continue;
+            }
+            for edit in lint.suggestions {
+                let replacement = edit.replacement.trim().to_string();
+                if replacement.is_empty() || replacement.eq_ignore_ascii_case(word) {
+                    continue;
+                }
+                if out.iter().any(|seen| seen.eq_ignore_ascii_case(&replacement)) {
+                    continue;
+                }
+                out.push(replacement);
+                if out.len() == 5 {
+                    return out;
+                }
+            }
+        }
+        out
+    }
+
     /// Lint `phrase` without hiding the unfinished token.
     ///
     /// Desktop lints once this way, then `visibleHarperLints` drops that token
@@ -568,6 +606,17 @@ mod tests {
         assert_eq!(colour.start_utf16, 3);
         assert_eq!(colour.end_utf16, 9);
         assert_ne!(colour.start_utf16, 2);
+    }
+
+    #[test]
+    fn spelling_replacements_offer_the_for_teh() {
+        let mut engine = engine();
+        let hits = engine.spelling_replacements("teh");
+        assert!(
+            hits.iter().any(|hit| hit.eq_ignore_ascii_case("the")),
+            "expected the among {hits:?}"
+        );
+        assert!(engine.spelling_replacements("the").is_empty());
     }
 
     #[test]

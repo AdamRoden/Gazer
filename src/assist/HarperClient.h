@@ -31,12 +31,15 @@ public:
 
     void request(const HarperRequest& request);
     void cancel();
+    /// Spelling replacements for one word, on the Harper worker. `spelled` drops stale replies.
+    void spell(const QString& word);
 
     [[nodiscard]] QString resultPhrase() const { return m_resultPhrase; }
     [[nodiscard]] QVector<HarperLint> resultLints() const { return m_resultLints; }
 
 signals:
     void ready();
+    void spelled(const QString& word, const QStringList& suggestions);
 
 private:
     void onDebounce();
@@ -48,6 +51,7 @@ private:
     HarperWorker* m_worker = nullptr;
     HarperRequest m_pending;
     quint64 m_gen = 0;
+    quint64 m_spellGen = 0;
     QString m_resultPhrase;
     QVector<HarperLint> m_resultLints;
 };

@@ -46,6 +46,24 @@ public:
         return lints;
     }
 
+    [[nodiscard]] QStringList spell(const QString& word)
+    {
+        if (word.isEmpty()) {
+            return {};
+        }
+        if (m_engine == nullptr) {
+            m_engine = new rust::Box<core_ffi::HarperEngine>(core_ffi::new_harper_engine());
+        }
+        const QByteArray utf8 = word.toUtf8();
+        const rust::Vec<rust::String> found = (*m_engine)->spell(core_text::viewUtf8(utf8));
+        QStringList out;
+        out.reserve(static_cast<qsizetype>(found.size()));
+        for (const rust::String& hit : found) {
+            out.push_back(core_text::qFromRust(hit));
+        }
+        return out;
+    }
+
 private:
     rust::Box<core_ffi::HarperEngine>* m_engine = nullptr;
 };
@@ -88,7 +106,36 @@ HarperClient::~HarperClient()
 void HarperClient::cancel()
 {
     ++m_gen;
+    ++m_spellGen;
     m_timer->stop();
+}
+
+void HarperClient::spell(const QString& word)
+{
+    const quint64 gen = ++m_spellGen;
+    if (word.isEmpty()) {
+        return;
+    }
+    ensureWorker();
+    const QPointer<HarperClient> self(this);
+    QMetaObject::invokeMethod(
+        m_worker,
+        [worker = m_worker, gen, word, self]() {
+            const QStringList suggestions = worker->spell(word);
+            if (self.isNull()) {
+                return;
+            }
+            QMetaObject::invokeMethod(
+                self.data(),
+                [self, gen, word, suggestions]() {
+                    if (self.isNull() || gen != self->m_spellGen) {
+                        return;
+                    }
+                    emit self->spelled(word, suggestions);
+                },
+                Qt::QueuedConnection);
+        },
+        Qt::QueuedConnection);
 }
 
 void HarperClient::request(const HarperRequest& request)

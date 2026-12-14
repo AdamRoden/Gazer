@@ -24,9 +24,21 @@ function loadWasm() {
 
 self.onmessage = (event) => {
   const msg = event.data || {};
-  if (msg.type !== "lint") return;
+  if (msg.type !== "lint" && msg.type !== "spell") return;
   const id = msg.id;
   loadWasm().then((bindgen) => {
+    if (msg.type === "spell") {
+      const word = msg.word == null ? "" : String(msg.word);
+      let words = [];
+      try {
+        const parsed = JSON.parse(bindgen.spell_word(word));
+        if (Array.isArray(parsed)) words = parsed;
+      } catch (_) {
+        words = [];
+      }
+      self.postMessage({ type: "spell", id: id, words: words });
+      return;
+    }
     const phrase = msg.phrase == null ? "" : String(msg.phrase);
     const caret = msg.caret == null ? phrase.length : (Number(msg.caret) >>> 0);
     const raw = bindgen.lint_phrase(phrase, caret, JSON.stringify(msg.config || {}));

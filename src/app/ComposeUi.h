@@ -632,6 +632,11 @@ private:
         }
     };
     QVector<ShownPrediction> m_shown;
+    /// Open word whose Harper spelling reply may still be appended, and that reply.
+    QString m_spellWord;
+    QStringList m_spellHits;
+    void appendSpellingSuggestions(const QString& word, const QStringList& suggestions);
+    [[nodiscard]] ShownPrediction predictionChip(const QString& word) const;
     void noteHarper();
     void rebuildHarperBubble();
     void updateHarperBubble(const QPointF& gaze, bool gazeValid, double dt);

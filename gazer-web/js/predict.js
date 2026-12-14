@@ -736,6 +736,33 @@
     return rustChips(text, caretPos);
   }
 
+  function openPrefix(text, caretPos) {
+    const api = rustApi();
+    if (!api || typeof api.openPrefix !== "function") return "";
+    try {
+      return String(api.openPrefix(String(text || ""), caretPos | 0) || "");
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function mergeSpelling(words, spelling, limit) {
+    const api = rustApi();
+    if (!api || typeof api.mergeSpelling !== "function") return words || [];
+    try {
+      const merged = api.mergeSpelling(words || [], spelling || [], limit | 0);
+      const out = [];
+      const n = (merged && merged.length) || 0;
+      for (let i = 0; i < n; i++) {
+        const label = String(merged[i] || "");
+        if (label) out.push(label);
+      }
+      return out;
+    } catch (_) {
+      return words || [];
+    }
+  }
+
   function suggest(text, caretPos) {
     if (!ready) init();
     const sctx = parseContext(text, caretPos);
@@ -765,6 +792,8 @@
     recordAccept,
     learnText,
     predictRust,
+    openPrefix,
+    mergeSpelling,
     noteSpoken: noteRust,
     rustReady: function () {
       return !!rustApi();

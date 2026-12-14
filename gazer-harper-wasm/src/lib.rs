@@ -25,6 +25,15 @@ pub fn harper_wasm_ready() -> bool {
     })
 }
 
+/// Spelling replacements for one word, from the same engine as [`lint_phrase`].
+#[wasm_bindgen]
+pub fn spell_word(word: &str) -> String {
+    ENGINE.with(|engine| {
+        let words = engine.borrow_mut().spelling_replacements(word);
+        serde_json::to_string(&words).unwrap_or_else(|_| "[]".to_string())
+    })
+}
+
 /// `{ lints, preview }` for `phrase`. `config_json` is a `LintConfig` object.
 /// A bad config returns `{ error, lints, preview }` and does not lint.
 #[wasm_bindgen]

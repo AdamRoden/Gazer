@@ -26,6 +26,37 @@ pub fn note_spoken(text: &str) {
     gazer_predict::note_line(text);
 }
 
+/// The open word at `caret`, already normalized. Empty when the caret is not in a word.
+#[wasm_bindgen(js_name = openPrefix)]
+pub fn open_prefix(text: &str, caret: i32) -> String {
+    gazer_predict::open_prefix(text, caret)
+}
+
+/// Word chips, then spelling replacements when the word list is shorter than five.
+#[wasm_bindgen(js_name = mergeSpelling)]
+pub fn merge_spelling(words: JsValue, spelling: JsValue, limit: i32) -> Array {
+    let limit = usize::try_from(limit).unwrap_or(0);
+    let merged = gazer_predict::merge_spelling(string_list(&words), &string_list(&spelling), limit);
+    let out = Array::new();
+    for word in merged {
+        out.push(&JsValue::from_str(&word));
+    }
+    out
+}
+
+fn string_list(value: &JsValue) -> Vec<String> {
+    let Some(array) = value.dyn_ref::<Array>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(array.length() as usize);
+    for entry in array.iter() {
+        if let Some(word) = entry.as_string() {
+            out.push(word);
+        }
+    }
+    out
+}
+
 /// `{ apply, start, end, text, caret, punctUndo }`.
 #[wasm_bindgen(js_name = planPhraseInsert)]
 pub fn plan_phrase_insert(text: &str, caret: i32, ch: &str, is_proper: JsValue) -> JsValue {
