@@ -119,6 +119,8 @@ mod ffi {
         fn open_prefix(text: &str, caret: i32) -> String;
         fn merge_spelling(words: Vec<String>, spelling: Vec<String>, limit: i32) -> Vec<String>;
         fn note_spoken(text: &str);
+        fn normalize_button_json(raw: &str) -> String;
+        fn plan_button_json(raw: &str) -> String;
 
         type HarperEngine;
         fn new_harper_engine() -> Box<HarperEngine>;
@@ -401,6 +403,14 @@ fn merge_spelling(words: Vec<String>, spelling: Vec<String>, limit: i32) -> Vec<
 
 fn note_spoken(text: &str) {
     gazer_predict::note_line(text);
+}
+
+fn normalize_button_json(raw: &str) -> String {
+    gazer_core::normalize_button_json(raw)
+}
+
+fn plan_button_json(raw: &str) -> String {
+    gazer_core::plan_button_json(raw)
 }
 
 fn harper_lint_group(kind_or_rule: &str) -> ffi::HarperLintGroup {

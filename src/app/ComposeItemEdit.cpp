@@ -159,6 +159,12 @@ void ComposeUi::finishItemEditor(bool restorePhrase)
         m_dismissColor();
     }
     closeFieldEditor();
+    closeFormActionList();
+    if (m_pendingNewPin && !m_editId.isEmpty()) {
+        QString err;
+        (void)m_board.removeButton(m_editId, &err);
+    }
+    m_pendingNewPin = false;
     endNameEdit(restorePhrase);
     m_interaction = Interaction::Use;
     endIconPick();
@@ -172,6 +178,12 @@ void ComposeUi::finishItemEditor(bool restorePhrase)
     m_formAudioPath.clear();
     m_formAudioName.clear();
     m_formAudioClear = false;
+    m_formAction = QStringLiteral("speak");
+    m_formVoiceId.clear();
+    m_formStyle.clear();
+    m_formTag.clear();
+    m_formCommand = QStringLiteral("selectAll");
+    m_formPick = FormPick::None;
     if (hasLive(kFormLiveId)) {
         m_pages.closePage(QString(kFormLiveId));
     }
@@ -202,6 +214,12 @@ void ComposeUi::loadEditAppearance()
     m_formAudioPath.clear();
     m_formAudioName.clear();
     m_formAudioClear = false;
+    m_formAction = QStringLiteral("speak");
+    m_formVoiceId.clear();
+    m_formStyle.clear();
+    m_formTag.clear();
+    m_formCommand = QStringLiteral("selectAll");
+    m_formPick = FormPick::None;
     m_formIndex = 0;
     m_formCols = 4;
     m_formRows = 3;
@@ -223,6 +241,15 @@ void ComposeUi::loadEditAppearance()
         m_editIcon = b->icon;
         m_formName = b->label;
         m_formPhrase = b->utteranceText;
+        if (!b->actionType.isEmpty()) {
+            m_formAction = b->actionType;
+        }
+        m_formVoiceId = b->actionVoiceId;
+        m_formStyle = b->actionStyle;
+        m_formTag = b->actionTag;
+        if (!b->actionCommand.isEmpty()) {
+            m_formCommand = b->actionCommand;
+        }
         if (!b->clipId.isEmpty()) {
             const QString path = m_board.clipPath(b->clipId);
             if (QFileInfo::exists(path)) {
@@ -401,7 +428,8 @@ bool ComposeUi::saveNameEdit(QString* error)
     }
     name = ellipsis(name, 24);
 
-    if (m_nameEdit == NameEditKind::Pin && !m_formAudioPath.isEmpty()) {
+    const bool playSound = m_formAction == QLatin1String("playSound");
+    if (m_nameEdit == NameEditKind::Pin && playSound && !m_formAudioPath.isEmpty()) {
         QString clipErr;
         const QString clipId = m_board.importClip(m_formAudioPath, &clipErr, &m_history);
         QString setErr;
@@ -419,7 +447,7 @@ bool ComposeUi::saveNameEdit(QString* error)
         m_formPhrase.clear();
         m_formPhraseTouched = false;
         m_formAudioClear = false;
-    } else if (m_nameEdit == NameEditKind::Pin && m_formAudioClear) {
+    } else if (m_nameEdit == NameEditKind::Pin && playSound && m_formAudioClear) {
         QString clipErr;
         if (!m_board.setButtonClip(m_editId, QString(), &clipErr)) {
             const QString msg = clipErr.isEmpty() ? QStringLiteral("Could not clear audio") : clipErr;
@@ -443,6 +471,27 @@ bool ComposeUi::saveNameEdit(QString* error)
         ok = true;
         break;
     }
+    if (ok && m_nameEdit == NameEditKind::Pin) {
+        SoundboardButton action;
+        action.actionType = m_formAction.isEmpty() ? QStringLiteral("speak") : m_formAction;
+        action.actionVoiceId = m_formVoiceId;
+        action.actionStyle = m_formStyle;
+        action.actionTag = m_formTag;
+        action.actionCommand = m_formCommand;
+        QString actionErr;
+        if (!m_board.setButtonAction(m_editId, action, &actionErr)) {
+            const QString msg = actionErr.isEmpty() ? QStringLiteral("Could not save the action")
+                                                     : actionErr;
+            notify(msg);
+            if (error) {
+                *error = msg;
+            }
+            return false;
+        }
+        if (action.actionType == QLatin1String("speak")) {
+            m_formPhraseTouched = true;
+        }
+    }
     if (ok) {
         persistEditAppearance();
         QString draftErr;
@@ -459,6 +508,7 @@ bool ComposeUi::saveNameEdit(QString* error)
     if (!ok) {
         return false;
     }
+    m_pendingNewPin = false;
     finishItemEditor(true);
     notify(QStringLiteral("Saved"));
     return true;
@@ -491,6 +541,7 @@ bool ComposeUi::deleteNameEdit(QString* error)
     if (!ok) {
         return false;
     }
+    m_pendingNewPin = false;
     finishItemEditor(true);
     notify(QStringLiteral("Deleted"));
     return true;

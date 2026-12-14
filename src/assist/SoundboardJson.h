@@ -1,6 +1,6 @@
 #pragma once
 
-#include "assist/SoundboardStore.h"
+#include "assist/SoundboardAction.h"
 
 #include <QJsonObject>
 #include <QtGlobal>
@@ -55,6 +55,7 @@ inline SoundboardButton buttonFromJson(const QJsonObject& o)
     }
     b.colSpan = qMax(1, readInt(o, "colSpan", 1));
     b.rowSpan = qMax(1, readInt(o, "rowSpan", 1));
+    readButtonAction(b, o);
     return b;
 }
 

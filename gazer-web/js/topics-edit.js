@@ -5,6 +5,11 @@
   "use strict";
 
   function install(ctx) {
+    if (!global.AacButtonActionEdit) {
+      throw new Error("AacTopicsEdit requires AacButtonActionEdit");
+    }
+    const buttonActions = global.AacButtonActionEdit.install(ctx);
+
     function syncModalGridLabels() {
       const colsEl = document.getElementById("topic-cols-val");
       if (colsEl) colsEl.textContent = String(ctx.modalGridCols);
@@ -332,6 +337,7 @@
       ctx.editingButtonTopicId = ctx.topicEditResumeId;
       ctx.$("button-label-input").value = btn.label || "";
       ctx.$("button-symbol-input").value = btn.symbol || "";
+      buttonActions.load(btn);
       const currentIdx = ctx.modalButtonsDraft.findIndex((b) => b.id === btnId);
       ctx.modalButtonIndexMax = Math.max(1, ctx.modalButtonsDraft.length);
       ctx.modalButtonIndex = currentIdx >= 0 ? currentIdx + 1 : 1;
@@ -665,6 +671,11 @@
       return ctx.getActiveTopic();
     }
     
+    ctx.$("button-index-down")?.addEventListener("click", () => ctx.stepModalButtonIndex(-1));
+    ctx.$("button-index-up")?.addEventListener("click", () => ctx.stepModalButtonIndex(1));
+    document.getElementById("topic-index-down")?.addEventListener("click", () => ctx.stepModalTopicIndex(-1));
+    document.getElementById("topic-index-up")?.addEventListener("click", () => ctx.stepModalTopicIndex(1));
+    
     function openButtonEditModal(btnId, topicId = null) {
       const tab = ctx.findTopicForEdit(topicId);
       const btn = tab?.buttons?.find((b) => b.id === btnId);
@@ -673,6 +684,7 @@
       ctx.editingButtonTopicId = tab.id;
       ctx.$("button-label-input").value = btn.label || "";
       ctx.$("button-symbol-input").value = btn.symbol || "";
+      buttonActions.load(btn);
       const currentIdx = tab.buttons.findIndex((b) => b.id === btnId);
       ctx.modalButtonIndexMax = Math.max(1, tab.buttons.length);
       ctx.modalButtonIndex = currentIdx >= 0 ? currentIdx + 1 : 1;
@@ -681,12 +693,7 @@
       ctx.openModal("button-edit-modal");
       focusModalName("button-label-input");
     }
-    
-    ctx.$("button-index-down")?.addEventListener("click", () => ctx.stepModalButtonIndex(-1));
-    ctx.$("button-index-up")?.addEventListener("click", () => ctx.stepModalButtonIndex(1));
-    document.getElementById("topic-index-down")?.addEventListener("click", () => ctx.stepModalTopicIndex(-1));
-    document.getElementById("topic-index-up")?.addEventListener("click", () => ctx.stepModalTopicIndex(1));
-    
+
     function finishButtonEditAndMaybeResume(didMutate) {
       if (ctx.topicEditResumeId) {
         // Draft-only path â€” do not commit topicsList until topic Save
@@ -707,6 +714,7 @@
         btn.label = ctx.trim(ctx.$("button-label-input").value) || "Button";
         btn.symbol = ctx.mapSymbol(ctx.$("button-symbol-input").value);
         btn.color = ctx.getColorField("button-color-field", btn.color || "#3f3f4e");
+        buttonActions.apply(btn);
         // Reorder within draft
         const from = ctx.modalButtonsDraft.findIndex((b) => b.id === ctx.editingButtonId);
         const to = ctx.clamp(ctx.modalButtonIndex - 1, 0, ctx.modalButtonsDraft.length - 1);
@@ -716,6 +724,7 @@
         }
         ctx.repackSequentialGrid({ buttons: ctx.modalButtonsDraft, gridCols: ctx.modalGridCols });
         ctx.topicEditFormSnapshot.buttons = ctx.modalButtonsDraft.map((b, i) => ctx.normalizeButton({ ...b }, i));
+        ctx.pendingNewButtonId = null;
         ctx.finishButtonEditAndMaybeResume(true);
         return;
       }
@@ -726,8 +735,14 @@
       btn.label = ctx.trim(ctx.$("button-label-input").value) || "Button";
       btn.symbol = ctx.mapSymbol(ctx.$("button-symbol-input").value);
       btn.color = ctx.getColorField("button-color-field", btn.color || "#3f3f4e");
-      ctx.moveButtonToIndex(tab, ctx.editingButtonId, ctx.modalButtonIndex - 1);
-      ctx.repackSequentialGrid(tab);
+      buttonActions.apply(btn);
+      const from = tab.buttons.findIndex((b) => b.id === btn.id);
+      const to = ctx.modalButtonIndex - 1;
+      ctx.pendingNewButtonId = null;
+      if (from !== to) {
+        ctx.moveButtonToIndex(tab, ctx.editingButtonId, to);
+        ctx.repackSequentialGrid(tab);
+      }
       ctx.finishButtonEditAndMaybeResume(true);
     });
     

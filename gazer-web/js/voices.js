@@ -645,7 +645,7 @@ function defaultLoadKeys(storageKey) {
           isOpen: () => typeof d.isVoiceStylesOpen === "function" && d.isVoiceStylesOpen(),
           setOpen: (open) => typeof d.setVoiceStylesOpen === "function" && d.setVoiceStylesOpen(open)
         })
-      : { bind() {}, paint() {}, close() { return false; } };
+      : { bind() {}, paint() {}, open() {}, close() { return false; } };
 
     function syncVoiceTagRow() {
       const group = $("voice-tag-group");
@@ -682,10 +682,30 @@ function defaultLoadKeys(storageKey) {
       return commitVoiceTagFromInput();
     }
 
+    function setElevenVoiceId(id) {
+      const next = String(id || "").trim();
+      if (!next) return;
+      elevenVoiceId = next;
+      lsSet("elevenlabs_voice", elevenVoiceId);
+      syncSelectedVoiceSummary();
+    }
+
+    function setBrowserVoiceIndex(id) {
+      const n = parseInt(id, 10);
+      if (!Number.isFinite(n) || n < 0) return;
+      browserVoiceIndex = n;
+      lsSet("aac_browser_voice_index", String(n));
+      syncSelectedVoiceSummary();
+    }
+
     function chooseVoiceStyle(style) {
       const tag = applyVoiceStyle(style);
       if (typeof d.isVoiceStylesOpen === "function" && d.isVoiceStylesOpen()) closeVoiceStyles();
       return tag;
+    }
+
+    function openVoiceStyles() {
+      styleList.open();
     }
 
     function closeVoiceStyles() {
@@ -1163,7 +1183,11 @@ function defaultLoadKeys(storageKey) {
       hasElevenApiKey,
       getBrowserVoiceIndex: () => browserVoiceIndex,
       getElevenVoiceId: () => elevenVoiceId,
+      setElevenVoiceId,
+      setBrowserVoiceIndex,
+      applyVoiceStyle,
       getStandingVoiceTag,
+      openVoiceStyles,
       closeVoiceStyles
     };
   }

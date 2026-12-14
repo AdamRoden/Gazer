@@ -5,11 +5,8 @@
   <Style id="group" background="bg95" thickness="0" radius="16"/>
   <Column id="board" rows="2" desktopMode="true" anchor="Top" offset="0,0" size="1.5*A_ScreenHeight,A_ScreenHeight" gap="8" padding="16" rowHeights="8*,4*" layers="1,2,3" radius="16">
     <Row columns="2" gap="8" columnWidths="200,*">
-      <Column rows="2" gap="8" rowHeights="*,80">
-        <Button id="rail_mode" label="Favorites" icon="star" row="1" command="compose.toggleRail"/>
-        <Column id="rail" rows="8" gap="6">
-          <Label/>
-        </Column>
+      <Column id="rail" rows="8" gap="6">
+        <Label/>
       </Column>
       <Column id="stage" rows="3" gap="8" rowHeights="*,96,72">
         <Grid id="soundboard" rows="7" columns="6" gap="8" padding="8" rowHeights="80,80,80,80,80,80,*" style="group">
@@ -59,7 +56,7 @@
         <Button id="bksp_word" icon="BackMany" background="bg90" command="compose.deleteWord"/>
       </Row>
       <Row id="keys_row2" columns="13" gap="4" columnWidths="*,*,0.9*,0.9*,0.9*,0.9*,1.4*,*,*,*,0.9*,0.9*,1.2*">
-        <Button id="delivery" label="Actions" icon="graphicEq" background="bg90" showLayers="3"/>
+        <Button id="delivery" label="Actions" icon="graphicEq" background="bg90" command="compose.toggleBoardActions"/>
         <Button id="sym" label="123?" icon="numbers" background="accent" showLayers="2"/>
         <Button textStyle="key" send="z"/>
         <Button textStyle="key" send="x"/>
@@ -106,7 +103,7 @@
         <Button icon="BackMany" background="bg90" command="compose.deleteWord"/>
       </Row>
       <Row id="keys_sym_row2" columns="13" gap="4" columnWidths="*,*,0.9*,0.9*,0.9*,0.9*,1.4*,*,*,*,0.9*,0.9*,1.2*">
-        <Button id="delivery_sym" label="Actions" icon="graphicEq" background="bg90" showLayers="3"/>
+        <Button id="delivery_sym" label="Actions" icon="graphicEq" background="bg90" command="compose.toggleBoardActions"/>
         <Button label="ABC" icon="keyboardKeys" background="accent" showLayers="1"/>
         <Button textStyle="key" send="{" shiftSend="¿"/>
         <Button textStyle="key" send="}" shiftSend="¡"/>
@@ -121,25 +118,5 @@
         <Button icon="keyReturn" background="accent" command="enter"/>
       </Row>
     </Column>
-    <Grid id="keys_cmd" rows="3" columns="7" row="1" gap="4" padding="4" layers="3">
-      <Button id="cmd_undo" label="Undo" icon="undo" command="compose.undo"/>
-      <Button id="cmd_redo" label="Redo" icon="redo" col="1" command="compose.redo"/>
-      <Button id="cmd_select" label="Select all" icon="check" col="2" command="compose.selectAll"/>
-      <Button id="cmd_deselect" label="Deselect" icon="close" col="3" command="compose.deselect"/>
-      <Button id="cmd_cut" label="Cut" icon="contentCut" col="4" command="compose.cut"/>
-      <Button id="cmd_copy" label="Copy" icon="contentCopy" col="5" command="compose.copy"/>
-      <Button id="cmd_paste" label="Paste" icon="contentPaste" col="6" command="compose.paste"/>
-      <Button id="cmd_pin" label="Edit" icon="edit" bind="compose.editMode" row="1" command="compose.pin"/>
-      <Button id="cmd_tag" label="Tag" icon="sell" row="1" col="1" command="compose.openTags"/>
-      <Button id="cmd_style" label="Style" icon="palette" bind="compose.styleOn" row="1" col="2" command="compose.openStyles"/>
-      <Button id="cmd_voice" label="Voice" icon="recordVoiceOver" row="1" col="3" command="compose.openVoices"/>
-      <Button id="cmd_history" label="History" icon="history" row="1" col="4" command="compose.openHistory"/>
-      <Button id="cmd_import" label="Import" icon="folder" row="1" col="5" command="compose.importFile"/>
-      <Button id="cmd_export" label="Export" icon="description" row="1" col="6" command="compose.exportFile"/>
-      <Button id="cmd_keys" label="ABC" icon="keyboardKeys" background="accent" row="2" showLayers="1"/>
-      <Button id="vol_down" icon="ArrowLeft" row="2" col="1" command="volume.dec"/>
-      <Slider id="vol_track" label="50%" caption="volume" row="2" col="2" span="4"/>
-      <Button id="vol_up" icon="ArrowRight" row="2" col="6" command="volume.inc"/>
-    </Grid>
   </Column>
 </Page>

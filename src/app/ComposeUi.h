@@ -61,6 +61,7 @@ public:
     static constexpr auto kStylesLiveId = QLatin1String("compose_styles_live");
     static constexpr auto kTagsLiveId = QLatin1String("compose_tags_live");
     static constexpr auto kFormLiveId = QLatin1String("compose_form_live");
+    static constexpr auto kActionLiveId = QLatin1String("compose_action_live");
     static constexpr auto kFieldLiveId = QLatin1String("compose_field_live");
     static constexpr auto kRailLiveId = QLatin1String("compose_rail_live");
 
@@ -239,6 +240,8 @@ public:
     /// Insert the button's phrase at the composer caret. Does not play it.
     bool insertSoundboard(const QString& buttonId, QString* error = nullptr);
     bool assignSoundboard(const QString& cellOrButtonId, QString* error = nullptr);
+    /// Edit mode: create a button on that cell and open the phrase editor.
+    bool openNewButtonEditor(int row, int col, QString* error = nullptr);
     bool setTopic(const QString& topicId, QString* error = nullptr);
     bool newTopic(QString* error = nullptr);
     bool loadStarters(QString* error = nullptr);
@@ -252,6 +255,7 @@ public:
     bool openStyles(QString* error = nullptr);
     bool openTags(QString* error = nullptr);
     void toggleRail();
+    void toggleBoardActions();
     bool openRailAdd(QString* error = nullptr);
     void addRailFavorite(const QString& spec);
     void removeRailFavorite(int index);
@@ -263,6 +267,13 @@ public:
     void nudgeFormIndex(int delta);
     void nudgeFormCols(int delta);
     void nudgeFormRows(int delta);
+    void nudgeFormCommand(int delta);
+    void openFormActionList();
+    void pickFormAction(const QString& type);
+    void closeFormActionList();
+    void beginFormPick(const QString& which);
+    void clearFormPick(const QString& which);
+    void finishFormPick();
     bool playHistory(const QString& id, QString* error = nullptr);
     bool restoreHistory(const QString& id, QString* error = nullptr);
     bool deleteHistory(const QString& id, QString* error = nullptr);
@@ -313,6 +324,8 @@ private:
     enum class NameEditKind { None, Topic, Pin };
 
     void rebuildBoard();
+    /// Label, source, and clip or utterance copied from the composer. Empty when the phrase is empty.
+    SoundboardButton phraseSeed();
     [[nodiscard]] PageDim speakBoardWidth() const;
     void fillSoundboard(PageDocument& doc) const;
     /// Keyboard Edit toggles topic and soundboard edit on the Speak page.
@@ -376,6 +389,7 @@ private:
     PageDocument buildStylesDocument();
     PageDocument buildTagsDocument();
     PageDocument buildFormDocument() const;
+    PageDocument buildActionListDocument() const;
     void showEditColor(bool border);
     PageDocument buildRailAddDocument();
     void rebuildStyles();
@@ -386,6 +400,7 @@ private:
     bool applyFormDrafts(QString* error = nullptr);
     [[nodiscard]] QString formNameText() const;
     [[nodiscard]] QString formPhraseText() const;
+    [[nodiscard]] QString formCommandLabel() const;
     [[nodiscard]] int formItemCount() const;
     [[nodiscard]] int formLiveIndex() const;
     /// Columns or rows already occupied on the topic being edited.
@@ -581,8 +596,10 @@ private:
     int m_stylePage = 0;
     enum class FormField { Name, Phrase };
     enum class FieldEditor { None, Name, Phrase };
-    /// Sidebar lists favorites instead of topics. Not saved.
+    /// Sidebar lists favorites instead of topics. Not saved. The board no longer reads this.
     bool m_showFavorites = false;
+    /// Actions grid replaces the topic buttons. Not saved.
+    bool m_boardActions = false;
     /// Voice-list name query. Typed on the Speak keyboard, not into the phrase.
     bool m_voiceSearch = false;
     bool m_historySearch = false;
@@ -602,6 +619,16 @@ private:
     QString m_formName;
     QString m_formPhrase;
     bool m_formPhraseTouched = false;
+    /// Phrase-editor action. `speak`, `playSound`, `assign`, or `command`.
+    QString m_formAction;
+    /// An empty cell created this button. Cancel deletes it. Save keeps it.
+    bool m_pendingNewPin = false;
+    QString m_formVoiceId;
+    QString m_formStyle;
+    QString m_formTag;
+    QString m_formCommand;
+    enum class FormPick { None, Voice, Style, Tag };
+    FormPick m_formPick = FormPick::None;
     /// Audio chosen in the phrase editor. Copied onto the phrase when Save succeeds.
     QString m_formAudioPath;
     QString m_formAudioName;

@@ -38,12 +38,16 @@
       const row = Number.isFinite(btn.row) ? btn.row : (Number.isFinite(btn.y) ? Math.max(0, Math.floor(btn.y / 80)) : Math.floor(index / defaultCols));
       const explicitUtt = ctx.trim(btn.utteranceText) || null;
       const sourceText = ctx.trim(btn.sourceText || explicitUtt || btn.text || btn.label) || null;
-      const audioData = explicitUtt ? null : (btn.audioData || null);
+      const rawAction = btn && btn.action;
+      const actionType = typeof rawAction === "string"
+        ? ctx.trim(rawAction)
+        : (rawAction && typeof rawAction === "object" ? ctx.trim(rawAction.type) : "");
+      const audioData = (explicitUtt && actionType !== "playSound") ? null : (btn.audioData || null);
       const utteranceText = explicitUtt || (audioData ? null : sourceText);
       const spanLimit = Number.isFinite(gridCols)
         ? Math.max(1, gridCols - Math.max(0, col))
         : 12;
-      return {
+      const out = {
         id: btn.id || ctx.generateId(),
         label: btn.label || "Button",
         symbol: ctx.mapSymbol(btn.symbol || btn.icon),
@@ -56,6 +60,14 @@
         colSpan: ctx.clamp(btn.colSpan || 1, 1, Math.min(12, spanLimit)),
         rowSpan: ctx.clamp(btn.rowSpan || 1, 1, 8)
       };
+      if (typeof rawAction === "string" || (rawAction && typeof rawAction === "object")) {
+        out.action = rawAction;
+      }
+      const rustAction = global.AacCompose && typeof global.AacCompose.normalizeButtonAction === "function"
+        ? global.AacCompose.normalizeButtonAction(out)
+        : null;
+      if (rustAction) out.action = rustAction;
+      return out;
     }
 
     function createStarterTopicsRaw() {
@@ -204,14 +216,14 @@
 
   // ---- sound board grid and pin ----
   function installBoard(ctx) {
-    function autosizeSoundCanvas(activeTab) {
+    function autosizeSoundCanvas(activeTab, rowOverride) {
       if (!ctx.soundCanvas || !activeTab) return;
       const cols = Math.max(1, activeTab.gridCols || 1);
       let contentRows = 0;
       (activeTab.buttons || []).forEach((b) => {
         contentRows = Math.max(contentRows, (b.row || 0) + (b.rowSpan || 1));
       });
-      const rows = Math.max(1, activeTab.gridRows || 1, contentRows);
+      const rows = rowOverride || Math.max(1, activeTab.gridRows || 1, contentRows);
       const rowHCss = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sound-row-height"));
       const rowH = Number.isFinite(rowHCss) && rowHCss > 0 ? rowHCss : 48;
       const styles = getComputedStyle(ctx.soundCanvas);
@@ -248,20 +260,78 @@
      * }} [opts]
      * List is speak, or speak-insert when that feature is on. Canvas uses the same modes.
      */
+    function buttonPlan(btnData) {
+      const api = global.AacCompose;
+      if (!api || typeof api.planButton !== "function") return null;
+      return api.planButton(btnData);
+    }
+
+    function pressSoundButton(btnData) {
+      const plan = buttonPlan(btnData);
+      if (!plan) {
+        ctx.playSpeechSource(btnData);
+        return;
+      }
+      if (!plan.ok) {
+        ctx.announceLive(plan.error || "Unknown command");
+        return;
+      }
+      if (plan.type === "playSound") {
+        if (btnData.audioData) {
+          ctx.playSpeechSource({
+            audioData: btnData.audioData,
+            effectsBaked: !!btnData.effectsBaked
+          });
+        } else {
+          ctx.announceLive("Clip play failed");
+        }
+        return;
+      }
+      if (plan.type === "assign") {
+        if (plan.voiceId && typeof ctx.assignVoice === "function") ctx.assignVoice(plan.voiceId);
+        if (plan.style && typeof ctx.assignStyle === "function") ctx.assignStyle(plan.style);
+        if (plan.tag && typeof ctx.assignTag === "function") ctx.assignTag(plan.tag);
+        return;
+      }
+      if (plan.type === "command") {
+        if (plan.command && typeof ctx.runButtonCommand === "function") ctx.runButtonCommand(plan.command);
+        else ctx.announceLive("Unknown command");
+        return;
+      }
+      const text = ctx.trim(plan.text || "");
+      if (!text) {
+        ctx.announceLive("Nothing to speak");
+        return;
+      }
+      ctx.playSpeechSource({
+        utteranceText: text,
+        sourceText: text,
+        label: btnData.label || text
+      });
+    }
+
     function createSoundButtonEl(btnData, opts) {
       const o = opts || {};
       const mode = o.mode || "speak";
       const layout = o.layout || "canvas";
+      const plan = buttonPlan(btnData);
       const isUtteranceBtn = !!(btnData.utteranceText || "").trim();
       const btnColor = btnData.color || "#3f3f4e";
       const label = btnData.label || "Button";
-      const insertText = ctx.getButtonSourceText(btnData) || ctx.trim(btnData.label) || "";
+      const showInsert = mode === "speak-insert" && (!plan || plan.insert === true);
+      const insertText = plan && ctx.trim(plan.insertText)
+        ? ctx.trim(plan.insertText)
+        : (ctx.getButtonSourceText(btnData) || ctx.trim(btnData.label) || "");
+      const verb = !plan || plan.type === "speak" ? "Speak"
+        : plan.type === "playSound" ? "Play"
+        : plan.type === "assign" ? "Assign"
+        : "Run";
 
       const btnEl = document.createElement("div");
       const classes = ["sound-button"];
       if (layout === "list") classes.push("topic-list-sound-button");
       if (isUtteranceBtn) classes.push("utterance-button");
-      if (mode === "speak-insert") classes.push("speak-layout");
+      if (showInsert) classes.push("speak-layout");
       btnEl.className = classes.join(" ");
 
       if (layout === "canvas") {
@@ -281,20 +351,24 @@
       const main = document.createElement("button");
       main.type = "button";
       main.className = "sound-button-main";
-      main.title = "Speak";
-      main.setAttribute("aria-label", `Speak ${label}`);
-      if (mode === "speak") main.style.padding = "0 8px";
+      main.title = verb;
+      main.setAttribute("aria-label", `${verb} ${label}`);
+      if (!showInsert) main.style.padding = "0 8px";
       const inner = document.createElement("div");
       inner.className = "sound-button-inner";
       fillSoundButtonInner(inner, btnData);
       main.appendChild(inner);
       main.addEventListener("click", (e) => {
         e.stopPropagation();
-        ctx.playSpeechSource(btnData);
+        if (ctx.boardEditing && typeof ctx.openButtonEditModal === "function") {
+          ctx.openButtonEditModal(btnData.id);
+          return;
+        }
+        pressSoundButton(btnData);
       });
       btnEl.appendChild(main);
 
-      if (mode === "speak-insert") {
+      if (showInsert) {
         const insertBtn = document.createElement("button");
         insertBtn.type = "button";
         insertBtn.className = "sound-button-insert";
@@ -303,6 +377,10 @@
         insertBtn.innerHTML = `<span class="material-symbols-outlined">add</span>`;
         insertBtn.addEventListener("click", (e) => {
           e.stopPropagation();
+          if (!insertText) {
+            ctx.announceLive("Nothing to insert");
+            return;
+          }
           ctx.insertTextAtDisplayCaret(insertText);
           ctx.announceLive(`Inserted ${label}`);
         });
@@ -317,12 +395,66 @@
       return "speak";
     }
 
+    function occupiedCells(buttons) {
+      const taken = new Set();
+      (buttons || []).forEach((b) => {
+        const rs = b.rowSpan || 1;
+        const cs = b.colSpan || 1;
+        const row = b.row || 0;
+        const col = b.col || 0;
+        for (let r = row; r < row + rs; r++) {
+          for (let c = col; c < col + cs; c++) taken.add(`${r},${c}`);
+        }
+      });
+      return taken;
+    }
+
+    function addButtonAt(row, col) {
+      const tab = ctx.getActiveTopic();
+      if (!tab) return;
+      const btn = ctx.normalizeButton({
+        id: ctx.generateId(),
+        col,
+        row,
+        label: ""
+      }, tab.buttons.length);
+      if (typeof ctx.canAssignFromDisplay === "function" && ctx.canAssignFromDisplay()) {
+        const source = typeof ctx.getAssignSource === "function" ? ctx.getAssignSource() : null;
+        if (source && typeof ctx.applyGeneratedSpeechToButton === "function") {
+          ctx.applyGeneratedSpeechToButton(btn, source);
+        }
+      }
+      btn.row = row;
+      btn.col = col;
+      tab.buttons.push(btn);
+      if (row + 1 > (tab.gridRows || 1)) tab.gridRows = Math.min(8, row + 1);
+      ctx.pendingNewButtonId = btn.id;
+      ctx.commitTopicsUi();
+      ctx.openButtonEditModal(btn.id, tab.id);
+    }
+
+    function createEmptySlot(row, col) {
+      const slot = document.createElement("button");
+      slot.type = "button";
+      slot.className = "sound-slot-add";
+      slot.textContent = "+";
+      slot.title = "Add button";
+      slot.setAttribute("aria-label", "Add button");
+      slot.style.gridColumn = String(col + 1);
+      slot.style.gridRow = String(row + 1);
+      slot.addEventListener("click", (e) => {
+        e.stopPropagation();
+        addButtonAt(row, col);
+      });
+      return slot;
+    }
+
     function renderSoundButtons() {
       const activeTab = ctx.getActiveTopic();
       if (!activeTab) return;
       ctx.soundCanvas.innerHTML = "";
 
-      if (!Array.isArray(activeTab.buttons) || activeTab.buttons.length === 0) {
+      if ((!Array.isArray(activeTab.buttons) || activeTab.buttons.length === 0) && !ctx.boardEditing) {
         ctx.soundCanvas.style.gridTemplateColumns = "1fr";
         ctx.soundCanvas.style.gridTemplateRows = "auto";
         ctx.soundCanvas.style.gridAutoRows = "auto";
@@ -358,15 +490,30 @@
       }
 
       ctx.soundCanvas.style.minHeight = "";
-      autosizeSoundCanvas(activeTab);
+      const buttons = Array.isArray(activeTab.buttons) ? activeTab.buttons : [];
+      let rows = Math.max(1, activeTab.gridRows || 1);
+      buttons.forEach((b) => {
+        rows = Math.max(rows, (b.row || 0) + (b.rowSpan || 1));
+      });
+      if (ctx.boardEditing && rows < 8) rows += 1;
+      autosizeSoundCanvas(activeTab, rows);
 
       const mode = canvasButtonMode();
-      activeTab.buttons.forEach((btnData) => {
+      buttons.forEach((btnData) => {
         ctx.soundCanvas.appendChild(createSoundButtonEl(btnData, {
           mode,
           layout: "canvas"
         }));
       });
+      if (ctx.boardEditing) {
+        const cols = Math.max(1, activeTab.gridCols || 1);
+        const taken = occupiedCells(buttons);
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            if (!taken.has(`${r},${c}`)) ctx.soundCanvas.appendChild(createEmptySlot(r, c));
+          }
+        }
+      }
     }
 
     function startAssignFromDisplay() {
@@ -400,10 +547,17 @@
         btn.utteranceText = null;
         btn.effectsBaked = !!(source.effectsBaked && btn.audioData);
       }
+      const action = global.AacCompose && typeof global.AacCompose.normalizeButtonAction === "function"
+        ? global.AacCompose.normalizeButtonAction(btn)
+        : null;
+      if (action) btn.action = action;
     }
 
     document.getElementById("compose-pin-btn")?.addEventListener("click", () => startAssignFromDisplay());
     document.getElementById("textarea-assign-btn")?.addEventListener("click", () => startAssignFromDisplay());
+    document.getElementById("board-edit-done")?.addEventListener("click", () => {
+      if (ctx.boardEditing && typeof ctx.toggleBoardEdit === "function") ctx.toggleBoardEdit();
+    });
 
     return {
       autosizeSoundCanvas,
@@ -654,10 +808,59 @@
     };
 
     Object.assign(ctx, installBoard(ctx));
+    ctx.boardEditing = false;
+    ctx.pendingNewButtonId = null;
+    ctx.toggleBoardEdit = function toggleBoardEdit() {
+      ctx.boardEditing = !ctx.boardEditing;
+      const bar = document.getElementById("board-edit-bar");
+      if (bar) bar.hidden = !ctx.boardEditing;
+      if (ctx.boardEditing) {
+        ctx.announceLive("Select a button, or an empty cell to add one");
+      }
+      ctx.renderSoundButtons();
+    };
     Object.assign(ctx, global.AacTopicsEdit.install(ctx));
     Object.assign(ctx, installSidebar(ctx));
 
+    function absorbCoreActions() {
+      const api = global.AacCompose;
+      if (!api || typeof api.normalizeButtonAction !== "function" || !api.coreReady || !api.coreReady()) return;
+      let changed = false;
+      (ctx.topicsList || []).forEach((topic) => {
+        (topic.buttons || []).forEach((btn) => {
+          const action = api.normalizeButtonAction(btn);
+          if (!action) return;
+          if (JSON.stringify(btn.action || null) !== JSON.stringify(action)) {
+            btn.action = action;
+            changed = true;
+          }
+        });
+      });
+      if (!changed) return;
+      ctx.saveTopicsList();
+      if (typeof ctx.renderSoundButtons === "function") ctx.renderSoundButtons();
+      if (typeof ctx.renderTopics === "function") ctx.renderTopics();
+    }
+    absorbCoreActions();
+    if (typeof global.addEventListener === "function") {
+      global.addEventListener("gazer-core-ready", absorbCoreActions);
+    }
+
+    function discardUnsavedNewButton() {
+      const id = ctx.pendingNewButtonId;
+      if (!id) return;
+      ctx.pendingNewButtonId = null;
+      const tab = ctx.getActiveTopic();
+      if (!tab || !Array.isArray(tab.buttons)) return;
+      const next = tab.buttons.filter((b) => b.id !== id);
+      if (next.length === tab.buttons.length) return;
+      tab.buttons = next;
+      ctx.saveTopicsList();
+      if (typeof ctx.renderSoundButtons === "function") ctx.renderSoundButtons();
+    }
+
     function resetEditState() {
+      discardUnsavedNewButton();
       ctx.editingButtonId = null;
       ctx.editingButtonTopicId = null;
       ctx.editingTopicId = null;
@@ -694,6 +897,7 @@
       openButtonEditModal: (...a) => ctx.openButtonEditModal(...a),
       loadStarterPhrasesIntoActiveTopic: () => ctx.loadStarterPhrasesIntoActiveTopic(),
       startAssignFromDisplay: () => ctx.startAssignFromDisplay(),
+      toggleBoardEdit: () => ctx.toggleBoardEdit(),
       switchTopic: (...a) => ctx.switchTopic(...a),
       resetEditState,
       stepModalGrid: (...a) => ctx.stepModalGrid(...a),

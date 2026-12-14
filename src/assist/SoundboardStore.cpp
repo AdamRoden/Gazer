@@ -1,6 +1,7 @@
 #include "assist/SoundboardStore.h"
 
 #include "assist/ElevenClient.h"
+#include "assist/SoundboardAction.h"
 #include "assist/SoundboardJson.h"
 #include "assist/SpeechHistory.h"
 #include "utils/AtomicFile.h"
@@ -46,6 +47,9 @@ QJsonObject buttonToJson(const SoundboardButton& b)
         o.insert(QStringLiteral("utteranceText"), QJsonValue::Null);
     }
     o.insert(QStringLiteral("clipId"), b.clipId);
+    if (!b.actionType.isEmpty()) {
+        o.insert(QStringLiteral("action"), buttonActionJson(b));
+    }
     o.insert(QStringLiteral("effectsBaked"), b.effectsBaked);
     o.insert(QStringLiteral("col"), b.col);
     o.insert(QStringLiteral("row"), b.row);
@@ -254,6 +258,7 @@ bool SoundboardStore::load(QString* error)
     if (!f.exists()) {
         m_topics = starterTopics();
         m_activeTopicId = m_topics.isEmpty() ? QString() : m_topics.first().id;
+        normalizeAll();
         return save(error);
     }
     if (!f.open(QIODevice::ReadOnly)) {
@@ -303,8 +308,10 @@ bool SoundboardStore::load(QString* error)
     if (m_topics.isEmpty()) {
         m_topics = starterTopics();
         m_activeTopicId = m_topics.first().id;
+        normalizeAll();
         return save(error);
     }
+    normalizeAll();
     return true;
 }
 
@@ -522,6 +529,9 @@ bool SoundboardStore::loadStarters(QString* error)
     t->gridCols = starters.first().gridCols;
     t->gridRows = starters.first().gridRows;
     repackSequential(t);
+    for (SoundboardButton& button : t->buttons) {
+        normalizeButton(button);
+    }
     return save(error);
 }
 
@@ -715,6 +725,32 @@ bool SoundboardStore::setButtonClip(const QString& buttonId, const QString& clip
         evictUnreferencedClips();
     }
     return true;
+}
+
+bool SoundboardStore::setButtonAction(const QString& buttonId, const SoundboardButton& action,
+                                      QString* error)
+{
+    SoundboardButton* b = findButton(buttonId);
+    if (!b) {
+        if (error) {
+            *error = QStringLiteral("Unknown button");
+        }
+        return false;
+    }
+    b->actionType = action.actionType.trimmed();
+    b->actionVoiceId = action.actionVoiceId.trimmed();
+    b->actionStyle = action.actionStyle.trimmed();
+    b->actionTag = action.actionTag.trimmed();
+    b->actionCommand = action.actionCommand.trimmed();
+    if (b->actionType != QLatin1String("assign")) {
+        b->actionVoiceId.clear();
+        b->actionStyle.clear();
+        b->actionTag.clear();
+    }
+    if (b->actionType != QLatin1String("command")) {
+        b->actionCommand.clear();
+    }
+    return save(error);
 }
 
 QString SoundboardStore::storedAudioSuffix(const QString& suffix)
@@ -924,6 +960,7 @@ bool SoundboardStore::assignCell(int row, int col, const SoundboardButton& seed,
     }
     SoundboardButton* existing = buttonAt(*t, row, col);
     SoundboardButton b = seed;
+    normalizeButton(b);
     b.col = col;
     b.row = row;
     b.colSpan = 1;
@@ -950,29 +987,13 @@ bool SoundboardStore::assignCell(int row, int col, const SoundboardButton& seed,
     return true;
 }
 
-SoundboardStore::PlayPlan SoundboardStore::planPlay(const SoundboardButton& b) const
+void SoundboardStore::normalizeAll()
 {
-    PlayPlan p;
-    if (!b.utteranceText.trimmed().isEmpty()) {
-        p.kind = PlayPlan::Kind::Utterance;
-        p.text = b.utteranceText;
-        return p;
-    }
-    if (!b.clipId.isEmpty()) {
-        const QString path = clipPath(b.clipId);
-        if (QFileInfo::exists(path)) {
-            p.kind = PlayPlan::Kind::Clip;
-            p.clipPath = path;
-            p.text = b.sourceText;
-            return p;
+    for (SoundboardTopic& topic : m_topics) {
+        for (SoundboardButton& button : topic.buttons) {
+            normalizeButton(button);
         }
     }
-    if (!b.sourceText.trimmed().isEmpty()) {
-        p.kind = PlayPlan::Kind::Source;
-        p.text = b.sourceText;
-        return p;
-    }
-    return p;
 }
 
 QString SoundboardStore::clipPath(const QString& clipId) const

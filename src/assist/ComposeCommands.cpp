@@ -196,11 +196,9 @@ void registerComposeCommands(CommandRegistry& commands, ComposeUi& compose)
     bindVoidInt(QStringLiteral("compose.stylePage."), &ComposeUi::pageStyles);
     bindVoidInt(QStringLiteral("compose.styleGoto."), &ComposeUi::stylesGoto);
     bindVoidInt(QStringLiteral("compose.tagGoto."), &ComposeUi::tagsGoto);
-    bindVoidInt(QStringLiteral("compose.railGoto."), &ComposeUi::railGoto);
-    bindVoidInt(QStringLiteral("compose.railPage."), &ComposeUi::railPage);
-    bindVoidId(QStringLiteral("compose.railAdd."), &ComposeUi::addRailFavorite);
-    bindVoidInt(QStringLiteral("compose.railRemove."), &ComposeUi::removeRailFavorite);
     bindVoidInt(QStringLiteral("compose.formIndex."), &ComposeUi::nudgeFormIndex);
+    bindVoidId(QStringLiteral("compose.pickFormAction."), &ComposeUi::pickFormAction);
+    bindVoidInt(QStringLiteral("compose.formCommand."), &ComposeUi::nudgeFormCommand);
     bindVoidInt(QStringLiteral("compose.formCols."), &ComposeUi::nudgeFormCols);
     bindVoidInt(QStringLiteral("compose.formRows."), &ComposeUi::nudgeFormRows);
     commands.registerBuiltin(QStringLiteral("compose.beginStyleName"), [&compose](QString*) {
@@ -211,16 +209,50 @@ void registerComposeCommands(CommandRegistry& commands, ComposeUi& compose)
         compose.beginTagName();
         return true;
     });
-    commands.registerBuiltin(QStringLiteral("compose.toggleRail"), [&compose](QString*) {
-        compose.toggleRail();
+    commands.registerBuiltin(QStringLiteral("compose.toggleBoardActions"), [&compose](QString*) {
+        compose.toggleBoardActions();
         return true;
     });
     commands.registerBuiltin(QStringLiteral("compose.openStyles"),
                              [&compose](QString* error) { return compose.openStyles(error); });
     commands.registerBuiltin(QStringLiteral("compose.openTags"),
                              [&compose](QString* error) { return compose.openTags(error); });
-    commands.registerBuiltin(QStringLiteral("compose.openRailAdd"),
-                             [&compose](QString* error) { return compose.openRailAdd(error); });
+    commands.registerBuiltin(QStringLiteral("compose.openFormActions"), [&compose](QString*) {
+        compose.openFormActionList();
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.closeFormActions"), [&compose](QString*) {
+        compose.closeFormActionList();
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formPick.voice"), [&compose](QString*) {
+        compose.beginFormPick(QStringLiteral("voice"));
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formPick.style"), [&compose](QString*) {
+        compose.beginFormPick(QStringLiteral("style"));
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formPick.tag"), [&compose](QString*) {
+        compose.beginFormPick(QStringLiteral("tag"));
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formPick.none"), [&compose](QString*) {
+        compose.clearFormPick(QStringLiteral("voice"));
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formClear.voice"), [&compose](QString*) {
+        compose.clearFormPick(QStringLiteral("voice"));
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formClear.style"), [&compose](QString*) {
+        compose.clearFormPick(QStringLiteral("style"));
+        return true;
+    });
+    commands.registerBuiltin(QStringLiteral("compose.formClear.tag"), [&compose](QString*) {
+        compose.clearFormPick(QStringLiteral("tag"));
+        return true;
+    });
     commands.registerBuiltin(QStringLiteral("history.clear"),
                              [&compose](QString* error) { return compose.clearHistory(error); });
     commands.registerBuiltin(QStringLiteral("compose.formField.name"), [&compose](QString*) {

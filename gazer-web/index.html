@@ -92,7 +92,35 @@
 
     <div class="main-stage" id="main-stage">
     <div class="workspace-board" id="workspace-board">
+    <div class="board-edit-bar" id="board-edit-bar" hidden>
+      <button type="button" class="board-edit-done" id="board-edit-done">Done</button>
+    </div>
+    <div class="sound-canvas-wrap" id="sound-canvas-wrap">
     <div class="sound-canvas" id="sound-canvas"></div>
+    <div class="board-actions" id="board-actions" hidden aria-label="Board actions">
+      <button type="button" class="board-action" data-act="undo"><span class="material-symbols-outlined" aria-hidden="true">undo</span><span>Undo</span></button>
+      <button type="button" class="board-action" data-act="redo"><span class="material-symbols-outlined" aria-hidden="true">redo</span><span>Redo</span></button>
+      <button type="button" class="board-action" data-act="selectAll"><span class="material-symbols-outlined" aria-hidden="true">select_all</span><span>Select all</span></button>
+      <button type="button" class="board-action" data-act="deselect"><span class="material-symbols-outlined" aria-hidden="true">deselect</span><span>Deselect</span></button>
+      <button type="button" class="board-action" data-act="cut"><span class="material-symbols-outlined" aria-hidden="true">content_cut</span><span>Cut</span></button>
+      <button type="button" class="board-action" data-act="copy"><span class="material-symbols-outlined" aria-hidden="true">content_copy</span><span>Copy</span></button>
+      <button type="button" class="board-action" data-act="paste"><span class="material-symbols-outlined" aria-hidden="true">content_paste</span><span>Paste</span></button>
+      <button type="button" class="board-action" data-act="edit"><span class="material-symbols-outlined" aria-hidden="true">edit</span><span>Edit</span></button>
+      <button type="button" class="board-action" data-act="tag"><span class="material-symbols-outlined" aria-hidden="true">sell</span><span>Tag</span></button>
+      <button type="button" class="board-action" data-act="style"><span class="material-symbols-outlined" aria-hidden="true">palette</span><span>Style</span></button>
+      <button type="button" class="board-action" data-act="voice"><span class="material-symbols-outlined" aria-hidden="true">record_voice_over</span><span>Voice</span></button>
+      <button type="button" class="board-action" data-act="history"><span class="material-symbols-outlined" aria-hidden="true">history</span><span>History</span></button>
+      <button type="button" class="board-action" data-act="import"><span class="material-symbols-outlined" aria-hidden="true">folder</span><span>Import</span></button>
+      <button type="button" class="board-action" data-act="export"><span class="material-symbols-outlined" aria-hidden="true">description</span><span>Export</span></button>
+      <button type="button" class="board-action" data-act="close"><span class="material-symbols-outlined" aria-hidden="true">close</span><span>Close</span></button>
+      <button type="button" class="board-action board-action-icon" data-act="volumeDown" aria-label="Volume down"><span class="material-symbols-outlined" aria-hidden="true">arrow_back</span></button>
+      <div class="board-actions-volume" data-act="volume">
+        <input type="range" id="board-volume" min="1" max="5" step="1" value="1" aria-label="Amplifier">
+        <span id="board-volume-label">100%</span>
+      </div>
+      <button type="button" class="board-action board-action-icon" data-act="volumeUp" aria-label="Volume up"><span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span></button>
+    </div>
+    </div>
 
     <div class="bottom-dock-wrap">
       <div class="bottom-dock">
@@ -106,12 +134,11 @@
                 </button>
               </div>
               <div class="compose-actions-wrap" id="compose-actions-wrap">
-                <button type="button" class="compose-mode-btn" id="compose-actions-btn" aria-haspopup="menu" aria-expanded="false" title="Message actions">
+                <button type="button" class="compose-mode-btn" id="compose-actions-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="board-actions" title="Board actions">
                   <span class="material-symbols-outlined compose-mode-icon">more_horiz</span>
                   <span class="compose-mode-label">Actions</span>
                   <span class="material-symbols-outlined compose-mode-caret">expand_more</span>
                 </button>
-                <div class="compose-actions-menu float-menu float-menu--shift" id="compose-actions-menu" role="menu" aria-label="Message actions" hidden></div>
               </div>
             </div>
             <div class="compose-input-wrap">
@@ -824,6 +851,68 @@
           </div>
         </div>
       </div>
+      <div class="sidebar-setting-group" id="button-action-group">
+        <label id="button-action-label">Action</label>
+        <div class="button-action-row" id="button-action-row">
+          <span id="button-action-val" class="button-action-val">Speak</span>
+          <button type="button" class="icon-studio-inline-btn" id="button-action-edit" title="Edit action" aria-label="Edit action" aria-haspopup="listbox" aria-expanded="false" aria-controls="button-action-menu">
+            <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+          </button>
+        </div>
+      </div>
+      <div class="float-menu button-action-menu" id="button-action-menu" role="listbox" aria-labelledby="button-action-label" hidden>
+        <button type="button" class="button-action-option" id="button-action-opt-speak" role="option" data-action="speak">Speak</button>
+        <button type="button" class="button-action-option" id="button-action-opt-playSound" role="option" data-action="playSound">Play sound</button>
+        <button type="button" class="button-action-option" id="button-action-opt-assign" role="option" data-action="assign">Assign</button>
+        <button type="button" class="button-action-option" id="button-action-opt-command" role="option" data-action="command">Command</button>
+      </div>
+      <div class="sidebar-setting-group" id="button-phrase-group">
+        <label for="button-phrase-input">Phrase</label>
+        <textarea id="button-phrase-input" class="modal-input" rows="2" maxlength="500" aria-label="Phrase"></textarea>
+      </div>
+      <div class="sidebar-setting-group" id="button-audio-group" hidden>
+        <label>Audio</label>
+        <p class="modal-description" id="button-audio-note">Plays this clip</p>
+        <div class="button-audio-row">
+          <button class="modal-btn secondary" id="button-audio-choose" type="button">Choose clip</button>
+          <button class="modal-btn secondary" id="button-audio-clear" type="button">Clear clip</button>
+          <input type="file" id="button-audio-file" class="sr-only" accept="audio/*" tabindex="-1" aria-label="Clip file">
+        </div>
+      </div>
+      <div id="button-assign-group" hidden>
+        <div class="sidebar-setting-group">
+          <label for="button-voice-input">Voice</label>
+          <div class="button-assign-row">
+            <input type="text" id="button-voice-input" class="modal-input" placeholder="None" autocomplete="off" spellcheck="false" aria-label="Voice id">
+            <button class="modal-btn secondary" id="button-voice-none" type="button">None</button>
+          </div>
+        </div>
+        <div class="sidebar-setting-group">
+          <label for="button-style-input">Style</label>
+          <div class="button-assign-row">
+            <input type="text" id="button-style-input" class="modal-input" placeholder="None" autocomplete="off" spellcheck="false" aria-label="Style">
+            <button class="modal-btn secondary" id="button-style-none" type="button">None</button>
+          </div>
+        </div>
+        <div class="sidebar-setting-group">
+          <label for="button-tag-input">Tag</label>
+          <div class="button-assign-row">
+            <input type="text" id="button-tag-input" class="modal-input" placeholder="None" autocomplete="off" spellcheck="false" aria-label="Tag">
+            <button class="modal-btn secondary" id="button-tag-none" type="button">None</button>
+          </div>
+        </div>
+        <p class="modal-description">Empty leaves the current voice or style, and inserts no tag. These values are saved on the button.</p>
+      </div>
+      <div class="sidebar-setting-group" id="button-command-group" hidden>
+        <label id="button-command-label">Command</label>
+        <div class="header-stepper-group">
+          <span id="button-command-val">Select all</span>
+          <div class="num-control-wrapper">
+            <button class="num-control-btn" type="button" id="button-command-down" aria-label="Previous command">-</button>
+            <button class="num-control-btn" type="button" id="button-command-up" aria-label="Next command">+</button>
+          </div>
+        </div>
+      </div>
       <div class="sidebar-setting-group">
         <label>Position in list</label>
         <div class="grid-size-controls">
@@ -994,6 +1083,7 @@
   <script src="js/voice-catalog-list.js" defer></script>
   <script src="js/voice-tags.js" defer></script>
   <script src="js/voices.js" defer></script>
+  <script src="js/button-action-edit.js" defer></script>
   <script src="js/topics-edit.js" defer></script>
   <script src="js/topics.js" defer></script>
   <script src="js/workspace.js" defer></script>

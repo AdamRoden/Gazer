@@ -58,6 +58,7 @@ require("../js/speech-engines.js");
 require("../js/eleven.js");
 require("../js/voice-tags.js");
 require("../js/compose.js");
+require("../js/button-action-edit.js");
 require("../js/topics-edit.js");
 require("../js/topics.js");
 require("../js/board-io.js");
@@ -66,6 +67,7 @@ const Speech = global.AacSpeechEngines;
 const Eleven = global.AacEleven;
 const Tags = global.AacVoiceTags;
 const Compose = global.AacCompose;
+let wasmApi = null;
 const TopicsApi = global.AacTopics;
 const BoardIo = global.AacBoardIo;
 
@@ -423,6 +425,22 @@ function prepareSpeak(input) {
   };
 }
 
+function buttonRaw(input) {
+  if (input && typeof input === "object" && !Array.isArray(input)
+      && Object.keys(input).length === 1
+      && Object.prototype.hasOwnProperty.call(input, "raw")) {
+    return String(input.raw);
+  }
+  return JSON.stringify(input || {});
+}
+
+function runButtonOp(name, input) {
+  if (!wasmApi || typeof wasmApi[name] !== "function") {
+    throw new Error(name + " is missing from the wasm build");
+  }
+  return JSON.parse(wasmApi[name](buttonRaw(input)));
+}
+
 async function runCase(entry) {
   const input = entry.input || {};
   switch (entry.op) {
@@ -460,6 +478,10 @@ async function runCase(entry) {
       return { favorites: Tags.defaultCatalog().favorites.slice() };
     case "normalizeTag":
       return { name: Tags.normalizeName(input.raw) };
+    case "normalizeButton":
+      return runButtonOp("normalizeButtonJson", input);
+    case "planButton":
+      return runButtonOp("planButtonJson", input);
     case "importReplace": {
       const result = importReplace(input);
       const view = result.ok
@@ -548,8 +570,8 @@ function loadWasmCore() {
   if (!fs.existsSync(glue)) {
     throw new Error("gazer-core wasm was not built (" + glue + "). Run tools/build-core-wasm.sh");
   }
-  const api = require(glue);
-  Compose.attachCore(api);
+  wasmApi = require(glue);
+  Compose.attachCore(wasmApi);
   if (!Compose.coreReady()) throw new Error("WASM core did not load");
 }
 
@@ -589,7 +611,7 @@ function lockSources() {
   } catch (err) {
     failures.push("wasm load: " + (err && err.stack || err));
   }
-  const files = ["text-rules.json", "eleven-request.json", "workspace-aac.json"];
+  const files = ["text-rules.json", "eleven-request.json", "workspace-aac.json", "button-actions.json"];
   let count = 0;
   for (const file of files) {
     let cases = [];
@@ -609,6 +631,9 @@ function lockSources() {
     }
     if (file === "text-rules.json" && cases.length !== 40) {
       failures.push("text-rules.json expected 40 cases, got " + cases.length);
+    }
+    if (file === "button-actions.json" && cases.length !== 54) {
+      failures.push("button-actions.json expected 54 cases, got " + cases.length);
     }
     // Text rules run through gazer-core wasm, then again with the JS fallback forced.
     const passes = file === "text-rules.json" ? ["wasm", "js"] : [""];

@@ -83,6 +83,13 @@ bool ComposeUi::saveBorrowedPhrase(QString* error)
 
 void ComposeUi::insertSavedTag(const QString& encoded)
 {
+    if (m_formPick == FormPick::Tag) {
+        const QString name =
+            AppSettings::normalizeSpeechTag(QUrl::fromPercentEncoding(encoded.toUtf8()));
+        m_formTag = name;
+        finishFormPick();
+        return;
+    }
     if (borrowingPhrase() || nameEditing()) {
         return;
     }

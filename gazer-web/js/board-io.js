@@ -36,7 +36,8 @@
       col: btn.col,
       row: btn.row,
       colSpan: btn.colSpan,
-      rowSpan: btn.rowSpan
+      rowSpan: btn.rowSpan,
+      action: btn.action && typeof btn.action === "object" ? btn.action : undefined
     };
   }
 
@@ -178,6 +179,7 @@
       if (raw.row != null || raw.y != null) dest.row = norm.row;
       if (raw.colSpan != null) dest.colSpan = norm.colSpan;
       if (raw.rowSpan != null) dest.rowSpan = norm.rowSpan;
+      if (raw.action != null) dest.action = norm.action;
     }
 
     function mergeTopicsFromImport(rawList) {

@@ -87,7 +87,8 @@ bool ComposeUi::isCapturing(const QString& sourcePageId) const
            || sourcePageId == kHistoryLiveId || sourcePageId == kFilesLiveId
            || sourcePageId == kItemEditLiveId || sourcePageId == kStylesLiveId
            || sourcePageId == kTagsLiveId || sourcePageId == kFormLiveId
-           || sourcePageId == kFieldLiveId || sourcePageId == kRailLiveId;
+           || sourcePageId == kFieldLiveId || sourcePageId == kRailLiveId
+           || sourcePageId == kActionLiveId;
 }
 
 bool ComposeUi::isOpen() const
@@ -364,6 +365,10 @@ void ComposeUi::handleCapturedCommand(const QString& command)
             cancelFormEditor();
             return;
         }
+        if (top == kActionLiveId) {
+            closeFormActionList();
+            return;
+        }
         if (nameEditing()) {
             cancelNameEdit();
             return;
@@ -471,6 +476,8 @@ void ComposeUi::abandonClosedSession()
     m_stylePage = 0;
     m_tagPage = 0;
     m_showFavorites = false;
+    m_boardActions = false;
+    m_formPick = FormPick::None;
     m_historySearch = false;
     m_historyQuery.clear();
     m_historyClearArm = false;
@@ -816,7 +823,7 @@ void ComposeUi::decoratePage(PageDocument& doc) const
                     c.caretLine = phraseCaretLine(c.label, c.caretIndex);
                     c.role = QStringLiteral("display");
                     if (editMode()) {
-                        c.caption = QStringLiteral("Dwell a phrase to edit, or an empty cell to save");
+                        c.caption = QStringLiteral("Dwell a phrase to edit, or an empty cell to add");
                     } else if (assignMode()) {
                         c.caption = QStringLiteral("Dwell a cell to save");
                     } else if (!m_boardNote.isEmpty()) {

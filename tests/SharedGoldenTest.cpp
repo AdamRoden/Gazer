@@ -1,6 +1,8 @@
 #include "app/ComposeAutoType.h"
 #include "assist/ComposeBuffer.h"
 #include "assist/ElevenRequest.h"
+#include "assist/GazerCoreText.h"
+#include "assist/SoundboardAction.h"
 #include "assist/SoundboardStore.h"
 
 #include <QtTest>
@@ -517,6 +519,25 @@ QJsonObject runCase(const QJsonObject& entry, QString* error)
                    normalizeSpeechTagMirror(input.value(QStringLiteral("raw")).toString()));
         return out;
     }
+    if (op == QLatin1String("normalizeButton") || op == QLatin1String("planButton")) {
+        QByteArray raw;
+        if (input.size() == 1 && input.contains(QStringLiteral("raw"))) {
+            raw = input.value(QStringLiteral("raw")).toString().toUtf8();
+        } else {
+            raw = QJsonDocument(input).toJson(QJsonDocument::Compact);
+        }
+        const rust::String out = op == QLatin1String("normalizeButton")
+                                     ? core_ffi::normalize_button_json(core_text::viewUtf8(raw))
+                                     : core_ffi::plan_button_json(core_text::viewUtf8(raw));
+        const QJsonDocument doc = QJsonDocument::fromJson(QByteArray(out.data(), int(out.size())));
+        if (!doc.isObject()) {
+            if (error) {
+                *error = QStringLiteral("button plan was not an object");
+            }
+            return {};
+        }
+        return doc.object();
+    }
     if (op == QLatin1String("importReplace")) {
         ImportResult imported = importWorkspace(input, QDir::temp().filePath(QStringLiteral("gazer-golden-a")));
         if (imported.ok && entry.value(QStringLiteral("roundTrip")).toBool()) {
@@ -639,7 +660,8 @@ void SharedGoldenTest::fixtures()
     lockSources(&failures);
     const QStringList files = {QStringLiteral("text-rules.json"),
                                QStringLiteral("eleven-request.json"),
-                               QStringLiteral("workspace-aac.json")};
+                               QStringLiteral("workspace-aac.json"),
+                               QStringLiteral("button-actions.json")};
     for (const QString& file : files) {
         QString err;
         const QString text = readUtf8(

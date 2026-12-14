@@ -123,7 +123,8 @@ When adding a command: register it and add a row here.
 | `compose.backspace` / `compose.deleteWord` | Edit |
 | `compose.removeWord.<i>` | Prefix; `i` is token-window slot 0–11. Not on the Speak board |
 | `compose.pageChips.<n>` | Prefix; move the token window by `n`. Not on the Speak board |
-| `compose.selectAll` / `compose.cut` / `compose.copy` / `compose.paste` | Phrase selection and the clipboard. Copy uses the selection, or the whole phrase when nothing is selected. Cut needs a selection |
+| `compose.selectAll` / `compose.deselect` / `compose.cut` / `compose.copy` / `compose.paste` | Phrase selection and the clipboard. Copy uses the selection, or the whole phrase when nothing is selected. Cut needs a selection. Deselect collapses the selection to the end of the phrase |
+| `compose.toggleBoardActions` | **Actions** on the Speak keyboard. Shows or hides the command grid over the topic buttons. The keyboard stays. Close on that grid does the same |
 | `compose.acceptPrediction.<i>` | Prefix; dwell suggestion `i` below the phrase. Replaces the word being typed, or inserts the next word |
 | `compose.moveEndOfWord.<i>` / `compose.moveStartOfWord.<i>` | Prefix; caret to that token’s edge. Either move clears a selection. Not on the Speak board |
 | `compose.selectWord.<i>` | Prefix; select that token. The caret stays at the start of the word. Not on the Speak board |
@@ -151,6 +152,10 @@ When adding a command: register it and add a row here.
 | `compose.exportTopic` | Topic editor **Export**, before Save. Same browser as **Export** on Actions, with only that topic in the file |
 | `compose.editShowColors` | **Background** on the item editor. Opens the settings color picker. Save keeps that fill until the name is saved. Cancel discards it |
 | `compose.editShowBorder` | **Border**. Same picker. A custom border is also the label color. **None** clears it. Save keeps it. Cancel discards it |
+| `compose.openFormActions` / `compose.pickFormAction.<type>` / `compose.closeFormActions` | Phrase editor **Action**. Edit opens Speak, Play sound, Assign, and Command. Picking one keeps it. Cancel closes the list |
+| `compose.formCommand.<n>` | Phrase editor **Command**. `n` is −1 or 1 and cycles the thirteen button commands |
+| `compose.formPick.voice` / `.style` / `.tag` / `compose.formPick.none` | Phrase editor drafts for an Assign button. Opening a sheet writes the draft only. None clears that draft. The standing voice, style, and caret tag stay until the saved button is pressed |
+| `compose.formClear.voice` / `.style` / `.tag` | Clear that Assign draft |
 | `compose.formField.name` / `.phrase` | **Edit** on Name or Phrase. Opens a one-row popup (the text, Clear, Save, Cancel) the height of that row. Index, rows, and columns step on the sheet |
 | `compose.formField.save` / `.cancel` / `.clear` | Keep the popup value, discard it, or empty a name or phrase. Clear is only on name and phrase |
 | `compose.formIndex.<n>` / `compose.formCols.<n>` / `compose.formRows.<n>` | − and + beside the value. A phrase index reaches every cell, including the extra row. Topic columns and rows set the board |
@@ -162,11 +167,11 @@ When adding a command: register it and add a row here.
 | `history.list.next` / `.prev` / `history.list.goto.<n>` | History list: after the lock-on ring, looking along the track drags the thumb; commands still page/jump |
 | `compose.pin` / `compose.cancelAssign` | Actions **Edit**. Same as `compose.editPins`, except Save while a name, style, or tag is open |
 | `compose.editPins` | Keyboard **Edit** on the Speak page. Dwell a phrase or topic to edit it. Dwell an empty cell to save the composer text there. A style or tag sheet leaves this key idle |
-| `compose.browseAudio` / `compose.assignAudio` / `compose.clearAudio` | Phrase **Audio** **Edit**. Opens the file browser for a wav, mp3, m4a, aac, wma, ogg, or flac file, in the saved clip's folder when one is assigned. The file name starts as that clip's name. **Assign** asks Yes, then Save copies it onto the phrase. **Clear** drops that audio when the phrase is saved. The file plays instead of the typed phrase |
+| `compose.browseAudio` / `compose.assignAudio` / `compose.clearAudio` | Phrase **Audio** when the action is Play sound. Opens the file browser for a wav, mp3, m4a, aac, wma, ogg, or flac file, in the saved clip's folder when one is assigned. The file name starts as that clip's name. **Assign** asks Yes, then Save copies it onto the phrase. **Clear** drops that audio when the phrase is saved |
 | `soundboard.edit.<id>` | Open the pin item editor |
 | `soundboard.editTopic.<id>` | Open the topic item editor |
-| `soundboard.play.<id>` | Prefix; play a button |
-| `soundboard.insert.<id>` | Prefix; insert that button's phrase at the composer caret. Does not play it |
+| `soundboard.play.<id>` | Prefix; run a button. The button's `action` chooses speak, play sound, assign voice/style/tag, or a command. A missing action is speak, unless the button has a clip and no utterance, which plays the clip. Speak uses utterance, then source, then the label |
+| `soundboard.insert.<id>` | Prefix; insert that button's spoken text at the composer caret. Only a speak button shows the chip. Does not play it |
 | `soundboard.assign.sb_r_c` | Prefix; create a phrase in an empty cell from the composer text |
 | `soundboard.topic.<id>` | Prefix; switch topic |
 | `soundboard.newTopic` / `soundboard.loadStarters` | Topics |
@@ -183,6 +188,8 @@ When adding a command: register it and add a row here.
 | `speech.pitch.dec` / `.inc` | Nudge `speechPitch` 0.1 (0.5–2, ElevenLabs only) |
 | `speech.volume.dec` / `.inc` | Nudge `speechVolume` 0.5 (1–5× clip boost). The voice list uses these |
 | `volume.dec` / `.inc` | Nudge the Speak output device by 10%. That device is Settings → Speak, or the Windows default when none is chosen. Any page. `compose.volume.dec` / `.inc` are the same commands. Speak → Actions and the wide keyboard put a left arrow, a `role="slider"` `caption="volume"` cell, and a right arrow at the ends of the track. The ring fills for `kTrackLockMs` (400 ms) before the thumb moves. Speed is measured from the thumb. Looking at either end of the track moves the thumb there at full speed. A look between the thumb and an end moves it more slowly, so it can come back from an end toward the middle. Hue, opacity, and list scrollbars use that same ring, then the same drag. Vertical tracks have up and down arrows |
+
+A saved board button may include `action`. `type` is `speak`, `playSound`, `assign`, or `command`. Assign may set `voiceId`, `style`, and `tag`, and each one is optional. Command is one of `selectAll`, `deselect`, `cut`, `copy`, `paste`, `undo`, `redo`, `openVoices`, `openStyles`, `openTags`, `openHistory`, `import`, `export`. The workspace file stays version 1. An omitted `action` is filled in when the board loads.
 
 While `compose` is top (or a compose live board), `Send` and mapping keys (`backspace`, `space`, `enter`, `escape`) are captured and never reach the OS. `leftShift` / `rightShift` cycle OS Shift. A captured Send or space then `releaseOneShot` so a Down Shift drops (LockedDown stays). `volume.dec` / `volume.inc` still nudge the Speak output device.
 

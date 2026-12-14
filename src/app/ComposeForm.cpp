@@ -39,6 +39,68 @@ const SoundboardTopic* topicOwning(const SoundboardStore& board, const QString& 
     return nullptr;
 }
 
+struct NamedId {
+    const char* id;
+    const char* label;
+};
+
+const NamedId kFormActions[] = {
+    {"speak", "Speak"},
+    {"playSound", "Play sound"},
+    {"assign", "Assign"},
+    {"command", "Command"},
+};
+
+const NamedId kFormCommands[] = {
+    {"selectAll", "Select all"},
+    {"deselect", "Deselect"},
+    {"cut", "Cut"},
+    {"copy", "Copy"},
+    {"paste", "Paste"},
+    {"undo", "Undo"},
+    {"redo", "Redo"},
+    {"openVoices", "Voices"},
+    {"openStyles", "Styles"},
+    {"openTags", "Tags"},
+    {"openHistory", "History"},
+    {"import", "Import"},
+    {"export", "Export"},
+};
+
+template <typename T, int N>
+constexpr int countOf(const T (&)[N])
+{
+    return N;
+}
+
+int namedIndex(const NamedId* rows, int count, const QString& id)
+{
+    for (int i = 0; i < count; ++i) {
+        if (id == QLatin1String(rows[i].id)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+QString formActionType(const QString& type)
+{
+    const int i = namedIndex(kFormActions, countOf(kFormActions), type);
+    return i < 0 ? QStringLiteral("speak") : QString::fromLatin1(kFormActions[i].id);
+}
+
+QString formActionLabel(const QString& type)
+{
+    const int i = namedIndex(kFormActions, countOf(kFormActions), formActionType(type));
+    return QString::fromLatin1(kFormActions[i].label);
+}
+
+int formCommandIndex(const QString& id)
+{
+    const int i = namedIndex(kFormCommands, countOf(kFormCommands), id);
+    return i < 0 ? 0 : i;
+}
+
 } // namespace
 
 QString ComposeUi::formNameText() const
@@ -227,7 +289,8 @@ PageDocument ComposeUi::buildFormDocument() const
     };
     auto fieldRow = [&](PageGrid& host, int row, const QString& id, const QString& name,
                         const QString& value, const QString& icon, const QColor& valueBg,
-                        const QString& command, const QString& note = {}) {
+                        const QString& command, const QString& note = {},
+                        const QString& valueCommand = {}) {
         PageGrid line = makeNested(id + QStringLiteral("_row"), row, 0, 1, 2, 6);
         line.styleId = QStringLiteral("group");
         line.marginPx = 8;
@@ -235,7 +298,9 @@ PageDocument ComposeUi::buildFormDocument() const
         PageGrid act = makeNested(id + QStringLiteral("_act"), 0, 1, 1, 2, 0);
         act.styleId = QStringLiteral("row");
         act.columnTracks = {PageTrackSize::starWeight(), trackPx(144)};
-        PageCell shown = cell(id, value, 0, 0, {}, QColor(), 1, QStringLiteral("value"), {}, icon);
+        PageCell shown = cell(id, value, 0, 0, valueCommand, QColor(), 1,
+                              valueCommand.isEmpty() ? QStringLiteral("value") : QString(), {},
+                              icon);
         shown.textStyle = QStringLiteral("row");
         shown.styleId = QStringLiteral("joinLeft");
         if (valueBg.isValid()) {
@@ -290,7 +355,9 @@ PageDocument ComposeUi::buildFormDocument() const
     body.columnTracks = {PageTrackSize::starWeight(), PageTrackSize::starWeight()};
     PageGrid left = makeNested(QStringLiteral("editor_left"), 0, 0, 4, 1, kFormFieldRowGap);
     left.styleId = QStringLiteral("plain");
-    PageGrid right = makeNested(QStringLiteral("editor_right"), 0, 1, 4, 1, kFormFieldRowGap);
+    const QString actionType = formActionType(m_formAction);
+    const int rightRows = !topic && actionType == QLatin1String("assign") ? 6 : 4;
+    PageGrid right = makeNested(QStringLiteral("editor_right"), 0, 1, rightRows, 1, kFormFieldRowGap);
     right.styleId = QStringLiteral("plain");
 
     const QString shownName = m_formName.isEmpty() ? QStringLiteral("None") : m_formName;
@@ -321,24 +388,47 @@ PageDocument ComposeUi::buildFormDocument() const
                 cols > minCols, cols < SoundboardStore::kMaxCols, QStringLiteral("compose.formCols.-1"),
                 QStringLiteral("compose.formCols.1"));
     } else {
-        fieldRow(right, 0, QStringLiteral("form_phrase"), QStringLiteral("Phrase"),
-                 m_formPhrase.isEmpty() ? QStringLiteral("None") : m_formPhrase, {}, QColor(),
-                 QStringLiteral("compose.formField.phrase"));
-        const bool hasAudio = !m_formAudioName.isEmpty() || !m_formAudioPath.isEmpty();
-        fieldRow(right, 1, QStringLiteral("form_audio"), QStringLiteral("Audio"),
-                 hasAudio ? m_formAudioName : QStringLiteral("None"), {}, QColor(),
-                 QStringLiteral("compose.browseAudio"),
-                 QStringLiteral("Plays instead of the phrase"));
+        fieldRow(right, 0, QStringLiteral("form_action"), QStringLiteral("Action"),
+                 formActionLabel(actionType), {},
+                 QColor(), QStringLiteral("compose.openFormActions"));
+        if (actionType == QLatin1String("playSound")) {
+            const bool hasAudio = !m_formAudioName.isEmpty() || !m_formAudioPath.isEmpty();
+            fieldRow(right, 1, QStringLiteral("form_audio"), QStringLiteral("Audio"),
+                     hasAudio ? m_formAudioName : QStringLiteral("None"), {}, QColor(),
+                     QStringLiteral("compose.browseAudio"), QStringLiteral("Plays this clip"));
+        } else if (actionType == QLatin1String("assign")) {
+            auto shown = [](const QString& value) {
+                return value.isEmpty() ? QStringLiteral("None") : value;
+            };
+            fieldRow(right, 1, QStringLiteral("form_voice"), QStringLiteral("Voice"),
+                     shown(m_formVoiceId), {}, QColor(), QStringLiteral("compose.formPick.voice"),
+                     {}, m_formVoiceId.isEmpty() ? QString() : QStringLiteral("compose.formClear.voice"));
+            fieldRow(right, 2, QStringLiteral("form_style"), QStringLiteral("Style"),
+                     shown(m_formStyle), {}, QColor(), QStringLiteral("compose.formPick.style"),
+                     {}, m_formStyle.isEmpty() ? QString() : QStringLiteral("compose.formClear.style"));
+            fieldRow(right, 3, QStringLiteral("form_tag"), QStringLiteral("Tag"), shown(m_formTag),
+                     {}, QColor(), QStringLiteral("compose.formPick.tag"), {},
+                     m_formTag.isEmpty() ? QString() : QStringLiteral("compose.formClear.tag"));
+        } else if (actionType == QLatin1String("command")) {
+            stepRow(right, 1, QStringLiteral("cmd"), QStringLiteral("Command"), formCommandLabel(),
+                    true, true, QStringLiteral("compose.formCommand.-1"),
+                    QStringLiteral("compose.formCommand.1"));
+        } else {
+            fieldRow(right, 0 + 1, QStringLiteral("form_phrase"), QStringLiteral("Phrase"),
+                     m_formPhrase.isEmpty() ? QStringLiteral("None") : m_formPhrase, {}, QColor(),
+                     QStringLiteral("compose.formField.phrase"));
+        }
     }
 
+    const int indexRow = !topic && actionType == QLatin1String("assign") ? 4 : 2;
     const int count = formItemCount();
     const int index = count <= 0 ? 0 : qBound(0, m_formIndex, count - 1);
-    stepRow(right, 2, QStringLiteral("idx"), QStringLiteral("Index"),
+    stepRow(right, indexRow, QStringLiteral("idx"), QStringLiteral("Index"),
             QStringLiteral("%1 of %2").arg(count <= 0 ? 0 : index + 1).arg(count),
             count > 0 && index > 0, count > 0 && index < count - 1,
             QStringLiteral("compose.formIndex.-1"), QStringLiteral("compose.formIndex.1"));
 
-    PageGrid previewRow = makeNested(QStringLiteral("preview_row"), 3, 0, 1, 2, 6);
+    PageGrid previewRow = makeNested(QStringLiteral("preview_row"), indexRow + 1, 0, 1, 2, 6);
     previewRow.styleId = QStringLiteral("group");
     previewRow.marginPx = 8;
     previewRow.cells.push_back(rowLabel(QStringLiteral("preview_caption"), QStringLiteral("Preview")));
@@ -385,6 +475,137 @@ PageDocument ComposeUi::buildFormDocument() const
     foot.cells.push_back(std::move(cancel));
     grid.subGrids.push_back(std::move(foot));
     return doc;
+}
+
+QString ComposeUi::formCommandLabel() const
+{
+    return QString::fromLatin1(kFormCommands[formCommandIndex(m_formCommand)].label);
+}
+
+void ComposeUi::nudgeFormCommand(int delta)
+{
+    if (m_nameEdit != NameEditKind::Pin || delta == 0) {
+        return;
+    }
+    const int count = countOf(kFormCommands);
+    const int index = formCommandIndex(m_formCommand);
+    const int step = delta > 0 ? 1 : count - 1;
+    m_formCommand = QString::fromLatin1(kFormCommands[(index + step) % count].id);
+    rebuildForm();
+}
+
+void ComposeUi::beginFormPick(const QString& which)
+{
+    if (m_nameEdit != NameEditKind::Pin) {
+        return;
+    }
+    if (which == QLatin1String("voice")) {
+        m_formPick = FormPick::Voice;
+        openVoices();
+    } else if (which == QLatin1String("style")) {
+        m_formPick = FormPick::Style;
+        openStyles();
+    } else if (which == QLatin1String("tag")) {
+        m_formPick = FormPick::Tag;
+        openTags();
+    }
+}
+
+void ComposeUi::clearFormPick(const QString& which)
+{
+    if (which == QLatin1String("voice")) {
+        m_formVoiceId.clear();
+    } else if (which == QLatin1String("style")) {
+        m_formStyle.clear();
+    } else if (which == QLatin1String("tag")) {
+        m_formTag.clear();
+    }
+    if (m_formPick != FormPick::None) {
+        finishFormPick();
+        return;
+    }
+    rebuildForm();
+}
+
+void ComposeUi::finishFormPick()
+{
+    m_formPick = FormPick::None;
+    closeComposeSheets(QLatin1String(""));
+    rebuildForm();
+}
+
+PageDocument ComposeUi::buildActionListDocument() const
+{
+    PageDocument doc;
+    doc.id = QString(kActionLiveId);
+    doc.name = QStringLiteral("Action");
+    addSettingsChrome(doc);
+    const ThemeColors theme = m_settings.resolvedTheme();
+    const QColor key = theme.defaultCell();
+    const QColor accent = theme.accent.isValid() ? theme.accent : QColor(80, 160, 220);
+    initTopOverlay(doc, 1, 6, {1.0, 1.6, 1.6, 1.6, 1.6, 1.0}, 8, 12, theme,
+                   aboveKeyboardHeight(m_composeAuthored), speakBoardWidth());
+    PageGrid& grid = doc.grids[0];
+    grid.style.radius = PageBox::all(16);
+    PageCell heading = cell(QStringLiteral("title"), QStringLiteral("Action"), 0, 0, {}, QColor(), 1,
+                            QStringLiteral("label"));
+    heading.textStyle = QStringLiteral("title");
+    heading.styleId = QStringLiteral("plain");
+    grid.cells.push_back(std::move(heading));
+
+    const QString current = formActionType(m_formAction);
+    for (int i = 0; i < countOf(kFormActions); ++i) {
+        const bool on = current == QLatin1String(kFormActions[i].id);
+        PageCell row = cell(QStringLiteral("action_%1").arg(QLatin1String(kFormActions[i].id)),
+                            QString::fromLatin1(kFormActions[i].label), i + 1, 0,
+                            QStringLiteral("compose.pickFormAction.%1")
+                                .arg(QLatin1String(kFormActions[i].id)),
+                            on ? accent : key);
+        row.style.radius = PageBox::all(10);
+        if (on) {
+            row.activeState = QStringLiteral("compose.editMode");
+        }
+        grid.cells.push_back(std::move(row));
+    }
+    PageCell cancel = cell(QStringLiteral("action_cancel"), QStringLiteral("Cancel"), 5, 0,
+                           QStringLiteral("compose.closeFormActions"), key);
+    cancel.style.radius = PageBox::all(10);
+    grid.cells.push_back(std::move(cancel));
+    return doc;
+}
+
+void ComposeUi::openFormActionList()
+{
+    if (m_nameEdit != NameEditKind::Pin) {
+        return;
+    }
+    QString err;
+    if (!presentLive(QString(kActionLiveId), buildActionListDocument(), &err) && !err.isEmpty()) {
+        notify(err);
+    }
+}
+
+void ComposeUi::closeFormActionList()
+{
+    if (hasLive(kActionLiveId)) {
+        m_pages.closePage(QString(kActionLiveId));
+    }
+}
+
+void ComposeUi::pickFormAction(const QString& type)
+{
+    if (m_nameEdit != NameEditKind::Pin) {
+        return;
+    }
+    if (namedIndex(kFormActions, countOf(kFormActions), type) < 0) {
+        return;
+    }
+    m_formAction = type;
+    if (m_formAction == QLatin1String("command") && m_formCommand.isEmpty()) {
+        m_formCommand = QString::fromLatin1(kFormCommands[0].id);
+    }
+    closeFormActionList();
+    rebuildForm();
 }
 
 } // namespace gazer

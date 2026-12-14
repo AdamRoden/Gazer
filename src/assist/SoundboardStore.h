@@ -21,6 +21,12 @@ struct SoundboardButton {
     QString sourceText;
     QString utteranceText;
     QString clipId;
+    /// Empty until normalize or an explicit save. `speak`, `playSound`, `assign`, or `command`.
+    QString actionType;
+    QString actionVoiceId;
+    QString actionStyle;
+    QString actionTag;
+    QString actionCommand;
     bool effectsBaked = false;
     int col = 0;
     int row = 0;
@@ -81,13 +87,6 @@ public:
 
     enum class WorkspaceMode { Replace, Merge };
 
-    struct PlayPlan {
-        enum class Kind { None, Utterance, Clip, Source };
-        Kind kind = Kind::None;
-        QString text;
-        QString clipPath;
-    };
-
     explicit SoundboardStore(QString rootDir = {});
 
     [[nodiscard]] QString rootDir() const { return m_root; }
@@ -130,8 +129,11 @@ public:
     bool setButtonLabel(const QString& buttonId, const QString& label, QString* error = nullptr);
     /// Spoken text for a phrase button. Empty clears it and leaves a clip alone.
     bool setButtonUtterance(const QString& buttonId, const QString& text, QString* error = nullptr);
-    /// Replace the saved audio. Clears spoken text so the file plays. Empty removes the file.
+    /// Replace the saved audio. Clears spoken text. Does not change the action type.
     bool setButtonClip(const QString& buttonId, const QString& clipId, QString* error = nullptr);
+    /// Store the button action. Does not infer a type from the phrase or clip.
+    bool setButtonAction(const QString& buttonId, const SoundboardButton& action,
+                         QString* error = nullptr);
     /// Column count. Phrases stay in their cells. Fails when one would sit outside.
     bool setTopicGridCols(const QString& id, int cols, QString* error = nullptr);
     /// Row count. Phrases stay in their cells. Fails when one would sit outside.
@@ -145,7 +147,6 @@ public:
     /// Put a button on cell `slot` (row-major). Grows the grid so the last cell is reachable.
     bool placeButtonAt(const QString& buttonId, int slot, QString* error = nullptr);
 
-    [[nodiscard]] PlayPlan planPlay(const SoundboardButton& b) const;
     [[nodiscard]] QString clipPath(const QString& clipId) const;
     [[nodiscard]] static bool validClipId(const QString& clipId);
     /// `wav`, `mp3`, `m4a`, `aac`, `wma`, `ogg`, or `flac`. Empty when `suffix` is not audio.
@@ -177,6 +178,7 @@ public:
     void restoreTopics(QVector<SoundboardTopic> topics, const QString& activeId);
 
 private:
+    void normalizeAll();
     [[nodiscard]] QStringList referencedClipIds() const;
     [[nodiscard]] qint64 usedBytes() const;
     static QString makeId();

@@ -853,7 +853,8 @@
       key: "aac_feat_compose_pin",
       dataset: "featComposePin",
       optId: "opt-compose-pin",
-      settingsKey: "featComposePin"
+      settingsKey: "featComposePin",
+      defaultOn: true
     },
     composeReplay: {
       key: "aac_feat_compose_replay",

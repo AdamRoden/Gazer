@@ -1,3 +1,4 @@
+#include "assist/SoundboardAction.h"
 #include "assist/SoundboardStore.h"
 #include "assist/SpeechHistory.h"
 
@@ -138,16 +139,26 @@ void SoundboardStoreTest::playPolicy()
     u.utteranceText = QStringLiteral("Live");
     u.sourceText = QStringLiteral("Src");
     u.clipId = QStringLiteral("deadbeef");
-    QCOMPARE(s.planPlay(u).kind, SoundboardStore::PlayPlan::Kind::Utterance);
-    QCOMPARE(s.planPlay(u).text, QStringLiteral("Live"));
+    const ButtonPress spoken = planButton(u);
+    QVERIFY(spoken.ok);
+    QCOMPARE(spoken.type, QStringLiteral("speak"));
+    QCOMPARE(spoken.text, QStringLiteral("Live"));
+    QVERIFY(spoken.insert);
 
     SoundboardButton c;
     c.clipId = QStringLiteral("deadbeef");
     c.sourceText = QStringLiteral("Src");
-    QCOMPARE(s.planPlay(c).kind, SoundboardStore::PlayPlan::Kind::Source);
+    const ButtonPress clip = planButton(c);
+    QVERIFY(clip.ok);
+    QCOMPARE(clip.type, QStringLiteral("playSound"));
+    QVERIFY(!clip.insert);
 
     SoundboardButton none;
-    QCOMPARE(s.planPlay(none).kind, SoundboardStore::PlayPlan::Kind::None);
+    const ButtonPress empty = planButton(none);
+    QVERIFY(empty.ok);
+    QCOMPARE(empty.type, QStringLiteral("speak"));
+    QVERIFY(empty.insert);
+    QVERIFY(empty.text.isEmpty());
 }
 
 void SoundboardStoreTest::importAndEvictUnreferenced()
@@ -554,7 +565,9 @@ void SoundboardStoreTest::workspaceImportExport()
     QCOMPARE(pets->col, 1);
     QVERIFY(!pets->clipId.isEmpty());
     QVERIFY(QFile::exists(imported.clipPath(pets->clipId)));
-    QCOMPARE(imported.planPlay(*pets).kind, SoundboardStore::PlayPlan::Kind::Clip);
+    const ButtonPress petsPlan = planButton(*pets);
+    QVERIFY(petsPlan.ok);
+    QCOMPARE(petsPlan.type, QStringLiteral("playSound"));
 
     const QString petsId = pets->id;
     const QString topicId = imported.activeTopicId();

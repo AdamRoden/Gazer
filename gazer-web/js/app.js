@@ -1041,6 +1041,14 @@
       isLeftSidebarOpen: () => ports.isLeftSidebarOpen(),
       setSidebarOpen: (...a) => ports.setSidebarOpen(...a),
       insertTextAtDisplayCaret,
+      assignVoice: (id) => {
+        if (!id || !Voices) return;
+        if (Voices.isElevenModelSelected && Voices.isElevenModelSelected()) Voices.setElevenVoiceId(id);
+        else if (Voices.setBrowserVoiceIndex) Voices.setBrowserVoiceIndex(id);
+      },
+      assignStyle: (name) => Voices && Voices.applyVoiceStyle && Voices.applyVoiceStyle(name),
+      assignTag: (name) => ComposeDisplay && ComposeDisplay.insertBracketTag && ComposeDisplay.insertBracketTag(name),
+      runButtonCommand: (id) => runBoardCommand(id),
       setColorField: (...a) => ColorPickerApi.setFieldColor(...a),
       getColorField: (...a) => ColorPickerApi.getFieldColor(...a),
       initialTopicsRaw: lsGetJson("aac_tabs", null)
@@ -1063,6 +1071,34 @@
     });
     Topics = Workspace.topics;
 
+    function stepBoardVolume(delta) {
+      if (!volumeSlider) return;
+      const n = clamp((parseInt(volumeSlider.value, 10) || 1) + delta, 1, VOLUME_STOP_COUNT);
+      volumeSlider.value = String(n);
+      volumeSlider.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    function runBoardCommand(id) {
+      if (id === "undo") ComposeDisplay?.undo?.();
+      else if (id === "redo") ComposeDisplay?.redo?.();
+      else if (id === "selectAll") ComposeDisplay?.selectAll?.();
+      else if (id === "deselect") ComposeDisplay?.deselect?.();
+      else if (id === "cut") ComposeDisplay?.clipboard?.("cut");
+      else if (id === "copy") ComposeDisplay?.clipboard?.("copy");
+      else if (id === "paste") ComposeDisplay?.clipboard?.("paste");
+      else if (id === "openTags" || id === "tag") {
+        if (VoiceTags && VoiceTags.open) VoiceTags.open();
+        else Shell?.setVoiceTagsOpen?.(true);
+      } else if (id === "openStyles" || id === "style") {
+        if (Voices && Voices.openVoiceStyles) Voices.openVoiceStyles();
+        else Shell?.setVoiceStylesOpen?.(true);
+      }
+      else if (id === "openVoices" || id === "voice") Voices?.openVoicesPanel?.();
+      else if (id === "openHistory" || id === "history") Shell?.showMain?.("history");
+      else if (id === "import") document.getElementById("import-board-btn")?.click();
+      else if (id === "export") BoardIo?.downloadBoardExport?.();
+    }
+
     Compose = ComposeApi.createActions({
       canAssignFromDisplay,
       canReplayLast,
@@ -1073,6 +1109,11 @@
       composeChrome,
       copy: () => ComposeDisplay?.clipboard?.("copy"),
       paste: () => ComposeDisplay?.clipboard?.("paste"),
+      runCommand: runBoardCommand,
+      editBoard: () => {
+        if (Topics && Topics.toggleBoardEdit) Topics.toggleBoardEdit();
+      },
+      stepVolume: stepBoardVolume,
       actionHotkeyChord: (id) => (Hotkeys ? Hotkeys.chordForComposeAction(id) : null)
     });
     Compose.bind();

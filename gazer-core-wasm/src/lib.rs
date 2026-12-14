@@ -1,8 +1,8 @@
 //! Thin wasm-bindgen exports for [`gazer_core`].
 //!
-//! `gazer-core` stays dependency-free. This crate is the only place that
-//! links `wasm-bindgen`. Returned values are plain objects with the field
-//! names `gazer-web/js/compose.js` already uses.
+//! Button plans are JSON strings. The other exports are plain objects with the
+//! field names `gazer-web/js/compose.js` already uses. This crate is the only
+//! place that links `wasm-bindgen`.
 
 #![forbid(unsafe_code)]
 
@@ -230,6 +230,18 @@ pub fn harper_lint_group(kind_or_rule: &str) -> String {
     gazer_core::harper_lint_group(kind_or_rule)
         .name()
         .to_owned()
+}
+
+/// Fill `action` on a board button. `hasAudio` is dropped from the result.
+#[wasm_bindgen(js_name = normalizeButtonJson)]
+pub fn normalize_button_json(raw: &str) -> String {
+    gazer_core::normalize_button_json(raw)
+}
+
+/// Press plan for a board button. Legacy buttons are normalized first.
+#[wasm_bindgen(js_name = planButtonJson)]
+pub fn plan_button_json(raw: &str) -> String {
+    gazer_core::plan_button_json(raw)
 }
 
 /// Whether the group is shown. Missing filter fields use the desktop defaults.

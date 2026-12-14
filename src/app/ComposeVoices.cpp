@@ -129,6 +129,11 @@ void ComposeUi::rebuildVoices()
 
 void ComposeUi::selectVoice(const QString& encodedId)
 {
+    if (m_formPick == FormPick::Voice) {
+        m_formVoiceId = VoiceCatalog::decodeId(encodedId).trimmed();
+        finishFormPick();
+        return;
+    }
     const QString id = VoiceCatalog::decodeId(encodedId).trimmed();
     if (id.isEmpty()) {
         return;
@@ -399,9 +404,12 @@ PageDocument ComposeUi::buildVoicesDocument()
                                                 QStringLiteral("speech.voiceList.prev"),
                                                 QStringLiteral("speech.voiceList.next")));
         grid.subGrids.push_back(std::move(body));
+        const bool picking = m_formPick == FormPick::Voice;
         grid.subGrids.push_back(compose_detail::searchBar(
             QStringLiteral("voice_search"), m_voiceQuery, QStringLiteral("Search voices"), 4, key,
-            accent, QStringLiteral("compose.clearSearch")));
+            accent, QStringLiteral("compose.clearSearch"), true,
+            picking ? QStringLiteral("None") : QString(),
+            picking ? QStringLiteral("compose.formPick.none") : QString()));
         return doc;
     }
 
@@ -486,9 +494,12 @@ PageDocument ComposeUi::buildVoicesDocument()
                                             QStringLiteral("speech.voiceList.prev"),
                                             QStringLiteral("speech.voiceList.next")));
     grid.subGrids.push_back(std::move(body));
+    const bool picking = m_formPick == FormPick::Voice;
     grid.subGrids.push_back(compose_detail::searchBar(
         QStringLiteral("voice_search"), m_voiceQuery, QStringLiteral("Search voices"), 4, key,
-        accent, QStringLiteral("compose.clearSearch")));
+        accent, QStringLiteral("compose.clearSearch"), true,
+        picking ? QStringLiteral("None") : QString(),
+        picking ? QStringLiteral("compose.formPick.none") : QString()));
     return doc;
 }
 

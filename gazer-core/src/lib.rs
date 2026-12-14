@@ -5,7 +5,10 @@
 
 #![forbid(unsafe_code)]
 
+mod button_action;
 mod harper_rules;
+
+pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};
 
 pub use harper_rules::{
     canonical_harper_dialect, harper_dictionary_lines, harper_group_enabled, harper_is_closer,

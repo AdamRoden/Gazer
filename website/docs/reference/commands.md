@@ -154,7 +154,8 @@ XML `mouseMoveByDirection` is the compass form of the nudge commands.
 | `compose.backspace` / `compose.deleteWord` | Edit (rapid dwell). |
 | `compose.removeWord.<i>` | Prefix; `i` is token-window slot 0–11. Not on the Speak board. |
 | `compose.pageChips.<n>` | Move the token window by `n`. Not on the Speak board. |
-| `compose.selectAll` / `compose.cut` / `compose.copy` / `compose.paste` | Phrase selection and the clipboard. |
+| `compose.selectAll` / `compose.deselect` / `compose.cut` / `compose.copy` / `compose.paste` | Phrase selection and the clipboard. Deselect collapses the selection to the end of the phrase. |
+| `compose.toggleBoardActions` | **Actions**. Shows or hides the command grid over the topic buttons. The keyboard stays. |
 | `compose.acceptPrediction.<i>` | Prefix; dwell suggestion `i` below the phrase. |
 | `compose.moveEndOfWord.<i>` / `compose.moveStartOfWord.<i>` | Caret to that token’s edge. Either move clears a selection. Not on the Speak board. |
 | `compose.selectWord.<i>` | Select that token. The caret stays at the start of the word. Not on the Speak board. |
@@ -189,9 +190,9 @@ XML `mouseMoveByDirection` is the compass form of the nudge commands.
 | `history.list.next` / `.prev` / `history.list.goto.<n>` | History list page/jump. After the lock-on ring fills, looking along the track drags the thumb. |
 | `compose.pin` / `compose.cancelAssign` | Actions **Edit**. Same as `compose.editPins`, except Save while a name, style, or tag is open. |
 | `compose.editPins` | Keyboard **Edit** on the Speak page. Dwell a phrase or topic to edit it. Dwell an empty cell to save the composer text there. A style or tag sheet leaves this key idle. |
-| `compose.browseAudio` / `compose.assignAudio` | Phrase editor **Browse**. Opens the file browser for a saved audio file. **Assign** asks Yes, then Save copies it onto the phrase. The file plays instead of the typed phrase. |
+| `compose.browseAudio` / `compose.assignAudio` | Phrase editor **Browse** when the action is Play sound. Opens the file browser for a saved audio file. **Assign** asks Yes, then Save copies it onto the phrase. |
 | `soundboard.edit.<id>` / `soundboard.editTopic.<id>` | Pin / topic item editor. |
-| `soundboard.play.<id>` | Play a button. |
+| `soundboard.play.<id>` | Run a button. Speak says the phrase. Play sound plays the clip. Assign sets voice, style, or tag. Command runs a compose command. |
 | `soundboard.assign.sb_r_c` | Create a phrase in an empty cell from the composer text. |
 | `soundboard.topic.<id>` | Switch topic. |
 | `soundboard.newTopic` / `soundboard.loadStarters` | Topics. |

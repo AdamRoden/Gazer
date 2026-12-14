@@ -1,6 +1,6 @@
 # gazer-core
 
-Compose text rules and Language Control (Harper) rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, and the pure Harper helpers in `HarperRules.h` / `HarperLint.cpp` (dialect, dictionary, abbreviations, open token, auto-replace, lint groups). No Qt or web dependencies and no runtime crates.
+Compose text rules, board-button actions, and Language Control (Harper) rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, the board-button planner in `src/button_action.rs`, and the pure Harper helpers in `HarperRules.h` / `HarperLint.cpp` (dialect, dictionary, abbreviations, open token, auto-replace, lint groups). No Qt or web dependencies. `serde_json` (with `preserve_order`) is the only runtime crate, used so a button keeps unknown fields when `action` is filled in.
 
 The Windows app calls these functions through `gazer-core-ffi`. `gazer-web/` loads the wasm build. The edit shape matches the C++ helpers. Abbreviation expansion in the web UI is not wired up yet.
 
@@ -34,7 +34,7 @@ cargo test
 cargo build --target wasm32-unknown-unknown --release
 ```
 
-`cargo test` runs `tests/shared_golden.rs` against `../shared-tests/text-rules.json` (34 cases), `tests/harper_rules_golden.rs` against `../shared-tests/harper-rules.json` (145 cases), and the unit tests for non-ASCII and astral text.
+`cargo test` runs `tests/shared_golden.rs` against `../shared-tests/text-rules.json` (40 cases), `tests/button_actions_golden.rs` against `../shared-tests/button-actions.json` (54 cases), `tests/harper_rules_golden.rs` against `../shared-tests/harper-rules.json` (145 cases), and the unit tests for non-ASCII and astral text.
 
 ## Proper names
 

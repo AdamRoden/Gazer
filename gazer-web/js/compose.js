@@ -70,6 +70,7 @@
           if (typeof bindgen !== "function") return;
           Promise.resolve(bindgen()).then(() => {
             attachCore(bindgen);
+            try { global.dispatchEvent(new Event("gazer-core-ready")); } catch (_) {}
           }).catch(() => {});
         } catch (_) {}
       };
@@ -433,6 +434,15 @@
       }
     }
 
+    function deselect() {
+      try {
+        const len = d.getText().length;
+        displayInput.focus({ preventScroll: true });
+        displayInput.setSelectionRange(len, len);
+        d.setSavedSelection({ start: len, end: len });
+      } catch (_) {}
+    }
+
     async function clipboard(op) {
       const text = d.getText();
       const { start, end } = getDisplayCaretRange();
@@ -793,6 +803,7 @@
       undo,
       redo,
       selectAll,
+      deselect,
       clipboard,
       canUndo: () => undoStack.length > 0,
       canRedo: () => redoStack.length > 0,
@@ -801,113 +812,49 @@
   }
 
   /**
-   * Compose overflow menu. Which rows show comes from deps.composeChrome.
+   * Actions opens the board grid over the topic buttons. Clear, Pin, and Replay
+   * stay the composer icon buttons. `run("pin")` still pins from the hotkey.
    */
   function createActions(deps) {
     const d = deps || {};
-    const required = [
-      "canAssignFromDisplay", "canReplayLast", "clearDisplayText",
-      "startAssignFromDisplay", "replayLastSpeech", "composeChrome",
-      "copy", "paste"
-    ];
-    for (const key of required) {
-      if (typeof d[key] !== "function") {
-        throw new Error(`AacCompose.createActions missing required dep: ${key}`);
-      }
+    if (typeof d.runCommand !== "function") {
+      throw new Error("AacCompose.createActions missing required dep: runCommand");
     }
 
     const composeActionsBtn = document.getElementById("compose-actions-btn");
-    const composeActionsMenu = document.getElementById("compose-actions-menu");
+    const panel = document.getElementById("board-actions");
+    const wrap = document.getElementById("sound-canvas-wrap");
 
     function isOpen() {
-      return !!(composeActionsMenu && !composeActionsMenu.hidden);
+      return !!(panel && !panel.hidden);
     }
 
-    function render() {
-      if (!composeActionsMenu) return;
-      const hasText = d.canAssignFromDisplay();
-      const replayOk = d.canReplayLast();
-      const chrome = d.composeChrome();
-      const items = [
-        { id: "copy", icon: "content_copy", label: "Copy", disabled: !hasText },
-        { id: "paste", icon: "content_paste", label: "Paste", disabled: false },
-        { id: "pin", icon: "push_pin", label: "Pin to button", disabled: !hasText },
-        { id: "replay", icon: "replay", label: "Replay last speech", disabled: !replayOk }
-      ];
-      if (chrome.menuNew) {
-        items.unshift({ id: "new", icon: "close", label: "Clear message", disabled: false });
+    function paintVolume() {
+      const src = document.getElementById("volume-slider");
+      const mirror = document.getElementById("board-volume");
+      const label = document.getElementById("board-volume-label");
+      const shown = document.getElementById("val-volume");
+      if (mirror && src && mirror.value !== src.value) mirror.value = src.value;
+      if (label) {
+        label.textContent = shown && shown.textContent ? shown.textContent : (src ? src.value : "");
       }
-      composeActionsMenu.innerHTML = "";
-      items.forEach((item) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = `compose-actions-item${item.disabled ? " is-disabled" : ""}`;
-        btn.setAttribute("role", "menuitem");
-        btn.disabled = !!item.disabled;
-        const chord = typeof d.actionHotkeyChord === "function"
-          ? (d.actionHotkeyChord(item.id) || "")
-          : "";
-        btn.innerHTML = "";
-        const icon = document.createElement("span");
-        icon.className = "material-symbols-outlined";
-        icon.textContent = item.icon;
-        const label = document.createElement("span");
-        label.className = "compose-actions-label";
-        label.textContent = item.label;
-        btn.appendChild(icon);
-        btn.appendChild(label);
-        if (chord) {
-          const kbd = document.createElement("kbd");
-          kbd.className = "compose-actions-shortcut";
-          kbd.textContent = chord;
-          btn.appendChild(kbd);
-          btn.title = `${item.label} (${chord})`;
-        } else {
-          btn.title = item.label;
-        }
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (item.disabled) return;
-          setOpen(false);
-          run(item.id);
-        });
-        composeActionsMenu.appendChild(btn);
-      });
-    }
-
-    function fitMenuToViewport() {
-      if (!composeActionsMenu || !composeActionsBtn || composeActionsMenu.hidden) return;
-      const FloatMenu = global.AacFloatMenu;
-      if (!FloatMenu) return;
-      // Short fixed action list: shift into view, no scrollbar (must fit viewport).
-      // Above OSK (--z-osk: 110); keep in sync with css --z-compose-menu.
-      FloatMenu.place(composeActionsMenu, composeActionsBtn, {
-        prefer: "above",
-        overflow: "shift",
-        gap: 8,
-        pad: 8,
-        zIndex: 120
-      });
     }
 
     function setOpen(open) {
-      if (!composeActionsMenu || !composeActionsBtn) return;
-      composeActionsMenu.hidden = !open;
+      if (!panel || !composeActionsBtn) return;
+      panel.hidden = !open;
+      if (wrap) wrap.classList.toggle("is-actions", !!open);
       composeActionsBtn.setAttribute("aria-expanded", open ? "true" : "false");
-      if (open) {
-        render();
-        requestAnimationFrame(() => fitMenuToViewport());
-      } else if (global.AacFloatMenu) {
-        global.AacFloatMenu.clear(composeActionsMenu);
-      }
+      if (open) paintVolume();
     }
 
     function run(id) {
-      if (id === "new") d.clearDisplayText();
-      else if (id === "copy") d.copy();
-      else if (id === "paste") d.paste();
-      else if (id === "pin") d.startAssignFromDisplay();
-      else if (id === "replay") d.replayLastSpeech();
+      if (id === "new" && typeof d.clearDisplayText === "function") d.clearDisplayText();
+      else if (id === "pin" && typeof d.startAssignFromDisplay === "function") d.startAssignFromDisplay();
+      else if (id === "replay" && typeof d.replayLastSpeech === "function") d.replayLastSpeech();
+      else if (id === "copy" && typeof d.copy === "function") d.copy();
+      else if (id === "paste" && typeof d.paste === "function") d.paste();
+      else d.runCommand(id);
     }
 
     function bind() {
@@ -915,21 +862,43 @@
         e.stopPropagation();
         setOpen(!isOpen());
       });
-      document.addEventListener("click", (e) => {
-        if (!isOpen()) return;
-        const wrap = e.target.closest?.("#compose-actions-wrap");
-        if (!wrap) setOpen(false);
+      panel?.addEventListener("click", (e) => {
+        const btn = e.target.closest ? e.target.closest("[data-act]") : null;
+        if (!btn || !panel.contains(btn)) return;
+        const act = btn.getAttribute("data-act");
+        if (!act || act === "volume") return;
+        e.stopPropagation();
+        if (act === "close") {
+          setOpen(false);
+          return;
+        }
+        if (act === "volumeDown" || act === "volumeUp") {
+          if (typeof d.stepVolume === "function") d.stepVolume(act === "volumeDown" ? -1 : 1);
+          paintVolume();
+          return;
+        }
+        if (act === "edit") {
+          setOpen(false);
+          if (typeof d.editBoard === "function") d.editBoard();
+          return;
+        }
+        d.runCommand(act);
       });
-      // Re-fit when viewport/OSK size changes while the menu is open
-      const onViewportChange = () => {
-        if (isOpen()) fitMenuToViewport();
+      document.getElementById("board-volume")?.addEventListener("input", () => {
+        const src = document.getElementById("volume-slider");
+        const mirror = document.getElementById("board-volume");
+        if (!src || !mirror || src.value === mirror.value) {
+          paintVolume();
+          return;
+        }
+        src.value = mirror.value;
+        src.dispatchEvent(new Event("input", { bubbles: true }));
+        paintVolume();
+      });
+      document.getElementById("volume-slider")?.addEventListener("input", paintVolume);
+      const replay = () => {
+        if (typeof d.replayLastSpeech === "function") d.replayLastSpeech();
       };
-      window.addEventListener("resize", onViewportChange);
-      if (window.visualViewport) {
-        window.visualViewport.addEventListener("resize", onViewportChange);
-        window.visualViewport.addEventListener("scroll", onViewportChange);
-      }
-      const replay = () => d.replayLastSpeech();
       document.getElementById("compose-replay-btn")?.addEventListener("click", replay);
       document.getElementById("textarea-replay-btn")?.addEventListener("click", replay);
     }
@@ -938,7 +907,7 @@
       bind,
       isOpen,
       setOpen,
-      render,
+      render() {},
       run
     };
   }
@@ -995,6 +964,45 @@
   function coreFn(name) {
     if (!coreReady() || typeof coreApi[name] !== "function") return null;
     return coreApi[name];
+  }
+
+  /** Slim button JSON for the Rust planner. Audio bytes stay on the host. */
+  function buttonCorePayload(btn) {
+    const payload = {
+      label: btn.label || "",
+      sourceText: btn.sourceText || "",
+      utteranceText: btn.utteranceText || ""
+    };
+    if (btn.clipId) payload.clipId = btn.clipId;
+    if (btn.audioData && String(btn.audioData).trim()) payload.hasAudio = true;
+    if (btn.action) payload.action = btn.action;
+    return JSON.stringify(payload);
+  }
+
+  function normalizeButtonAction(btn) {
+    const fn = coreFn("normalizeButtonJson");
+    if (!fn || !btn) return null;
+    try {
+      const parsed = JSON.parse(fn(buttonCorePayload(btn)));
+      if (!parsed || typeof parsed !== "object" || !parsed.action || typeof parsed.action !== "object") {
+        return null;
+      }
+      return parsed.action;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function planButton(btn) {
+    const fn = coreFn("planButtonJson");
+    if (!fn || !btn) return null;
+    try {
+      const parsed = JSON.parse(fn(buttonCorePayload(btn)));
+      if (!parsed || typeof parsed !== "object") return null;
+      return parsed;
+    } catch (_) {
+      return null;
+    }
   }
 
   function qtTrim(text) {
@@ -1258,6 +1266,8 @@
     matchHarperAutoReplace,
     harperLintGroup,
     harperGroupEnabled,
+    normalizeButtonAction,
+    planButton,
     coreReady,
     attachCore,
     setCoreEnabled

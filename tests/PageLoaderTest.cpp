@@ -916,7 +916,8 @@ void PageLoaderTest::loadComposePage()
     QVERIFY(!doc.findGrid(QStringLiteral("keys_shift")));
     QCOMPARE(doc.findGrid(QStringLiteral("keys_sym"))->layers, QVector<int>({2}));
     QCOMPARE(doc.findGrid(QStringLiteral("keys_sym_row0"))->layers, QVector<int>({2}));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->layers, QVector<int>({3}));
+    QVERIFY(!doc.findGrid(QStringLiteral("keys_cmd")));
+    QVERIFY(!doc.findCell(QStringLiteral("rail_mode")));
     QVERIFY(!doc.findGrid(QStringLiteral("keys_sym_shift")));
     QVERIFY(doc.findCell(QStringLiteral("phrase")));
     QCOMPARE(doc.findCell(QStringLiteral("phrase"))->isInteractive(), false);
@@ -934,62 +935,9 @@ void PageLoaderTest::loadComposePage()
     QVERIFY(!doc.findCell(QStringLiteral("vol_back")));
     QVERIFY(!doc.findCell(QStringLiteral("cmd_clear")));
     QVERIFY(!doc.findCell(QStringLiteral("cmd_volume")));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->columns, 7);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_import"))->row, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_import"))->col, 5);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_import"))->actions[0].command,
-             QStringLiteral("compose.importFile"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_export"))->row, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_export"))->col, 6);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_export"))->actions[0].command,
-             QStringLiteral("compose.exportFile"));
-    const PageGrid* keysCmd = doc.findGrid(QStringLiteral("keys_cmd"));
-    QVERIFY(keysCmd);
-    bool trackOnCmd = false;
-    for (const PageCell& c : keysCmd->cells) {
-        if (c.id == QLatin1String("vol_track")) {
-            trackOnCmd = true;
-        }
-    }
-    QVERIFY(trackOnCmd);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_pin"))->row, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_pin"))->col, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_undo"))->row, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_undo"))->col, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_redo"))->row, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_redo"))->col, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_select"))->row, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_select"))->col, 2);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_deselect"))->row, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_deselect"))->col, 3);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_deselect"))->label, QStringLiteral("Deselect"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_deselect"))->icon, QStringLiteral("close"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_deselect"))->actions[0].command,
-             QStringLiteral("compose.deselect"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_cut"))->col, 4);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_copy"))->col, 5);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_paste"))->col, 6);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_keys"))->row, 2);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_keys"))->col, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_keys"))->actions[0].type, PageActionType::ShowLayers);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_keys"))->actions[0].layers, QVector<int>({1}));
-    QVERIFY(doc.findCell(QStringLiteral("vol_down")));
-    QCOMPARE(doc.findCell(QStringLiteral("vol_down"))->row, 2);
-    QCOMPARE(doc.findCell(QStringLiteral("vol_down"))->col, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("vol_down"))->actions[0].command,
-             QStringLiteral("volume.dec"));
-    QVERIFY(doc.findCell(QStringLiteral("vol_track")));
-    QCOMPARE(doc.findCell(QStringLiteral("vol_track"))->row, 2);
-    QCOMPARE(doc.findCell(QStringLiteral("vol_track"))->col, 2);
-    QCOMPARE(doc.findCell(QStringLiteral("vol_track"))->role, QStringLiteral("slider"));
-    QCOMPARE(doc.findCell(QStringLiteral("vol_track"))->caption, QStringLiteral("volume"));
-    QVERIFY(!doc.findCell(QStringLiteral("vol_track"))->isInteractive());
-    QVERIFY(!doc.findCell(QStringLiteral("vol_track"))->dwell.scanGrace.has_value());
-    QVERIFY(doc.findCell(QStringLiteral("vol_up")));
-    QCOMPARE(doc.findCell(QStringLiteral("vol_track"))->colSpan, 4);
-    QCOMPARE(doc.findCell(QStringLiteral("vol_up"))->col, 6);
-    QCOMPARE(doc.findCell(QStringLiteral("vol_up"))->actions[0].command,
-             QStringLiteral("volume.inc"));
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_import")));
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_export")));
+    QVERIFY(!doc.findCell(QStringLiteral("vol_track")));
     QVERIFY(!doc.findCell(QStringLiteral("cmd_files")));
     QVERIFY(!doc.findCell(QStringLiteral("topic_new")));
     QVERIFY(!doc.findCell(QStringLiteral("delword")));
@@ -1055,7 +1003,7 @@ void PageLoaderTest::loadComposePage()
              QStringLiteral("compose.speak"));
     QVERIFY(doc.findGrid(QStringLiteral("rail")));
     QVERIFY(doc.findGrid(QStringLiteral("soundboard")));
-    QVERIFY(doc.findCell(QStringLiteral("cmd_undo")));
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_undo")));
     QVERIFY(!doc.findCell(QStringLiteral("pin")));
     QVERIFY(!doc.findCell(QStringLiteral("cmd_edit")));
     QCOMPARE(doc.findCell(QStringLiteral("edit"))->label, QStringLiteral("Edit"));
@@ -1064,10 +1012,9 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(doc.findCell(QStringLiteral("edit"))->row, 0);
     QCOMPARE(doc.findCell(QStringLiteral("edit"))->col, 0);
     QVERIFY(!doc.findCell(QStringLiteral("cmd_actions")));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_pin"))->actions[0].command,
-             QStringLiteral("compose.pin"));
-    QVERIFY(doc.findCell(QStringLiteral("cmd_voice")));
-    QVERIFY(doc.findCell(QStringLiteral("cmd_history")));
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_pin")));
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_voice")));
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_history")));
     const PageCell* delivery = doc.findCell(QStringLiteral("delivery"));
     QVERIFY(delivery);
     QCOMPARE(delivery->label, QStringLiteral("Actions"));
@@ -1076,38 +1023,15 @@ void PageLoaderTest::loadComposePage()
     QCOMPARE(delivery->row, 0);
     QCOMPARE(delivery->col, 0);
     QCOMPARE(delivery->colSpan, 1);
-    QCOMPARE(delivery->actions[0].type, PageActionType::ShowLayers);
-    QCOMPARE(delivery->actions[0].layers, QVector<int>({3}));
+    QCOMPARE(delivery->actions[0].type, PageActionType::Command);
+    QCOMPARE(delivery->actions[0].command, QStringLiteral("compose.toggleBoardActions"));
     QVERIFY(!doc.findCell(QStringLiteral("delivery_s")));
     QVERIFY(doc.findCell(QStringLiteral("delivery_sym")));
+    QCOMPARE(doc.findCell(QStringLiteral("delivery_sym"))->actions[0].command,
+             QStringLiteral("compose.toggleBoardActions"));
     QVERIFY(!doc.findCell(QStringLiteral("delivery_ss")));
-    QVERIFY(doc.findGrid(QStringLiteral("keys_cmd")));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->layers, QVector<int>({3}));
-    QCOMPARE(doc.findGrid(QStringLiteral("keys_cmd"))->row, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_select"))->actions[0].command,
-             QStringLiteral("compose.selectAll"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_style"))->actions[0].command,
-             QStringLiteral("compose.openStyles"));
     QVERIFY(!doc.findGrid(QStringLiteral("keys_style")));
-    QVERIFY(doc.findCell(QStringLiteral("cmd_tag")));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_tag"))->label, QStringLiteral("Tag"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_tag"))->icon, QStringLiteral("sell"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_tag"))->row, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_tag"))->col, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_tag"))->colSpan, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_tag"))->actions[0].command,
-             QStringLiteral("compose.openTags"));
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_undo"))->col, 0);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_style"))->col, 2);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_style"))->colSpan, 1);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_voice"))->col, 3);
-    QCOMPARE(doc.findCell(QStringLiteral("cmd_history"))->col, 4);
-    for (const PageCell& c : keysCmd->cells) {
-        if (c.role == QLatin1String("slider")) {
-            continue;
-        }
-        QVERIFY2(!c.icon.isEmpty(), qPrintable(c.id));
-    }
+    QVERIFY(!doc.findCell(QStringLiteral("cmd_tag")));
     QVERIFY(!doc.findGrid(QStringLiteral("keys_tags")));
     QVERIFY(!doc.findCell(QStringLiteral("tags")));
     QVERIFY(doc.findCell(QStringLiteral("speak")));
@@ -1122,7 +1046,7 @@ void PageLoaderTest::loadComposePage()
         }
         return QString();
     };
-    for (const char* gid : {"keys", "keys_sym", "keys_cmd"}) {
+    for (const char* gid : {"keys", "keys_sym"}) {
         const PageGrid* g = doc.findGrid(QLatin1String(gid));
         QVERIFY2(g, gid);
         QVERIFY2(winTab(*g).isEmpty(), qPrintable(winTab(*g)));
@@ -1250,8 +1174,9 @@ void PageLoaderTest::findCellMutateDoesNotShareCopy()
     phrase->rows = 2;
 
     QCOMPARE(doc.findCell(QStringLiteral("delivery"))->label, QStringLiteral("Actions"));
-    QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].type, PageActionType::ShowLayers);
-    QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].layers, QVector<int>({3}));
+    QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].type, PageActionType::Command);
+    QCOMPARE(doc.findCell(QStringLiteral("delivery"))->actions[0].command,
+             QStringLiteral("compose.toggleBoardActions"));
     QCOMPARE(doc.findCell(QStringLiteral("clear"))->label, QString());
     QCOMPARE(doc.findGrid(QStringLiteral("phrase"))->cells.size(), 3);
     QCOMPARE(doc.findGrid(QStringLiteral("phrase"))->rows, 1);

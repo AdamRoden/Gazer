@@ -179,6 +179,9 @@ QByteArray SoundboardStore::exportWorkspace(const WorkspaceExportSettings& setti
                 }
                 bo.insert(QStringLiteral("audioData"),
                           audio.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(audio));
+                if (!b.actionType.isEmpty()) {
+                    bo.insert(QStringLiteral("action"), buttonActionJson(b));
+                }
                 bo.insert(QStringLiteral("effectsBaked"), withAudio && !audio.isEmpty() && b.effectsBaked);
                 bo.insert(QStringLiteral("col"), b.col);
                 bo.insert(QStringLiteral("row"), b.row);
@@ -482,6 +485,13 @@ bool SoundboardStore::importWorkspace(const QJsonObject& root, WorkspaceMode mod
             if (rawButton.contains(QLatin1String("rowSpan"))) {
                 dest->rowSpan = norm.rowSpan;
             }
+            if (rawButton.contains(QLatin1String("action"))) {
+                dest->actionType = norm.actionType;
+                dest->actionVoiceId = norm.actionVoiceId;
+                dest->actionStyle = norm.actionStyle;
+                dest->actionTag = norm.actionTag;
+                dest->actionCommand = norm.actionCommand;
+            }
             if (rawButton.contains(QLatin1String("audioData"))) {
                 const QString data = rawButton.value(QStringLiteral("audioData")).toString();
                 if (data.startsWith(QLatin1String("data:"))) {
@@ -554,6 +564,7 @@ bool SoundboardStore::importWorkspace(const QJsonObject& root, WorkspaceMode mod
             live->clipId = clipId;
         }
     }
+    normalizeAll();
     if (imported) {
         *imported = parsed;
     }

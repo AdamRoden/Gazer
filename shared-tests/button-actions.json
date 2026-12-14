@@ -1,0 +1,328 @@
+{
+  "cases": [
+    {
+      "id": "speakFromUtterance",
+      "op": "normalizeButton",
+      "input": {"label": "Hi", "sourceText": "source", "utteranceText": "hello"},
+      "expect": {"label": "Hi", "sourceText": "source", "utteranceText": "hello", "action": {"type": "speak"}}
+    },
+    {
+      "id": "speakFromSource",
+      "op": "normalizeButton",
+      "input": {"label": "Hi", "sourceText": "source", "utteranceText": ""},
+      "expect": {"label": "Hi", "sourceText": "source", "utteranceText": "", "action": {"type": "speak"}}
+    },
+    {
+      "id": "speakFromLabel",
+      "op": "normalizeButton",
+      "input": {"label": "Hi"},
+      "expect": {"label": "Hi", "action": {"type": "speak"}}
+    },
+    {
+      "id": "emptyIsSpeak",
+      "op": "normalizeButton",
+      "input": {},
+      "expect": {"action": {"type": "speak"}}
+    },
+    {
+      "id": "clipOnlyPlays",
+      "op": "normalizeButton",
+      "input": {"label": "Bark", "clipId": "abc", "utteranceText": ""},
+      "expect": {"label": "Bark", "clipId": "abc", "utteranceText": "", "action": {"type": "playSound"}}
+    },
+    {
+      "id": "dataUrlPlays",
+      "op": "normalizeButton",
+      "input": {"label": "Bark", "audioData": "data:audio/mpeg;base64,QQ==", "utteranceText": ""},
+      "expect": {"label": "Bark", "audioData": "data:audio/mpeg;base64,QQ==", "utteranceText": "", "action": {"type": "playSound"}}
+    },
+    {
+      "id": "hasAudioPlays",
+      "op": "normalizeButton",
+      "input": {"label": "Bark", "hasAudio": true, "utteranceText": ""},
+      "expect": {"label": "Bark", "utteranceText": "", "action": {"type": "playSound"}}
+    },
+    {
+      "id": "whitespaceUtterancePlays",
+      "op": "normalizeButton",
+      "input": {"clipId": "abc", "utteranceText": "   "},
+      "expect": {"clipId": "abc", "utteranceText": "   ", "action": {"type": "playSound"}}
+    },
+    {
+      "id": "utteranceBeatsClip",
+      "op": "normalizeButton",
+      "input": {"utteranceText": "Say", "clipId": "abc"},
+      "expect": {"utteranceText": "Say", "clipId": "abc", "action": {"type": "speak"}}
+    },
+    {
+      "id": "explicitSpeakKeepsClip",
+      "op": "normalizeButton",
+      "input": {"clipId": "abc", "utteranceText": "", "action": {"type": "speak"}},
+      "expect": {"clipId": "abc", "utteranceText": "", "action": {"type": "speak"}}
+    },
+    {
+      "id": "explicitPlayKeepsUtterance",
+      "op": "normalizeButton",
+      "input": {"utteranceText": "Say", "action": {"type": "playSound"}},
+      "expect": {"utteranceText": "Say", "action": {"type": "playSound"}}
+    },
+    {
+      "id": "assignAll",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "assign", "voiceId": "v1", "style": "whisper", "tag": "soft"}},
+      "expect": {"action": {"type": "assign", "voiceId": "v1", "style": "whisper", "tag": "soft"}}
+    },
+    {
+      "id": "assignVoice",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "assign", "voiceId": "v1"}},
+      "expect": {"action": {"type": "assign", "voiceId": "v1"}}
+    },
+    {
+      "id": "assignStyle",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "assign", "style": "whisper"}},
+      "expect": {"action": {"type": "assign", "style": "whisper"}}
+    },
+    {
+      "id": "assignTag",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "assign", "tag": "soft"}},
+      "expect": {"action": {"type": "assign", "tag": "soft"}}
+    },
+    {
+      "id": "assignEmpty",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "assign"}},
+      "expect": {"action": {"type": "assign"}}
+    },
+    {
+      "id": "assignBlanksDropped",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "assign", "voiceId": "  ", "style": "", "tag": " soft "}},
+      "expect": {"action": {"type": "assign", "tag": "soft"}}
+    },
+    {
+      "id": "commandSelectAll",
+      "op": "normalizeButton",
+      "input": {"label": "All", "action": {"type": "command", "command": "selectAll"}},
+      "expect": {"label": "All", "action": {"type": "command", "command": "selectAll"}}
+    },
+    {
+      "id": "unknownCommand",
+      "op": "normalizeButton",
+      "input": {"label": "X", "action": {"type": "command", "command": "nope"}},
+      "expect": {"label": "X", "action": {"type": "command"}}
+    },
+    {
+      "id": "blankCommand",
+      "op": "normalizeButton",
+      "input": {"action": {"type": "command", "command": "  "}},
+      "expect": {"action": {"type": "command"}}
+    },
+    {
+      "id": "bareSpeak",
+      "op": "normalizeButton",
+      "input": {"label": "Hi", "action": "speak"},
+      "expect": {"label": "Hi", "action": {"type": "speak"}}
+    },
+    {
+      "id": "unknownTypeInfers",
+      "op": "normalizeButton",
+      "input": {"clipId": "abc", "action": {"type": "dance"}},
+      "expect": {"clipId": "abc", "action": {"type": "playSound"}}
+    },
+    {
+      "id": "invalidJson",
+      "op": "normalizeButton",
+      "input": {"raw": "not-json"},
+      "expect": {"ok": false, "error": "Invalid button"}
+    },
+    {
+      "id": "invalidArray",
+      "op": "normalizeButton",
+      "input": {"raw": "[1]"},
+      "expect": {"ok": false, "error": "Invalid button"}
+    },
+    {
+      "id": "extraFieldKept",
+      "op": "normalizeButton",
+      "input": {"label": "Hi", "note": "keep"},
+      "expect": {"label": "Hi", "note": "keep", "action": {"type": "speak"}}
+    },
+    {
+      "id": "storedBoardKeepsFields",
+      "op": "normalizeButton",
+      "input": {"id": "b1", "label": "Hello", "sourceText": "Hello", "utteranceText": "Hello", "clipId": "", "col": 1, "row": 2},
+      "expect": {"id": "b1", "label": "Hello", "sourceText": "Hello", "utteranceText": "Hello", "clipId": "", "col": 1, "row": 2, "action": {"type": "speak"}}
+    },
+    {
+      "id": "planSpeakInsert",
+      "op": "planButton",
+      "input": {"label": "Hi", "sourceText": "source", "utteranceText": "  hello  "},
+      "expect": {"ok": true, "type": "speak", "text": "hello", "insert": true, "insertText": "hello", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planSpeakFromSource",
+      "op": "planButton",
+      "input": {"label": "Lab", "sourceText": " src "},
+      "expect": {"ok": true, "type": "speak", "text": "src", "insert": true, "insertText": "src", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planSpeakFromLabel",
+      "op": "planButton",
+      "input": {"label": " Lab "},
+      "expect": {"ok": true, "type": "speak", "text": "Lab", "insert": true, "insertText": "Lab", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planEmptySpeak",
+      "op": "planButton",
+      "input": {},
+      "expect": {"ok": true, "type": "speak", "text": "", "insert": true, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planLegacyClip",
+      "op": "planButton",
+      "input": {"clipId": "abc", "utteranceText": "", "sourceText": "fallback"},
+      "expect": {"ok": true, "type": "playSound", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planDataUrl",
+      "op": "planButton",
+      "input": {"audioData": "data:audio/wav;base64,QQ=="},
+      "expect": {"ok": true, "type": "playSound", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planHasAudio",
+      "op": "planButton",
+      "input": {"hasAudio": true, "label": "Bark"},
+      "expect": {"ok": true, "type": "playSound", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planUtteranceBeatsClip",
+      "op": "planButton",
+      "input": {"utteranceText": "Say", "clipId": "abc", "label": "Lab"},
+      "expect": {"ok": true, "type": "speak", "text": "Say", "insert": true, "insertText": "Say", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planExplicitPlay",
+      "op": "planButton",
+      "input": {"utteranceText": "Say", "action": {"type": "playSound"}},
+      "expect": {"ok": true, "type": "playSound", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planAssignPartial",
+      "op": "planButton",
+      "input": {"action": {"type": "assign", "style": " whisper "}},
+      "expect": {"ok": true, "type": "assign", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "whisper", "tag": "", "command": ""}
+    },
+    {
+      "id": "planAssignAll",
+      "op": "planButton",
+      "input": {"action": {"type": "assign", "voiceId": "v1", "style": "whisper", "tag": "soft"}},
+      "expect": {"ok": true, "type": "assign", "text": "", "insert": false, "insertText": "", "voiceId": "v1", "style": "whisper", "tag": "soft", "command": ""}
+    },
+    {
+      "id": "planEmptyAssign",
+      "op": "planButton",
+      "input": {"action": {"type": "assign"}},
+      "expect": {"ok": true, "type": "assign", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planUnknown",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "nope"}},
+      "expect": {"ok": false, "error": "Unknown command", "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planBlankCommand",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "  "}},
+      "expect": {"ok": false, "error": "Unknown command", "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planInvalid",
+      "op": "planButton",
+      "input": {"raw": "nope"},
+      "expect": {"ok": false, "error": "Invalid button", "type": "", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": ""}
+    },
+    {
+      "id": "planSelectAll",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "selectAll"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "selectAll"}
+    },
+    {
+      "id": "planDeselect",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "deselect"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "deselect"}
+    },
+    {
+      "id": "planCut",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "cut"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "cut"}
+    },
+    {
+      "id": "planCopy",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "copy"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "copy"}
+    },
+    {
+      "id": "planPaste",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "paste"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "paste"}
+    },
+    {
+      "id": "planUndo",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "undo"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "undo"}
+    },
+    {
+      "id": "planRedo",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "redo"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "redo"}
+    },
+    {
+      "id": "planOpenVoices",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "openVoices"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "openVoices"}
+    },
+    {
+      "id": "planOpenStyles",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "openStyles"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "openStyles"}
+    },
+    {
+      "id": "planOpenTags",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "openTags"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "openTags"}
+    },
+    {
+      "id": "planOpenHistory",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "openHistory"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "openHistory"}
+    },
+    {
+      "id": "planImport",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "import"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "import"}
+    },
+    {
+      "id": "planExport",
+      "op": "planButton",
+      "input": {"action": {"type": "command", "command": "export"}},
+      "expect": {"ok": true, "type": "command", "text": "", "insert": false, "insertText": "", "voiceId": "", "style": "", "tag": "", "command": "export"}
+    }
+  ]
+}

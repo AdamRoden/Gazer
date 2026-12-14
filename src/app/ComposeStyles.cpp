@@ -31,6 +31,12 @@ QString encodeStyleName(const QString& name)
 
 void ComposeUi::applyStyle(const QString& encoded)
 {
+    if (m_formPick == FormPick::Style) {
+        const QString raw = QUrl::fromPercentEncoding(encoded.toUtf8());
+        m_formStyle = VoiceStyles::normalizeStyleName(raw);
+        finishFormPick();
+        return;
+    }
     const QString raw = QUrl::fromPercentEncoding(encoded.toUtf8());
     const QString name = VoiceStyles::normalizeStyleName(raw);
     if (name.isEmpty()) {
@@ -42,6 +48,11 @@ void ComposeUi::applyStyle(const QString& encoded)
 
 void ComposeUi::clearStyle()
 {
+    if (m_formPick == FormPick::Style) {
+        m_formStyle.clear();
+        finishFormPick();
+        return;
+    }
     if (m_settings.speechStyle.isEmpty()) {
         return;
     }

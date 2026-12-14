@@ -204,6 +204,7 @@ set(GAZER_SOURCES
     src/assist/VoiceStyles.cpp
     src/assist/VoiceCatalog.cpp
     src/assist/SoundboardStore.cpp
+    src/assist/SoundboardAction.cpp
     src/assist/SoundboardWorkspace.cpp
     src/assist/SpeechHistory.cpp
     src/assist/Mp3File.cpp
@@ -746,6 +747,7 @@ add_executable(GazerSpeechTests
     src/assist/HarperClient.cpp
     src/assist/VoiceCatalog.cpp
     src/assist/SoundboardStore.cpp
+    src/assist/SoundboardAction.cpp
     src/assist/SoundboardWorkspace.cpp
     src/assist/SpeechHistory.cpp
     src/assist/Mp3File.cpp

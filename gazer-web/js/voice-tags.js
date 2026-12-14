@@ -153,6 +153,7 @@
       bind: () => list.bind(),
       names,
       replaceFromNames,
+      open: () => list.open(),
       close: () => list.close(),
       paintList: () => list.paint()
     };
