@@ -164,11 +164,13 @@ impl HarperEngine {
         if word.is_empty() {
             return Vec::new();
         }
-        let mut config = LintConfig::default();
-        config.grammar = false;
-        config.capitalization = false;
-        config.punctuation = false;
-        config.style = false;
+        let config = LintConfig {
+            grammar: false,
+            capitalization: false,
+            punctuation: false,
+            style: false,
+            ..LintConfig::default()
+        };
         let result = self.lint_all(word, &config);
         let mut out: Vec<String> = Vec::new();
         for lint in result.lints {

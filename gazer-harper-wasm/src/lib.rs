@@ -56,25 +56,30 @@ fn parse_config(raw: &str) -> Result<LintConfig, String> {
     let obj = value
         .as_object()
         .ok_or_else(|| "config JSON must be an object".to_owned())?;
-    let mut config = LintConfig::default();
-    if let Some(dialect) = obj.get("dialect") {
-        config.dialect = json_string(dialect, "dialect")?;
-    }
-    config.spelling = json_bool(obj.get("spelling"), "spelling")?.unwrap_or(true);
-    config.grammar = json_bool(obj.get("grammar"), "grammar")?.unwrap_or(true);
-    config.capitalization = json_bool(obj.get("capitalization"), "capitalization")?.unwrap_or(true);
-    config.punctuation = json_bool(obj.get("punctuation"), "punctuation")?.unwrap_or(true);
-    config.style = json_bool(obj.get("style"), "style")?.unwrap_or(false);
-    if let Some(words) = obj.get("ignored_words") {
+    let dialect = if let Some(dialect) = obj.get("dialect") {
+        json_string(dialect, "dialect")?
+    } else {
+        LintConfig::default().dialect
+    };
+    let ignored_words = if let Some(words) = obj.get("ignored_words") {
         let list = words
             .as_array()
             .ok_or_else(|| "ignored_words must be an array".to_owned())?;
-        config.ignored_words = list
-            .iter()
+        list.iter()
             .map(|word| json_string(word, "ignored_words"))
-            .collect::<Result<Vec<_>, _>>()?;
-    }
-    Ok(config)
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
+    Ok(LintConfig {
+        dialect,
+        spelling: json_bool(obj.get("spelling"), "spelling")?.unwrap_or(true),
+        grammar: json_bool(obj.get("grammar"), "grammar")?.unwrap_or(true),
+        capitalization: json_bool(obj.get("capitalization"), "capitalization")?.unwrap_or(true),
+        punctuation: json_bool(obj.get("punctuation"), "punctuation")?.unwrap_or(true),
+        style: json_bool(obj.get("style"), "style")?.unwrap_or(false),
+        ignored_words,
+    })
 }
 
 fn json_string(value: &serde_json::Value, field: &str) -> Result<String, String> {

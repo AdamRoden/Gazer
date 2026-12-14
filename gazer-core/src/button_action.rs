@@ -33,7 +33,9 @@ enum Action {
         tag: String,
     },
     /// `command` empty means the id was missing or not in [`BUTTON_COMMANDS`].
-    Command { command: String },
+    Command {
+        command: String,
+    },
 }
 
 /// Fill `action` from the legacy phrase and clip fields. Other fields stay.
@@ -58,10 +60,10 @@ pub fn normalize_button_json(raw: &str) -> String {
 /// what the insert chip writes. Assign fields and `command` are empty when unset.
 pub fn plan_button_json(raw: &str) -> String {
     let Ok(value) = serde_json::from_str::<Value>(raw) else {
-        return plan_json(false, "Invalid button", "", "", false, "", "", "", "", "").to_string();
+        return Plan::invalid("Invalid button").into_value().to_string();
     };
     let Value::Object(mut map) = value else {
-        return plan_json(false, "Invalid button", "", "", false, "", "", "", "", "").to_string();
+        return Plan::invalid("Invalid button").into_value().to_string();
     };
     normalize_map(&mut map);
     plan_map(&map).to_string()
@@ -141,7 +143,11 @@ fn action_value(action: &Action) -> Value {
         Action::PlaySound => {
             obj.insert("type".to_owned(), Value::String("playSound".to_owned()));
         }
-        Action::Assign { voice_id, style, tag } => {
+        Action::Assign {
+            voice_id,
+            style,
+            tag,
+        } => {
             obj.insert("type".to_owned(), Value::String("assign".to_owned()));
             push_some(&mut obj, "voiceId", voice_id);
             push_some(&mut obj, "style", style);
@@ -166,17 +172,35 @@ fn plan_map(map: &Map<String, Value>) -> Value {
     match action {
         Action::Speak => {
             let text = speak_text(map);
-            plan_json(true, "", "speak", &text, true, &text, "", "", "", "")
+            Plan {
+                text: &text,
+                insert: true,
+                insert_text: &text,
+                ..Plan::ok("speak")
+            }
+            .into_value()
         }
-        Action::PlaySound => plan_json(true, "", "playSound", "", false, "", "", "", "", ""),
-        Action::Assign { voice_id, style, tag } => {
-            plan_json(true, "", "assign", "", false, "", &voice_id, &style, &tag, "")
+        Action::PlaySound => Plan::ok("playSound").into_value(),
+        Action::Assign {
+            voice_id,
+            style,
+            tag,
+        } => Plan {
+            voice_id: &voice_id,
+            style: &style,
+            tag: &tag,
+            ..Plan::ok("assign")
         }
+        .into_value(),
         Action::Command { command } => {
             if command.is_empty() {
-                plan_json(false, "Unknown command", "command", "", false, "", "", "", "", "")
+                Plan::reject("Unknown command", "command").into_value()
             } else {
-                plan_json(true, "", "command", "", false, "", "", "", "", &command)
+                Plan {
+                    command: &command,
+                    ..Plan::ok("command")
+                }
+                .into_value()
             }
         }
     }
@@ -200,30 +224,75 @@ fn trimmed(map: &Map<String, Value>, key: &str) -> String {
     }
 }
 
-fn plan_json(
+/// Press plan written as JSON. Empty strings stay empty in the object.
+struct Plan<'a> {
     ok: bool,
-    error: &str,
-    kind: &str,
-    text: &str,
+    error: &'a str,
+    kind: &'a str,
+    text: &'a str,
     insert: bool,
-    insert_text: &str,
-    voice_id: &str,
-    style: &str,
-    tag: &str,
-    command: &str,
-) -> Value {
-    let mut obj = Map::new();
-    obj.insert("ok".to_owned(), Value::Bool(ok));
-    if !error.is_empty() {
-        obj.insert("error".to_owned(), Value::String(error.to_owned()));
+    insert_text: &'a str,
+    voice_id: &'a str,
+    style: &'a str,
+    tag: &'a str,
+    command: &'a str,
+}
+
+impl<'a> Plan<'a> {
+    fn invalid(error: &'a str) -> Self {
+        Self::reject(error, "")
     }
-    obj.insert("type".to_owned(), Value::String(kind.to_owned()));
-    obj.insert("text".to_owned(), Value::String(text.to_owned()));
-    obj.insert("insert".to_owned(), Value::Bool(insert));
-    obj.insert("insertText".to_owned(), Value::String(insert_text.to_owned()));
-    obj.insert("voiceId".to_owned(), Value::String(voice_id.to_owned()));
-    obj.insert("style".to_owned(), Value::String(style.to_owned()));
-    obj.insert("tag".to_owned(), Value::String(tag.to_owned()));
-    obj.insert("command".to_owned(), Value::String(command.to_owned()));
-    Value::Object(obj)
+
+    fn reject(error: &'a str, kind: &'a str) -> Self {
+        Self {
+            ok: false,
+            error,
+            kind,
+            text: "",
+            insert: false,
+            insert_text: "",
+            voice_id: "",
+            style: "",
+            tag: "",
+            command: "",
+        }
+    }
+
+    fn ok(kind: &'a str) -> Self {
+        Self {
+            ok: true,
+            error: "",
+            kind,
+            text: "",
+            insert: false,
+            insert_text: "",
+            voice_id: "",
+            style: "",
+            tag: "",
+            command: "",
+        }
+    }
+
+    fn into_value(self) -> Value {
+        let mut obj = Map::new();
+        obj.insert("ok".to_owned(), Value::Bool(self.ok));
+        if !self.error.is_empty() {
+            obj.insert("error".to_owned(), Value::String(self.error.to_owned()));
+        }
+        obj.insert("type".to_owned(), Value::String(self.kind.to_owned()));
+        obj.insert("text".to_owned(), Value::String(self.text.to_owned()));
+        obj.insert("insert".to_owned(), Value::Bool(self.insert));
+        obj.insert(
+            "insertText".to_owned(),
+            Value::String(self.insert_text.to_owned()),
+        );
+        obj.insert(
+            "voiceId".to_owned(),
+            Value::String(self.voice_id.to_owned()),
+        );
+        obj.insert("style".to_owned(), Value::String(self.style.to_owned()));
+        obj.insert("tag".to_owned(), Value::String(self.tag.to_owned()));
+        obj.insert("command".to_owned(), Value::String(self.command.to_owned()));
+        Value::Object(obj)
+    }
 }

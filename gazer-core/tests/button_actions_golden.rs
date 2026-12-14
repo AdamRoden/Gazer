@@ -35,8 +35,8 @@ fn button_actions_golden() {
         let expect = case.get("expect").cloned().unwrap_or(Value::Null);
         assert_eq!(actual, expect, "{id}");
         if op == "normalizeButton" && actual.get("action").is_some() {
-            let again: Value = serde_json::from_str(&normalize_button_json(&actual.to_string()))
-                .expect(id);
+            let again: Value =
+                serde_json::from_str(&normalize_button_json(&actual.to_string())).expect(id);
             assert_eq!(again, actual, "{id} normalize twice");
         }
     }
