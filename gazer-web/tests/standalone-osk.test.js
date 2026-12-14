@@ -124,8 +124,7 @@ function bootOsk() {
       closest(sel) {
         let n = this;
         while (n) {
-          if (sel === "#osk-panel" && n.id === "osk-panel") return n;
-          if (sel === "#harper-bar" && n.id === "harper-bar") return n;
+          if (sel.charAt(0) === "#" && n.id === sel.slice(1)) return n;
           if (sel === ".harper-bar" && n.classList.contains("harper-bar")) return n;
           if (sel === "button" && n.tagName === "button") return n;
           if (sel.startsWith(".") && n.className && n.className.split(/\s+/).includes(sel.slice(1))) return n;
@@ -320,6 +319,30 @@ function bootOsk() {
   harperBtn.blurTo(outsideBtn);
   await new Promise((r) => setTimeout(r, 0));
   assert.strictEqual(box.panel.hidden, true, "hides when focus leaves .harper-bar to outside element");
+
+  const sidebar = box.document.createElement("aside");
+  sidebar.id = "sidebar-left";
+  const topicBtn = box.document.createElement("button");
+  topicBtn.className = "topic-rail-btn";
+  sidebar.appendChild(topicBtn);
+  const navBtn = box.document.createElement("button");
+  navBtn.className = "sidebar-nav-btn";
+  sidebar.appendChild(navBtn);
+
+  box.input.focus();
+  box.input.blurTo(topicBtn);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(box.panel.hidden, false, "topics sidebar keeps the keyboard open");
+
+  topicBtn.blurTo(navBtn);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(box.panel.hidden, false, "Voice, History, and Settings buttons stay in the sidebar");
+
+  const voiceForm = box.document.createElement("section");
+  voiceForm.id = "voice-form";
+  navBtn.blurTo(voiceForm);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.strictEqual(box.panel.hidden, true, "opening Voice, History, or Settings hides the keyboard");
 
   box.input.focus();
   box.input.blurTo(null);

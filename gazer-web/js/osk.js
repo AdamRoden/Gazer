@@ -807,7 +807,8 @@
 
   /**
    * Focus that should keep the keyboard open: the compose field, the panel
-   * (keys and prediction chips), or the Harper bar.
+   * (keys and prediction chips), the Harper bar, or the topics sidebar.
+   * Voice, History, and Settings close it by focusing their own forms.
    */
   function focusKeepsOsk(el) {
     if (!el) return false;
@@ -817,6 +818,7 @@
     if (root && (el === root || (root.contains && root.contains(el)))) return true;
     if (typeof el.closest === "function") {
       if (el.closest("#osk-panel") || el.closest("#harper-bar") || el.closest(".harper-bar")) return true;
+      if (el.closest("#sidebar-left")) return true;
     }
     return false;
   }
@@ -824,7 +826,8 @@
   /**
    * Apply allowed ∧ preference → DOM, soft-KB policy, chrome.
    * enabled stays on while the panel auto-hides, so the Settings toggle and
-   * inputmode=none stay put. shown also requires compose (or keyboard chrome) focus.
+   * inputmode=none stay put. shown also requires focus in the compose field,
+   * the keyboard, the Harper bar, or the topics sidebar.
    * Never writes localStorage (preference is only persisted on explicit toggle).
    */
   function applyOskMode() {
@@ -866,7 +869,7 @@
     }
   }
 
-  /** After blur, hide only if focus did not land in the compose field or keyboard chrome. */
+  /** After blur, hide only if focus left every region that keeps the keyboard. */
   function scheduleOskHideCheck() {
     const check = () => {
       if (focusKeepsOsk(document.activeElement)) return;
