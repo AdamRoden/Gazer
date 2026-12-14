@@ -141,7 +141,7 @@ assert.ok(html.indexOf("js/harper-ui.js") < html.indexOf("js/app.js"));
 assert.ok(!html.includes("js/harper/"));
 
 const sw = fs.readFileSync(path.join(web, "sw.js"), "utf8");
-assert.ok(sw.includes('const CACHE_NAME = "gazer-web-v5"'));
+assert.ok(sw.includes('const CACHE_NAME = "gazer-web-v6"'));
 const precache = sw.match(/const PRECACHE = \[([\s\S]*?)\];/);
 assert.ok(precache);
 assert.ok(precache[1].includes('"./js/harper-ui.js"'));
