@@ -1,4 +1,4 @@
-//! Compose text rules and Language Control (Harper) rules shared with the Gazer desktop app.
+//! Compose text rules, page documents, and Language Control (Harper) rules shared with the Gazer desktop app.
 //!
 //! Indexes are UTF-16 code units, matching `QString` and JavaScript strings.
 //! See the character-class notes on [`is_qt_space`].
@@ -7,6 +7,7 @@
 
 mod button_action;
 mod harper_rules;
+pub mod page;
 mod speak_settings;
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};

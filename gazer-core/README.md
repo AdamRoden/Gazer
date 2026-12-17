@@ -1,6 +1,6 @@
 # gazer-core
 
-Compose text rules, board-button actions, and Language Control (Harper) rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, the board-button planner in `src/button_action.rs`, and the pure Harper helpers in `HarperRules.h` / `HarperLint.cpp` (dialect, dictionary, abbreviations, open token, auto-replace, lint groups). No Qt or web dependencies. `serde_json` (with `preserve_order`) is the only runtime crate, used so a button keeps unknown fields when `action` is filled in.
+Compose text rules, page documents, board-button actions, and Language Control (Harper) rules for Gazer, in Rust. The crate ports desktop `ComposeBuffer` tokenize, padded insert, and word removal, plus `planPhraseInsert` / `planPhraseBackspace`, the board-button planner in `src/button_action.rs`, the Page XML document (`load_page_xml` / `write_page_xml`), and the pure Harper helpers in `HarperRules.h` / `HarperLint.cpp` (dialect, dictionary, abbreviations, open token, auto-replace, lint groups). No Qt or web dependencies. Runtime crates are `serde_json` (with `preserve_order`, so a button keeps unknown fields when `action` is filled in) and `roxmltree` (Page XML).
 
 The Windows app calls these functions through `gazer-core-ffi`. `gazer-web/` loads the wasm build. The edit shape matches the C++ helpers. Abbreviation expansion in the web UI is not wired up yet.
 
@@ -19,6 +19,12 @@ Every index (`start`, `end`, `caret`, and word positions) is a UTF-16 code-unit 
 - `harper_open_token` and `match_harper_auto_replace` use UTF-16 offsets. Auto-replace compares with Unicode casefold and keeps the longest short form.
 - `harper_lint_group` is the desktop `kRuleGroups` table. An unknown name is `Grammar`. Style is off in `HarperLintFilter::default`.
 - `speak_settings` reads and patches the Speak keys in `settings.json` (`composePredictions`, `harperEnabled`, dialect, category switches, `harperDictionary`, `harperReplacements`). Missing keys and wrong JSON types keep the current value. A patch leaves every other key in place.
+
+## Page documents
+
+`page::load_page_xml` and `page::load_page_file` read a Page XML file into the tree `PageLoader` builds (page, styles, dwells, grids, cells, zones, phases, and actions). `page::write_page_xml` writes that tree and omits the same defaults `PageWriter` omits. Load the written text again to check it. A byte-identical file is not the goal.
+
+The Qt app still loads and saves boards with `PageLoader` and `PageWriter`. A missing attribute, a legacy name (`margin`, `activeState`, `Cell`, `SubGrid`), or a bad token should fail or default the same way the C++ loader does. Do not point Qt at this reader until a load of every shipped layout still matches those facts.
 
 ## License
 
