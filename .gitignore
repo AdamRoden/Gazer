@@ -33,6 +33,7 @@ gazer.log
 gazer-core/target
 gazer-core-ffi/target
 gazer-core-wasm/target
+gazer-desktop/target
 gazer-harper/target
 gazer-harper-wasm/target
 gazer-predict/target

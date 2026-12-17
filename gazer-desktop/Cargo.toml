@@ -1,0 +1,14 @@
+[package]
+name = "gazer-desktop"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "egui Speak scratch surface that calls the shared Gazer crates directly"
+publish = false
+readme = "README.md"
+
+[dependencies]
+eframe = "0.38"
+gazer-core = { path = "../gazer-core" }
+gazer-harper = { path = "../gazer-harper" }
+gazer-predict = { path = "../gazer-predict" }
