@@ -7,8 +7,13 @@
 
 mod button_action;
 mod harper_rules;
+mod speak_settings;
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};
+
+pub use speak_settings::{
+    apply_speak_settings, patch_speak_settings, speak_settings_from_json, SpeakSettings,
+};
 
 pub use harper_rules::{
     canonical_harper_dialect, harper_dictionary_lines, harper_group_enabled, harper_is_closer,

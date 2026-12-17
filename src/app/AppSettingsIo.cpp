@@ -1,5 +1,6 @@
 #include "app/AppSettings.h"
 
+#include "assist/HarperCore.h"
 #include "assist/GazeFollowProfile.h"
 #include "assist/LookToMap.h"
 #include "assist/LtsIndicator.h"
@@ -126,6 +127,35 @@ namespace {
     const QVector<HeadPoseCurvePoint> old5 = {
         {-25.0, -600.0}, {-5.0, 0.0}, {0.0, 0.0}, {5.0, 0.0}, {25.0, 600.0}};
     return pts == old3 || pts == old5;
+}
+
+/// Speak keys share one reader with gazer-desktop. Qt still writes the file.
+void applySpeakKeys(AppSettings& settings, const QJsonObject& object)
+{
+    core_ffi::SpeakSettings current;
+    current.compose_predictions = settings.composePredictions;
+    current.harper_enabled = settings.harperEnabled;
+    current.harper_dialect = harper_core::rustString(settings.harperDialect);
+    current.harper_spelling = settings.harperSpelling;
+    current.harper_grammar = settings.harperGrammar;
+    current.harper_capitalization = settings.harperCapitalization;
+    current.harper_punctuation = settings.harperPunctuation;
+    current.harper_style = settings.harperStyle;
+    current.harper_dictionary = harper_core::rustStrings(settings.harperDictionary);
+    current.harper_replacements = harper_core::rustReplacements(settings.harperReplacements);
+    const QByteArray bytes = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    const core_ffi::SpeakSettings applied =
+        core_ffi::apply_speak_settings(std::move(current), core_text::viewUtf8(bytes));
+    settings.composePredictions = applied.compose_predictions;
+    settings.harperEnabled = applied.harper_enabled;
+    settings.harperDialect = core_text::qFromRust(applied.harper_dialect);
+    settings.harperSpelling = applied.harper_spelling;
+    settings.harperGrammar = applied.harper_grammar;
+    settings.harperCapitalization = applied.harper_capitalization;
+    settings.harperPunctuation = applied.harper_punctuation;
+    settings.harperStyle = applied.harper_style;
+    settings.harperDictionary = harper_core::qStrings(applied.harper_dictionary);
+    settings.harperReplacements = harper_core::qReplacements(applied.harper_replacements);
 }
 
 } // namespace
@@ -406,35 +436,7 @@ bool AppSettings::applyJsonObject(const QJsonObject& o)
     autoCollapseMain = o.value(QStringLiteral("autoCollapseMain")).toBool(autoCollapseMain);
     startDocked = o.value(QStringLiteral("startDocked")).toBool(startDocked);
     showSplash = o.value(QStringLiteral("showSplash")).toBool(showSplash);
-    composePredictions = o.value(QStringLiteral("composePredictions")).toBool(composePredictions);
-    harperEnabled = o.value(QStringLiteral("harperEnabled")).toBool(harperEnabled);
-    harperDialect = o.value(QStringLiteral("harperDialect")).toString(harperDialect);
-    harperSpelling = o.value(QStringLiteral("harperSpelling")).toBool(harperSpelling);
-    harperGrammar = o.value(QStringLiteral("harperGrammar")).toBool(harperGrammar);
-    harperCapitalization = o.value(QStringLiteral("harperCapitalization")).toBool(harperCapitalization);
-    harperPunctuation = o.value(QStringLiteral("harperPunctuation")).toBool(harperPunctuation);
-    harperStyle = o.value(QStringLiteral("harperStyle")).toBool(harperStyle);
-    if (o.contains(QStringLiteral("harperDictionary"))) {
-        harperDictionary.clear();
-        for (const QJsonValue& v : o.value(QStringLiteral("harperDictionary")).toArray()) {
-            if (v.isString()) {
-                harperDictionary.push_back(v.toString());
-            }
-        }
-    }
-    if (o.contains(QStringLiteral("harperReplacements"))) {
-        harperReplacements.clear();
-        for (const QJsonValue& v : o.value(QStringLiteral("harperReplacements")).toArray()) {
-            if (!v.isObject()) {
-                continue;
-            }
-            const QJsonObject one = v.toObject();
-            HarperReplacement rule;
-            rule.from = one.value(QStringLiteral("from")).toString();
-            rule.to = one.value(QStringLiteral("to")).toString();
-            harperReplacements.push_back(rule);
-        }
-    }
+    applySpeakKeys(*this, o);
     layoutAutoClose = o.value(QStringLiteral("layoutAutoClose")).toBool(layoutAutoClose);
     layoutAutoCloseIdleMs =
         o.value(QStringLiteral("layoutAutoCloseIdleMs")).toInt(layoutAutoCloseIdleMs);

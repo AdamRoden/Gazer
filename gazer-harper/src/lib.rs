@@ -156,20 +156,31 @@ impl HarperEngine {
 
     /// Spelling replacements for one word the person is still typing.
     ///
-    /// Empty when Harper does not treat `word` as a misspelling. Removals and
-    /// copies of `word` itself are left out.
+    /// Uses the American dialect and an empty dictionary. Empty when Harper
+    /// does not treat `word` as a misspelling. Removals and copies of `word`
+    /// itself are left out.
     #[must_use]
     pub fn spelling_replacements(&mut self, word: &str) -> Vec<String> {
+        self.spelling_replacements_in(word, &LintConfig::default())
+    }
+
+    /// [`spelling_replacements`] with `base`'s dialect and ignored words.
+    ///
+    /// Category switches on `base` are ignored. Only spelling hits are kept.
+    #[must_use]
+    pub fn spelling_replacements_in(&mut self, word: &str, base: &LintConfig) -> Vec<String> {
         let word = word.trim();
         if word.is_empty() {
             return Vec::new();
         }
         let config = LintConfig {
+            dialect: base.dialect.clone(),
+            spelling: true,
             grammar: false,
             capitalization: false,
             punctuation: false,
             style: false,
-            ..LintConfig::default()
+            ignored_words: base.ignored_words.clone(),
         };
         let result = self.lint_all(word, &config);
         let mut out: Vec<String> = Vec::new();
@@ -622,6 +633,30 @@ mod tests {
             "expected the among {hits:?}"
         );
         assert!(engine.spelling_replacements("the").is_empty());
+    }
+
+    #[test]
+    fn spelling_replacements_in_uses_the_dialect_and_the_dictionary() {
+        let mut engine = engine();
+        let british = LintConfig {
+            dialect: "British".to_owned(),
+            ..LintConfig::default()
+        };
+        assert!(
+            engine
+                .spelling_replacements_in("colour", &british)
+                .is_empty(),
+            "British keeps colour"
+        );
+        let ignored = LintConfig {
+            ignored_words: vec!["teh".to_owned()],
+            ..LintConfig::default()
+        };
+        assert!(engine.spelling_replacements_in("teh", &ignored).is_empty());
+        assert!(engine
+            .spelling_replacements("colour")
+            .iter()
+            .any(|hit| hit.eq_ignore_ascii_case("color")));
     }
 
     #[test]

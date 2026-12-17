@@ -39,6 +39,20 @@ mod ffi {
         to: String,
     }
 
+    /// Speak keys from `settings.json`. Missing keys keep `current`.
+    struct SpeakSettings {
+        compose_predictions: bool,
+        harper_enabled: bool,
+        harper_dialect: String,
+        harper_spelling: bool,
+        harper_grammar: bool,
+        harper_capitalization: bool,
+        harper_punctuation: bool,
+        harper_style: bool,
+        harper_dictionary: Vec<String>,
+        harper_replacements: Vec<HarperReplacement>,
+    }
+
     /// `matched` is false when no abbreviation expands. `start` and `end` are UTF-16 offsets.
     struct HarperAutoReplace {
         matched: bool,
@@ -121,6 +135,7 @@ mod ffi {
         fn note_spoken(text: &str);
         fn normalize_button_json(raw: &str) -> String;
         fn plan_button_json(raw: &str) -> String;
+        fn apply_speak_settings(current: SpeakSettings, document: &str) -> SpeakSettings;
 
         type HarperEngine;
         fn new_harper_engine() -> Box<HarperEngine>;
@@ -237,22 +252,27 @@ fn normalize_harper_dictionary(words: Vec<String>) -> Vec<String> {
     gazer_core::normalize_harper_dictionary(&words)
 }
 
+fn core_rule(rule: ffi::HarperReplacement) -> gazer_core::HarperReplacement {
+    gazer_core::HarperReplacement {
+        from: rule.from,
+        to: rule.to,
+    }
+}
+
+fn ffi_rule(rule: gazer_core::HarperReplacement) -> ffi::HarperReplacement {
+    ffi::HarperReplacement {
+        from: rule.from,
+        to: rule.to,
+    }
+}
+
 fn normalize_harper_replacements(
     rules: Vec<ffi::HarperReplacement>,
 ) -> Vec<ffi::HarperReplacement> {
-    let rules = rules
-        .into_iter()
-        .map(|rule| gazer_core::HarperReplacement {
-            from: rule.from,
-            to: rule.to,
-        })
-        .collect::<Vec<_>>();
+    let rules: Vec<_> = rules.into_iter().map(core_rule).collect();
     gazer_core::normalize_harper_replacements(&rules)
         .into_iter()
-        .map(|rule| ffi::HarperReplacement {
-            from: rule.from,
-            to: rule.to,
-        })
+        .map(ffi_rule)
         .collect()
 }
 
@@ -275,13 +295,7 @@ fn match_harper_auto_replace(
     inserted: &str,
     rules: Vec<ffi::HarperReplacement>,
 ) -> ffi::HarperAutoReplace {
-    let rules = rules
-        .into_iter()
-        .map(|rule| gazer_core::HarperReplacement {
-            from: rule.from,
-            to: rule.to,
-        })
-        .collect::<Vec<_>>();
+    let rules: Vec<_> = rules.into_iter().map(core_rule).collect();
     let hit = gazer_core::match_harper_auto_replace(phrase, caret, inserted, &rules);
     ffi::HarperAutoReplace {
         matched: hit.matched,
@@ -411,6 +425,45 @@ fn normalize_button_json(raw: &str) -> String {
 
 fn plan_button_json(raw: &str) -> String {
     gazer_core::plan_button_json(raw)
+}
+
+fn apply_speak_settings(current: ffi::SpeakSettings, document: &str) -> ffi::SpeakSettings {
+    let current = speak_from_ffi(current);
+    speak_to_ffi(gazer_core::apply_speak_settings(&current, document))
+}
+
+fn speak_from_ffi(current: ffi::SpeakSettings) -> gazer_core::SpeakSettings {
+    gazer_core::SpeakSettings {
+        compose_predictions: current.compose_predictions,
+        harper_enabled: current.harper_enabled,
+        dialect: current.harper_dialect,
+        spelling: current.harper_spelling,
+        grammar: current.harper_grammar,
+        capitalization: current.harper_capitalization,
+        punctuation: current.harper_punctuation,
+        style: current.harper_style,
+        dictionary: current.harper_dictionary,
+        replacements: current
+            .harper_replacements
+            .into_iter()
+            .map(core_rule)
+            .collect(),
+    }
+}
+
+fn speak_to_ffi(settings: gazer_core::SpeakSettings) -> ffi::SpeakSettings {
+    ffi::SpeakSettings {
+        compose_predictions: settings.compose_predictions,
+        harper_enabled: settings.harper_enabled,
+        harper_dialect: settings.dialect,
+        harper_spelling: settings.spelling,
+        harper_grammar: settings.grammar,
+        harper_capitalization: settings.capitalization,
+        harper_punctuation: settings.punctuation,
+        harper_style: settings.style,
+        harper_dictionary: settings.dictionary,
+        harper_replacements: settings.replacements.into_iter().map(ffi_rule).collect(),
+    }
 }
 
 fn harper_lint_group(kind_or_rule: &str) -> ffi::HarperLintGroup {
