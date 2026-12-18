@@ -3,7 +3,7 @@ name = "gazer-core"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "Compose text rules and page documents shared with the Gazer desktop and web apps"
+description = "Compose text rules, page documents, and mapping profiles shared with the Gazer desktop and web apps"
 publish = false
 readme = "README.md"
 
