@@ -101,11 +101,7 @@ impl PageStack {
                 self.scroll(source, *delta);
                 Ok(())
             }
-            BoardEffect::ClearPhrase
-            | BoardEffect::Speak
-            | BoardEffect::Quit
-            | BoardEffect::Type(_)
-            | BoardEffect::Inject(_) => Ok(()),
+            _ => Ok(()),
         }
     }
 

@@ -2,8 +2,8 @@
 //!
 //! The page is placed on the whole viewport, which is the fullscreen overlay.
 //! A click hits the painted rect. Tobii gaze, when a tracker is connected, hits
-//! the dwell box. Otherwise the pointer does. A mapped key, mouse, or scroll
-//! step is sent from that activation. Gamepad steps wait for ViGEm.
+//! the dwell box. Otherwise the pointer does. Speak-page keys edit that page's
+//! phrase. Mouse clicks, moves, and scrolls are sent. Gamepad steps wait for ViGEm.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
+use crate::actions::{self, Phrase, Pointer};
 use crate::gaze::{self, Tracker};
 use crate::icons::Icons;
 use crate::inject;
@@ -26,7 +27,8 @@ pub struct BoardView {
     painted: Vec<egui::Rect>,
     profile: MappingProfile,
     icons: Icons,
-    phrase: String,
+    phrase: Phrase,
+    pointer: Pointer,
 }
 
 impl BoardView {
@@ -39,7 +41,8 @@ impl BoardView {
             painted: Vec::new(),
             profile: shipped_profile(),
             icons: Icons::new(),
-            phrase: String::new(),
+            phrase: Phrase::new(),
+            pointer: Pointer::default(),
         }
     }
 
@@ -56,7 +59,7 @@ impl BoardView {
                 .push(paint_status(&painter, response.rect.left_top(), error));
             return;
         }
-        let phrase = self.phrase.clone();
+        let phrase = self.phrase.text.clone();
         let targets = self.stack.targets(screen, &phrase);
         let now = ui.input(|input| input.time);
         let aimed = gaze_aim(&self.tracker, &response, viewport, &targets);
@@ -65,7 +68,7 @@ impl BoardView {
             if let Some(hit) = aimed.as_ref().and_then(|aimed| {
                 targets.iter().find(|target| aim_key(target) == aimed.id)
             }) {
-                if self.activate(ui, hit) {
+                if self.activate(hit) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -115,7 +118,7 @@ impl BoardView {
             let Some(hit) = hit_board(&targets, x, y) else {
                 return;
             };
-            if self.activate(ui, hit) {
+            if self.activate(hit) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -125,29 +128,65 @@ impl BoardView {
         &self.painted
     }
 
-    fn activate(&mut self, _ui: &egui::Ui, hit: &BoardTarget) -> bool {
+    fn activate(&mut self, hit: &BoardTarget) -> bool {
         use gazer_core::page::BoardEffect;
         let mut notes = Vec::new();
         let mut quit = false;
         for effect in &hit.effects {
-            match effect {
-                BoardEffect::ClearPhrase => self.phrase.clear(),
+            let ran = match effect {
                 BoardEffect::Speak => {
-                    speak_aloud(&self.phrase);
+                    speak_aloud(&self.phrase.text);
                     notes.push("Speaking".to_string());
+                    continue;
                 }
-                BoardEffect::Quit => quit = true,
-                BoardEffect::Type(text) => self.phrase.push_str(text),
-                BoardEffect::Inject(name) => match inject::run(&self.profile, name) {
-                    Ok(Some(summary)) => notes.push(summary),
-                    Ok(None) => {}
-                    Err(error) => notes.push(error),
-                },
-                other => {
-                    if let Err(error) = self.stack.effect(other, &hit.page_id) {
+                BoardEffect::Quit => {
+                    quit = true;
+                    continue;
+                }
+                BoardEffect::Inject(name) => {
+                    match inject::run(&self.profile, name) {
+                        Ok(Some(summary)) => notes.push(summary),
+                        Ok(None) => notes.push(name.clone()),
+                        Err(error) => notes.push(error),
+                    }
+                    continue;
+                }
+                BoardEffect::ShowLayers(_)
+                | BoardEffect::Open(_)
+                | BoardEffect::Toggle(_)
+                | BoardEffect::CloseAll
+                | BoardEffect::CloseOthers
+                | BoardEffect::CloseSelf
+                | BoardEffect::GoBack
+                | BoardEffect::Host(_)
+                | BoardEffect::Scroll(_) => {
+                    if let Err(error) = self.stack.effect(effect, &hit.page_id) {
                         notes.push(error);
                     }
+                    continue;
                 }
+                BoardEffect::GazeMove | BoardEffect::GazeClick { .. } => {
+                    let point = self.aim_pixels();
+                    actions::at_gaze(&mut self.pointer, effect, point)
+                }
+                BoardEffect::ClearPhrase
+                | BoardEffect::Backspace
+                | BoardEffect::DeleteWord
+                | BoardEffect::Shift
+                | BoardEffect::Insert(_)
+                | BoardEffect::Type(_)
+                | BoardEffect::Click { .. }
+                | BoardEffect::Nudge { .. }
+                | BoardEffect::Wheel { .. }
+                | BoardEffect::CycleMove
+                | BoardEffect::CycleScroll => {
+                    actions::apply(&mut self.phrase, &mut self.pointer, effect)
+                }
+            };
+            match ran {
+                Ok(Some(note)) => notes.push(note),
+                Ok(None) => {}
+                Err(error) => notes.push(error),
             }
         }
         self.status = if notes.is_empty() {
@@ -156,6 +195,15 @@ impl BoardView {
             format!("{} · {}", hit.label, notes.join(" · "))
         };
         quit
+    }
+
+    fn aim_pixels(&self) -> Option<(i32, i32)> {
+        if self.tracker.using_eyes() {
+            let (nx, ny) = self.tracker.normalized()?;
+            let (width, height) = inject::primary_pixels();
+            return Some(actions::gaze_pixels(nx, ny, width, height));
+        }
+        inject::cursor()
     }
 }
 

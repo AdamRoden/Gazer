@@ -3,6 +3,7 @@
 //! The shipped Windows app is still Qt. This binary calls the shared crates
 //! directly, with no cxx bridge.
 
+mod actions;
 mod board;
 mod editor;
 mod gaze;

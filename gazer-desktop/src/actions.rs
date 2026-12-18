@@ -1,0 +1,364 @@
+//! Phrase edits and pointer actions for one dwell.
+//!
+//! Speak-page keys change the compose phrase. Other pages type into the OS.
+//! Mouse clicks, nudges, and scrolls use `SendInput`.
+
+use gazer_core::page::{BoardEffect, ClickKind, TypedText};
+
+use crate::inject;
+use crate::phrase::{apply_live_key, LiveKey, PhraseState};
+
+const MOVE_STEPS: [i32; 6] = [1, 5, 10, 20, 50, 100];
+const SCROLL_STEPS: [i32; 4] = [1, 3, 6, 10];
+
+pub struct Phrase {
+    pub text: String,
+    punct_undo: bool,
+    shift: bool,
+}
+
+impl Phrase {
+    pub fn new() -> Self {
+        Self { text: String::new(), punct_undo: false, shift: false }
+    }
+
+    fn clear(&mut self) {
+        self.text.clear();
+        self.punct_undo = false;
+    }
+
+    fn backspace(&mut self) {
+        let state = self.snapshot();
+        if let Some(next) = apply_live_key(&state, LiveKey::Backspace, &[]) {
+            self.text = next.text;
+            self.punct_undo = next.punct_undo;
+            return;
+        }
+        let mut units: Vec<u16> = self.text.encode_utf16().collect();
+        if units.pop().is_some() {
+            self.text = String::from_utf16_lossy(&units);
+        }
+        self.punct_undo = false;
+    }
+
+    fn delete_word(&mut self) {
+        let edit = gazer_core::delete_word_before(&self.text, end_caret(&self.text));
+        self.text = edit.text;
+        self.punct_undo = false;
+    }
+
+    fn insert(&mut self, text: &str) {
+        let mut chars = text.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
+            let state = self.snapshot();
+            if let Some(next) = apply_live_key(&state, LiveKey::Char(ch), &[]) {
+                self.text = next.text;
+                self.punct_undo = next.punct_undo;
+                return;
+            }
+            self.text.push(ch);
+            self.punct_undo = false;
+            return;
+        }
+        self.text.push_str(text);
+        self.punct_undo = false;
+    }
+
+    fn snapshot(&self) -> PhraseState {
+        PhraseState {
+            text: self.text.clone(),
+            caret_utf16: end_caret(&self.text),
+            punct_undo: self.punct_undo,
+        }
+    }
+}
+
+pub struct Pointer {
+    move_px: i32,
+    move_index: usize,
+    scroll_notches: i32,
+    scroll_index: usize,
+    held: [bool; 3],
+}
+
+impl Default for Pointer {
+    fn default() -> Self {
+        Self {
+            move_px: 40,
+            move_index: 1,
+            scroll_notches: 3,
+            scroll_index: 1,
+            held: [false; 3],
+        }
+    }
+}
+
+impl Pointer {
+    fn cycle_move(&mut self) -> String {
+        self.move_index = (self.move_index + 1) % MOVE_STEPS.len();
+        self.move_px = MOVE_STEPS[self.move_index];
+        format!("Move {} px", self.move_px)
+    }
+
+    fn cycle_scroll(&mut self) -> String {
+        self.scroll_index = (self.scroll_index + 1) % SCROLL_STEPS.len();
+        self.scroll_notches = SCROLL_STEPS[self.scroll_index];
+        format!("Scroll ×{}", self.scroll_notches)
+    }
+
+    fn nudge(&self, dx: i32, dy: i32, step: bool) -> Result<String, String> {
+        let (dx, dy) = if step {
+            (dx.saturating_mul(self.move_px), dy.saturating_mul(self.move_px))
+        } else {
+            (dx, dy)
+        };
+        inject::move_by(dx, dy)?;
+        Ok(format!("Move {dx},{dy}"))
+    }
+
+    fn wheel(&self, vertical: i32, horizontal: i32) -> Result<String, String> {
+        if vertical != 0 {
+            inject::wheel(vertical.saturating_mul(self.scroll_notches), false)?;
+        }
+        if horizontal != 0 {
+            inject::wheel(horizontal.saturating_mul(self.scroll_notches), true)?;
+        }
+        Ok(format!("Scroll {}", vertical + horizontal))
+    }
+
+    fn click(&mut self, button: &str, kind: ClickKind) -> Result<String, String> {
+        let name = button_name(button);
+        match kind {
+            ClickKind::Double => {
+                inject::click(button, 2)?;
+                self.mark_up(button);
+                Ok(format!("{name} double-click"))
+            }
+            ClickKind::Down => {
+                self.set_held(button, true)?;
+                Ok(format!("{name} down"))
+            }
+            ClickKind::Up => {
+                self.set_held(button, false)?;
+                Ok(format!("{name} up"))
+            }
+            ClickKind::Toggle => {
+                let down = !self.held[held_index(button)?];
+                self.set_held(button, down)?;
+                Ok(format!("{name} {}", if down { "down" } else { "up" }))
+            }
+            ClickKind::Default => {
+                inject::click(button, 1)?;
+                self.mark_up(button);
+                Ok(format!("{name} click"))
+            }
+        }
+    }
+
+    fn set_held(&mut self, button: &str, down: bool) -> Result<(), String> {
+        let index = held_index(button)?;
+        if self.held[index] == down {
+            return Ok(());
+        }
+        inject::button(button, down)?;
+        self.held[index] = down;
+        Ok(())
+    }
+
+    fn mark_up(&mut self, button: &str) {
+        if let Ok(index) = held_index(button) {
+            self.held[index] = false;
+        }
+    }
+}
+
+/// Phrase and pointer effects. The board handles pages, speech, quit, and inject.
+pub fn apply(
+    phrase: &mut Phrase,
+    pointer: &mut Pointer,
+    effect: &BoardEffect,
+) -> Result<Option<String>, String> {
+    match effect {
+        BoardEffect::ClearPhrase => {
+            phrase.clear();
+            Ok(None)
+        }
+        BoardEffect::Backspace => {
+            phrase.backspace();
+            Ok(None)
+        }
+        BoardEffect::DeleteWord => {
+            phrase.delete_word();
+            Ok(None)
+        }
+        BoardEffect::Shift => {
+            phrase.shift = !phrase.shift;
+            let note = if phrase.shift { "Shift" } else { "Shift off" };
+            Ok(Some(note.to_string()))
+        }
+        BoardEffect::Insert(text) => write(phrase, text, true),
+        BoardEffect::Type(text) => write(phrase, text, false),
+        BoardEffect::Click { button, kind } => Ok(Some(pointer.click(button, *kind)?)),
+        BoardEffect::Nudge { dx, dy, step } => Ok(Some(pointer.nudge(*dx, *dy, *step)?)),
+        BoardEffect::Wheel { vertical, horizontal } => {
+            Ok(Some(pointer.wheel(*vertical, *horizontal)?))
+        }
+        BoardEffect::CycleMove => Ok(Some(pointer.cycle_move())),
+        BoardEffect::CycleScroll => Ok(Some(pointer.cycle_scroll())),
+        _ => Err("Not a phrase or pointer effect".to_string()),
+    }
+}
+
+pub fn at_gaze(
+    pointer: &mut Pointer,
+    effect: &BoardEffect,
+    point: Option<(i32, i32)>,
+) -> Result<Option<String>, String> {
+    let Some((x, y)) = point else {
+        return Err("No gaze point".to_string());
+    };
+    inject::move_to(x, y)?;
+    match effect {
+        BoardEffect::GazeMove => Ok(Some("Gaze move".to_string())),
+        BoardEffect::GazeClick { button, kind } => Ok(Some(pointer.click(button, *kind)?)),
+        _ => Err("Not a gaze effect".to_string()),
+    }
+}
+
+fn write(phrase: &mut Phrase, text: &TypedText, into_phrase: bool) -> Result<Option<String>, String> {
+    let shift = phrase.shift;
+    phrase.shift = false;
+    let text = glyph(&text.plain, &text.shifted, shift);
+    if into_phrase {
+        phrase.insert(&text);
+        Ok(None)
+    } else if text.is_empty() {
+        Ok(None)
+    } else {
+        inject::type_text(&text)?;
+        Ok(Some(text))
+    }
+}
+
+pub fn gaze_pixels(nx: f64, ny: f64, width: i32, height: i32) -> (i32, i32) {
+    ((nx * f64::from(width)).round() as i32, (ny * f64::from(height)).round() as i32)
+}
+
+fn glyph(plain: &str, shifted: &str, shift: bool) -> String {
+    if !shift {
+        return plain.to_string();
+    }
+    if !shifted.is_empty() {
+        return shifted.to_string();
+    }
+    let mut chars = plain.chars();
+    match (chars.next(), chars.next()) {
+        (Some(ch), None) => shift_char(ch).to_string(),
+        _ => plain.to_string(),
+    }
+}
+
+fn shift_char(ch: char) -> char {
+    if ch.is_ascii_alphabetic() {
+        return ch.to_ascii_uppercase();
+    }
+    match ch {
+        '`' => '~',
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        ';' => ':',
+        '\'' => '"',
+        '\\' => '|',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        other => other,
+    }
+}
+
+fn button_name(button: &str) -> &'static str {
+    let button = button.trim();
+    if button.is_empty() || button.eq_ignore_ascii_case("left") {
+        "Left"
+    } else if button.eq_ignore_ascii_case("right") {
+        "Right"
+    } else if button.eq_ignore_ascii_case("middle") {
+        "Middle"
+    } else {
+        "Mouse"
+    }
+}
+
+fn held_index(button: &str) -> Result<usize, String> {
+    match button.trim().to_ascii_lowercase().as_str() {
+        "" | "left" => Ok(0),
+        "right" => Ok(1),
+        "middle" => Ok(2),
+        other => Err(format!("Unknown mouse button: {other}")),
+    }
+}
+
+fn end_caret(text: &str) -> i32 {
+    i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(phrase: &mut Phrase, effect: BoardEffect) {
+        let mut pointer = Pointer::default();
+        apply(phrase, &mut pointer, &effect).unwrap();
+    }
+
+    fn text(plain: &str, shifted: &str) -> TypedText {
+        TypedText { plain: plain.into(), shifted: shifted.into() }
+    }
+
+    #[test]
+    fn speak_keys_edit_the_phrase() {
+        let mut phrase = Phrase::new();
+        phrase.insert("ab");
+        run(&mut phrase, BoardEffect::Backspace);
+        assert_eq!(phrase.text, "a");
+        let mut phrase = Phrase::new();
+        phrase.insert("hello word");
+        run(&mut phrase, BoardEffect::DeleteWord);
+        assert_eq!(phrase.text, "hello ");
+        let mut phrase = Phrase::new();
+        run(&mut phrase, BoardEffect::Shift);
+        run(&mut phrase, BoardEffect::Insert(text(",", "!")));
+        run(&mut phrase, BoardEffect::Insert(text("q", "")));
+        assert_eq!(phrase.text, "!q");
+        let mut phrase = Phrase::new();
+        phrase.insert("im");
+        run(&mut phrase, BoardEffect::Insert(text(" ", "")));
+        assert_eq!(phrase.text, "I'm ");
+    }
+
+    #[test]
+    fn move_and_scroll_steps_follow_the_qt_cycle() {
+        let mut pointer = Pointer::default();
+        assert_eq!(pointer.move_px, 40);
+        assert_eq!(pointer.cycle_move(), "Move 10 px");
+        assert_eq!(pointer.scroll_notches, 3);
+        assert_eq!(pointer.cycle_scroll(), "Scroll ×6");
+    }
+
+    #[test]
+    fn gaze_pixels_use_screen_pixels() {
+        assert_eq!(gaze_pixels(0.5, 1.2, 1920, 1080), (960, 1296));
+    }
+}

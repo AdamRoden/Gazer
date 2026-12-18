@@ -5,8 +5,8 @@
 //! A scrolling grid keeps fixed row sizes and shifts up by `scroll_offset`.
 
 use super::types::{
-    normalized_layers, ActionType, NavScope, PageAnchor, PageChrome, PageDim, PageDimPair,
-    PageDocument, PageGrid, PageTrackSize, TrackKind, Verb,
+    normalized_layers, ActionType, ClickKind, MoveMode, NavScope, PageAction, PageAnchor,
+    PageChrome, PageDim, PageDimPair, PageDocument, PageGrid, PageTrackSize, TrackKind, Verb,
 };
 
 /// Screen the page is placed on. One monitor, so `desktopMode` uses this rect too.
@@ -73,9 +73,32 @@ pub enum BoardEffect {
     Speak,
     Quit,
     Scroll(i32),
-    Type(String),
-    /// A mapping-profile command, such as `backspace`.
+    /// Insert into the compose phrase. `shifted` wins when shift is latched.
+    Insert(TypedText),
+    /// Type into the focused app. `shifted` wins when shift is latched.
+    Type(TypedText),
+    Backspace,
+    DeleteWord,
+    /// Latch shift for the next `Insert` or `Type`.
+    Shift,
+    Click { button: String, kind: ClickKind },
+    GazeMove,
+    GazeClick { button: String, kind: ClickKind },
+    /// Relative move. `step` multiplies `dx` and `dy` by the current pixel step.
+    Nudge { dx: i32, dy: i32, step: bool },
+    /// Unit signs. The window multiplies by the current notch count.
+    Wheel { vertical: i32, horizontal: i32 },
+    CycleMove,
+    CycleScroll,
+    /// A mapping-profile command. An empty profile step is reported by name.
     Inject(String),
+}
+
+/// Characters for one key, with and without shift.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypedText {
+    pub plain: String,
+    pub shifted: String,
 }
 
 /// Visible targets for `shown` layers. Empty `shown` means layer 1.
@@ -224,9 +247,9 @@ fn target_from_leaf(
 ) -> BoardTarget {
     let chrome = resolved_chrome(page, &leaf.style_id, &leaf.style);
     let timing = resolved_dwell(page, leaf);
-    let effects = effects_of(&leaf.actions);
+    let effects = effects_of(&page.id, &leaf.actions);
     let typed = effects.iter().find_map(|effect| match effect {
-        BoardEffect::Type(text) => Some(text.clone()),
+        BoardEffect::Insert(text) | BoardEffect::Type(text) => Some(text.plain.clone()),
         _ => None,
     });
     let label = if !leaf.label.is_empty() {
@@ -254,7 +277,7 @@ fn target_from_leaf(
     }
 }
 
-fn effects_of(actions: &[super::types::PageAction]) -> Vec<BoardEffect> {
+fn effects_of(page_id: &str, actions: &[PageAction]) -> Vec<BoardEffect> {
     let mut effects = Vec::new();
     for action in actions {
         match action.ty {
@@ -262,18 +285,77 @@ fn effects_of(actions: &[super::types::PageAction]) -> Vec<BoardEffect> {
                 effects.push(BoardEffect::ShowLayers(normalized_layers(&action.layers)));
             }
             ActionType::Send if !action.send_key.is_empty() => {
-                effects.push(BoardEffect::Type(action.send_key.clone()));
+                effects.push(typed_effect(page_id, action));
             }
+            ActionType::Click => effects.push(BoardEffect::Click {
+                button: action.button.clone(),
+                kind: action.click_kind,
+            }),
+            ActionType::Move => {
+                if let Some(effect) = move_effect(action) {
+                    effects.push(effect);
+                }
+            }
+            ActionType::MoveAndClick => effects.push(BoardEffect::GazeClick {
+                button: action.button.clone(),
+                kind: action.click_kind,
+            }),
             ActionType::GoBack => effects.push(BoardEffect::GoBack),
             ActionType::HostPage => effects.push(BoardEffect::Host(action.target_id.clone())),
             ActionType::Nav => effects.push(nav_effect(action)),
             ActionType::Command if !action.command.is_empty() => {
-                effects.push(command_effect(&action.command));
+                effects.push(command_effect(page_id, &action.command));
             }
             _ => {}
         }
     }
     effects
+}
+
+fn typed_effect(page_id: &str, action: &PageAction) -> BoardEffect {
+    let text = TypedText {
+        plain: action.send_key.clone(),
+        shifted: action.shift_send_key.clone(),
+    };
+    if page_id == "compose" {
+        BoardEffect::Insert(text)
+    } else {
+        BoardEffect::Type(text)
+    }
+}
+
+fn move_effect(action: &PageAction) -> Option<BoardEffect> {
+    match action.move_mode {
+        MoveMode::Direction => {
+            let (sx, sy) = anchor_sign(action.move_direction);
+            let nudge = if action.move_amount >= 0 {
+                BoardEffect::Nudge {
+                    dx: sx.saturating_mul(action.move_amount),
+                    dy: sy.saturating_mul(action.move_amount),
+                    step: false,
+                }
+            } else {
+                BoardEffect::Nudge { dx: sx, dy: sy, step: true }
+            };
+            Some(nudge)
+        }
+        MoveMode::Gaze => Some(BoardEffect::GazeMove),
+        MoveMode::Absolute | MoveMode::Relative => None,
+    }
+}
+
+fn anchor_sign(anchor: PageAnchor) -> (i32, i32) {
+    match anchor {
+        PageAnchor::TopLeft => (-1, -1),
+        PageAnchor::Top => (0, -1),
+        PageAnchor::TopRight => (1, -1),
+        PageAnchor::Left => (-1, 0),
+        PageAnchor::Center => (0, 0),
+        PageAnchor::Right => (1, 0),
+        PageAnchor::BottomLeft => (-1, 1),
+        PageAnchor::Bottom => (0, 1),
+        PageAnchor::BottomRight => (1, 1),
+    }
 }
 
 fn nav_effect(action: &super::types::PageAction) -> BoardEffect {
@@ -286,14 +368,37 @@ fn nav_effect(action: &super::types::PageAction) -> BoardEffect {
     }
 }
 
-fn command_effect(name: &str) -> BoardEffect {
+fn command_effect(page_id: &str, name: &str) -> BoardEffect {
+    if page_id == "compose" {
+        match name {
+            "backspace" | "compose.backspace" => return BoardEffect::Backspace,
+            "space" => {
+                return BoardEffect::Insert(TypedText {
+                    plain: " ".to_string(),
+                    shifted: String::new(),
+                });
+            }
+            "enter" => return BoardEffect::Speak,
+            _ => {}
+        }
+    }
     match name {
         "quitApp" => BoardEffect::Quit,
         "compose.open" => BoardEffect::Open("compose".to_string()),
         "compose.clear" => BoardEffect::ClearPhrase,
         "compose.speak" => BoardEffect::Speak,
+        "compose.backspace" => BoardEffect::Backspace,
+        "compose.deleteWord" => BoardEffect::DeleteWord,
         "settings.scroll.up" => BoardEffect::Scroll(-96),
         "settings.scroll.down" => BoardEffect::Scroll(96),
+        "leftShift" | "rightShift" => BoardEffect::Shift,
+        "cycleMouseMoveAmount" => BoardEffect::CycleMove,
+        "cycleMouseScrollAmount" => BoardEffect::CycleScroll,
+        "mouseScrollUp" => BoardEffect::Wheel { vertical: 1, horizontal: 0 },
+        "mouseScrollDown" => BoardEffect::Wheel { vertical: -1, horizontal: 0 },
+        "mouseScrollLeft" => BoardEffect::Wheel { vertical: 0, horizontal: -1 },
+        "mouseScrollRight" => BoardEffect::Wheel { vertical: 0, horizontal: 1 },
+        "mouseMoveToGaze" => BoardEffect::GazeMove,
         other => BoardEffect::Inject(other.to_string()),
     }
 }
@@ -590,6 +695,10 @@ mod tests {
         targets.iter().find(|target| target.id == id).unwrap()
     }
 
+    fn typed(plain: &str, shifted: &str) -> TypedText {
+        TypedText { plain: plain.to_string(), shifted: shifted.to_string() }
+    }
+
     fn near(actual: f64, expected: f64) {
         assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
     }
@@ -675,5 +784,57 @@ mod tests {
         assert!(!title.interactive);
         assert!(title.effects.is_empty());
         assert!(hit_board(&targets, title.rect.x + 10.0, title.rect.y + 10.0).is_none());
+    }
+
+    fn layout_id(file: &str) -> (PageDocument, Vec<BoardTarget>) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../resources/layouts/{file}"));
+        let page = load_page_file(&path).unwrap();
+        let targets = layout_page(&page, screen(), &page.show_layers);
+        (page, targets)
+    }
+
+    #[test]
+    fn speak_keys_edit_the_phrase_and_mouse_buttons_are_pointer_effects() {
+        let (_, speak) = layout_id("compose.xml");
+        assert_eq!(by_id(&speak, "bksp").effects, vec![BoardEffect::Backspace]);
+        assert_eq!(by_id(&speak, "bksp_word").effects, vec![BoardEffect::DeleteWord]);
+        assert_eq!(by_id(&speak, "shift").effects, vec![BoardEffect::Shift]);
+        assert_eq!(by_id(&speak, "enter").effects, vec![BoardEffect::Speak]);
+        assert_eq!(
+            by_id(&speak, "space").effects,
+            vec![BoardEffect::Insert(typed(" ", ""))]
+        );
+        assert_eq!(
+            by_id(&speak, "comma").effects,
+            vec![BoardEffect::Insert(typed(",", "!"))]
+        );
+        let (_, mouse) = layout_id("example_mouse.xml");
+        let up = mouse.iter().find(|target| target.label == "Up").unwrap();
+        assert_eq!(up.effects, vec![BoardEffect::Nudge { dx: 0, dy: -1, step: true }]);
+        let double = mouse.iter().find(|target| target.label == "L×2").unwrap();
+        assert_eq!(
+            double.effects,
+            vec![BoardEffect::Click { button: "left".into(), kind: ClickKind::Double }]
+        );
+        let hold = mouse.iter().find(|target| target.label == "L Hold").unwrap();
+        assert_eq!(
+            hold.effects,
+            vec![BoardEffect::Click { button: "left".into(), kind: ClickKind::Toggle }]
+        );
+        let gaze = mouse.iter().find(|target| target.label == "Move+L").unwrap();
+        assert_eq!(
+            gaze.effects,
+            vec![BoardEffect::GazeClick { button: "left".into(), kind: ClickKind::Default }]
+        );
+        assert_eq!(
+            by_id(&mouse, "lts").effects,
+            vec![BoardEffect::Inject("toggleLookToScroll".into())]
+        );
+        assert!(mouse.iter().any(|target| {
+            target.effects.iter().any(|effect| {
+                matches!(effect, BoardEffect::Wheel { vertical: 1, horizontal: 0 })
+            })
+        }));
+        assert!(mouse.iter().any(|target| target.effects == vec![BoardEffect::CycleMove]));
     }
 }

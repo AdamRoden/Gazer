@@ -283,6 +283,49 @@ fn mouse_input(dx: i32, dy: i32, data: u32, flags: u32) -> MouseStroke {
     }
 }
 
+pub(crate) fn click(button: &str, times: u32) -> Result<(), String> {
+    mouse_click(button, times)
+}
+
+pub(crate) fn button(button: &str, down: bool) -> Result<(), String> {
+    mouse_flag(button, down)
+}
+
+pub(crate) fn move_by(dx: i32, dy: i32) -> Result<(), String> {
+    mouse_move(dx, dy, false)
+}
+
+pub(crate) fn move_to(x: i32, y: i32) -> Result<(), String> {
+    mouse_move(x, y, true)
+}
+
+pub(crate) fn wheel(notches: i32, horizontal: bool) -> Result<(), String> {
+    mouse_wheel(notches, horizontal)
+}
+
+pub(crate) fn type_text(value: &str) -> Result<(), String> {
+    send_text(value)
+}
+
+pub(crate) fn cursor() -> Option<(i32, i32)> {
+    let mut point = WinPoint { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut point) } == 0 {
+        None
+    } else {
+        Some((point.x, point.y))
+    }
+}
+
+pub(crate) fn primary_pixels() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) }
+}
+
+#[repr(C)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
 fn send_mouse(inputs: &[MouseStroke]) -> Result<(), String> {
     let sent = unsafe {
         SendInput(
@@ -302,6 +345,7 @@ extern "system" {
     fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
     fn MapVirtualKeyW(code: u32, map: u32) -> u32;
     fn GetSystemMetrics(index: i32) -> i32;
+    fn GetCursorPos(point: *mut WinPoint) -> i32;
 }
 
 #[cfg(test)]
