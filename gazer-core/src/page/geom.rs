@@ -46,6 +46,12 @@ pub struct BoardTarget {
     pub interactive: bool,
     pub background: String,
     pub foreground: String,
+    /// Gaze hit box. Zone dwell can sit outside the painted rect, including off the screen.
+    pub dwell: BoardRect,
+    /// Authored scan grace. Absent means the app default, not a number baked in here.
+    pub scan_ms: Option<i32>,
+    /// Authored activation steps. Absent means the app default sequence.
+    pub activation: Option<Vec<i32>>,
     /// Last `ShowLayers` on this target. Empty authored layers become layer 1.
     pub show_layers: Option<Vec<i32>>,
 }
@@ -75,7 +81,8 @@ pub fn layout_page(page: &PageDocument, screen: BoardScreen, shown: &[i32]) -> V
             &zone.size,
             screen,
         );
-        paint.push(zone.shell, target_from_leaf(&zone.leaf, rect, page));
+        let dwell = zone_dwell_rect(zone, rect, screen);
+        paint.push(zone.shell, target_from_leaf(&zone.leaf, rect, dwell, page));
     }
     paint.finish()
 }
@@ -101,12 +108,22 @@ impl Paint {
     }
 }
 
-/// Front-most interactive target whose rect contains the point.
+/// Front-most interactive target whose painted rect contains the point.
 pub fn hit_board(targets: &[BoardTarget], x: f64, y: f64) -> Option<&BoardTarget> {
     targets
         .iter()
         .rev()
         .find(|target| target.interactive && target.rect.contains(x, y))
+}
+
+/// Front-most interactive target whose dwell box contains the point.
+///
+/// The dwell box is not clipped to the screen. A dock chip's gaze target can sit below it.
+pub fn hit_gaze(targets: &[BoardTarget], x: f64, y: f64) -> Option<&BoardTarget> {
+    targets
+        .iter()
+        .rev()
+        .find(|target| target.interactive && target.dwell.contains(x, y))
 }
 
 fn walk_grid(
@@ -130,7 +147,7 @@ fn walk_grid(
         if rect.w <= 0.0 || rect.h <= 0.0 {
             continue;
         }
-        paint.push(shell, target_from_leaf(&cell.leaf, rect, page));
+        paint.push(shell, target_from_leaf(&cell.leaf, rect, rect, page));
     }
     for sub in &grid.sub_grids {
         if !layers_visible(&sub.layers, shown) {
@@ -144,9 +161,11 @@ fn walk_grid(
 fn target_from_leaf(
     leaf: &super::types::PageLeaf,
     rect: BoardRect,
+    dwell: BoardRect,
     page: &PageDocument,
 ) -> BoardTarget {
     let chrome = resolved_chrome(page, &leaf.style_id, &leaf.style);
+    let timing = resolved_dwell(page, leaf);
     let label = if leaf.label.is_empty() {
         leaf.id.clone()
     } else {
@@ -156,10 +175,48 @@ fn target_from_leaf(
         id: leaf.id.clone(),
         label,
         rect,
+        dwell,
+        scan_ms: timing.scan_grace,
+        activation: timing.activation,
         interactive: leaf.is_interactive(),
         background: chrome.background,
         foreground: chrome.foreground,
         show_layers: show_layers_of(&leaf.actions),
+    }
+}
+
+fn resolved_dwell(page: &PageDocument, leaf: &super::types::PageLeaf) -> super::types::PageDwell {
+    let mut named = super::types::PageDwell::default();
+    if !leaf.dwell_id.is_empty() {
+        if let Some((_, found)) = page.dwells.iter().find(|(id, _)| id == &leaf.dwell_id) {
+            named = found.clone();
+        }
+    }
+    page.dwell
+        .with_overrides(&named.with_overrides(&leaf.dwell))
+}
+
+/// Dwell box anchored on the visual rect. An empty result keeps the visual rect.
+fn zone_dwell_rect(
+    zone: &super::types::PageZone,
+    visual: BoardRect,
+    screen: BoardScreen,
+) -> BoardRect {
+    let size = if zone.dwell_size.is_set() {
+        &zone.dwell_size
+    } else {
+        &zone.size
+    };
+    let mut offset = zone.dwell_offset.clone();
+    if !offset.is_set() {
+        offset.x = PageDim::pixels(0.0);
+        offset.y = PageDim::pixels(0.0);
+    }
+    let dwell = place_rect(visual, zone.anchor, &offset, size, screen);
+    if dwell.w <= 0.0 || dwell.h <= 0.0 {
+        visual
+    } else {
+        dwell
     }
 }
 
@@ -201,7 +258,13 @@ fn grid_bounds(grid: &PageGrid, screen: BoardScreen) -> BoardRect {
         size.x = PageDim::pixels(600.0);
         size.y = PageDim::pixels(400.0);
     }
-    place_rect(screen_rect(screen), grid.anchor, &grid.offset, &size, screen)
+    place_rect(
+        screen_rect(screen),
+        grid.anchor,
+        &grid.offset,
+        &size,
+        screen,
+    )
 }
 
 fn place_rect(
@@ -243,10 +306,7 @@ fn place_rect(
         ),
         PageAnchor::Right => (bounds.x + bounds.w - w, bounds.y + bounds.h / 2.0 - h / 2.0),
         PageAnchor::BottomLeft => (bounds.x, bounds.y + bounds.h - h),
-        PageAnchor::Bottom => (
-            bounds.x + bounds.w / 2.0 - w / 2.0,
-            bounds.y + bounds.h - h,
-        ),
+        PageAnchor::Bottom => (bounds.x + bounds.w / 2.0 - w / 2.0, bounds.y + bounds.h - h),
         PageAnchor::BottomRight => (bounds.x + bounds.w - w, bounds.y + bounds.h - h),
     };
     BoardRect {
@@ -258,8 +318,16 @@ fn place_rect(
 }
 
 fn screen_metrics(screen: BoardScreen, bounds: BoardRect) -> (f64, f64) {
-    let sw = if screen.width > 0.0 { screen.width } else { bounds.w };
-    let sh = if screen.height > 0.0 { screen.height } else { bounds.h };
+    let sw = if screen.width > 0.0 {
+        screen.width
+    } else {
+        bounds.w
+    };
+    let sh = if screen.height > 0.0 {
+        screen.height
+    } else {
+        bounds.h
+    };
     (sw, sh)
 }
 
@@ -394,7 +462,10 @@ mod tests {
     use std::path::PathBuf;
 
     fn screen() -> BoardScreen {
-        BoardScreen { width: 1920.0, height: 1080.0 }
+        BoardScreen {
+            width: 1920.0,
+            height: 1080.0,
+        }
     }
 
     fn main_page() -> PageDocument {
@@ -432,6 +503,22 @@ mod tests {
         let hit = hit_board(&targets, 900.0, 1000.0).unwrap();
         assert_eq!(hit.id, "show");
         assert_eq!(hit.show_layers.as_deref(), Some(&[2][..]));
+        let show = by_id(&targets, "show");
+        near(show.dwell.x, 810.0);
+        near(show.dwell.y, 1180.0);
+        near(show.dwell.w, 300.0);
+        near(show.dwell.h, 200.0);
+        assert_eq!(show.scan_ms, None);
+        assert_eq!(show.activation, None);
+        assert_eq!(
+            by_id(&targets, "rescue").activation.as_deref(),
+            Some(&[600][..])
+        );
+        assert_eq!(
+            hit_gaze(&targets, 960.0, 1280.0).map(|hit| hit.id.as_str()),
+            Some("show")
+        );
+        assert!(hit_gaze(&targets, 960.0, 1030.0).is_none());
     }
 
     #[test]
@@ -444,7 +531,10 @@ mod tests {
         near(more.rect.w, 133.0);
         near(more.rect.h, 130.0);
         assert_eq!(more.show_layers.as_deref(), Some(&[4][..]));
-        assert_eq!(hit_board(&targets, 670.0, 1000.0).map(|hit| hit.id.as_str()), Some("open_more"));
+        assert_eq!(
+            hit_board(&targets, 670.0, 1000.0).map(|hit| hit.id.as_str()),
+            Some("open_more")
+        );
         let hide = hit_board(&targets, 960.0, 1030.0).unwrap();
         assert_eq!(hide.id, "hide");
         assert_eq!(hide.show_layers.as_deref(), Some(&[1][..]));
@@ -454,7 +544,10 @@ mod tests {
     fn quit_label_spans_both_columns_and_is_not_a_hit() {
         let page = main_page();
         let targets = layout_page(&page, screen(), &[3]);
-        let title = targets.iter().find(|target| target.label == "Quit Gazer?").unwrap();
+        let title = targets
+            .iter()
+            .find(|target| target.label == "Quit Gazer?")
+            .unwrap();
         near(title.rect.w, 448.0);
         assert!(!title.interactive);
         assert!(title.show_layers.is_none());

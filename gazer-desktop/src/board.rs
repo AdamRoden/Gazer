@@ -1,21 +1,27 @@
-//! The dock from `resources/layouts/main.xml`, drawn in this window.
+//! The dock from `resources/layouts/main.xml`, drawn on the window.
 //!
-//! A click on a `ShowLayers` target changes the visible layer. Other actions
-//! are named in the status line. Qt still paints the shipped boards, and this
-//! window does not inject keys or gaze.
+//! The page is placed on the whole viewport, which is the fullscreen overlay.
+//! A click hits the painted rect. Tobii gaze, when a tracker is connected, hits
+//! the dwell box. Otherwise the pointer does. The window stays clear around the
+//! chips. This window does not inject input.
 
 use std::path::PathBuf;
 
 use eframe::egui;
 
+use crate::gaze::{self, Tracker};
+
 use gazer_core::page::{
-    hit_board, layout_page, load_page_file, BoardScreen, BoardTarget, PageDocument,
+    hit_board, hit_gaze, layout_page, load_page_file, BoardScreen, BoardTarget, PageDocument,
 };
 
 pub struct BoardView {
     page: Result<PageDocument, String>,
     shown: Vec<i32>,
     status: String,
+    gaze: GazeClock,
+    tracker: Tracker,
+    painted: Vec<egui::Rect>,
 }
 
 impl BoardView {
@@ -28,63 +34,94 @@ impl BoardView {
                     page: Ok(page),
                     shown,
                     status: "Dock".to_string(),
+                    gaze: GazeClock::default(),
+                    tracker: Tracker::start(),
+                    painted: Vec::new(),
                 }
             }
             Err(error) => Self {
                 page: Err(error),
                 shown: vec![1],
                 status: String::new(),
+                gaze: GazeClock::default(),
+                tracker: Tracker::start(),
+                painted: Vec::new(),
             },
         }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(16.0);
-        ui.heading("Dock");
-        let Err(error) = &self.page else {
-            self.paint(ui);
-            return;
-        };
-        ui.label(error);
-    }
-
-    fn paint(&mut self, ui: &mut egui::Ui) {
-        ui.label(format!(
-            "{} · layers {}",
-            self.status,
-            self.shown
-                .iter()
-                .map(i32::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        ));
-        let width = ui.available_width();
-        let height = 240.0;
-        let (response, painter) =
-            ui.allocate_painter(egui::vec2(width, height), egui::Sense::click());
-        painter.rect_filled(response.rect, 0.0, egui::Color32::from_rgb(18, 18, 20));
-        let Ok(page) = &self.page else {
-            return;
-        };
+        let viewport = ui.ctx().content_rect();
+        let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
         let screen = BoardScreen {
-            width: f64::from(width),
-            height: f64::from(height),
+            width: f64::from(viewport.width()),
+            height: f64::from(viewport.height()),
         };
-        let targets = layout_page(page, screen, &self.shown);
-        for target in &targets {
-            paint_target(&painter, response.rect, target);
+        let targets = match &self.page {
+            Ok(page) => layout_page(page, screen, &self.shown),
+            Err(error) => {
+                self.painted.clear();
+                self.painted
+                    .push(paint_status(&painter, response.rect.left_top(), error));
+                return;
+            }
+        };
+        let now = ui.input(|input| input.time);
+        let aimed = gaze_aim(&self.tracker, &response, viewport, &targets);
+        let tick = self.gaze.poll(aimed.as_ref(), now);
+        if matches!(tick, GazeTick::Fire) {
+            if let Some(hit) = aimed
+                .as_ref()
+                .and_then(|aimed| targets.iter().find(|target| target.id == aimed.id))
+            {
+                self.activate(hit);
+            }
         }
-        let Some(pointer) = response.interact_pointer_pos() else {
-            return;
-        };
-        let x = f64::from(pointer.x - response.rect.min.x);
-        let y = f64::from(pointer.y - response.rect.min.y);
-        let Some(hit) = hit_board(&targets, x, y) else {
-            return;
-        };
+        if self.tracker.using_eyes() || self.gaze.wants_frame() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+        }
+        let gaze_id = self.gaze.id.clone();
+        self.painted.clear();
+        for target in &targets {
+            self.painted.push(chip_rect(viewport.min, target));
+            paint_target(
+                &painter,
+                viewport.min,
+                target,
+                fill_for(&gaze_id, &target.id, tick),
+            );
+        }
+        let status = paint_status(
+            &painter,
+            response.rect.left_top(),
+            &format!(
+                "{} · {} · layers {}",
+                self.status,
+                self.tracker.label(),
+                self.shown
+                    .iter()
+                    .map(i32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+        );
+        self.painted.push(status);
         if response.clicked() {
+            let Some(pointer) = response.interact_pointer_pos() else {
+                return;
+            };
+            let x = f64::from(pointer.x - viewport.min.x);
+            let y = f64::from(pointer.y - viewport.min.y);
+            let Some(hit) = hit_board(&targets, x, y) else {
+                return;
+            };
             self.activate(hit);
         }
+    }
+
+    pub fn painted(&self) -> &[egui::Rect] {
+        &self.painted
     }
 
     fn activate(&mut self, hit: &BoardTarget) {
@@ -95,12 +132,140 @@ impl BoardView {
     }
 }
 
-fn paint_target(painter: &egui::Painter, origin: egui::Rect, target: &BoardTarget) {
-    let rect = egui::Rect::from_min_size(
-        origin.min + egui::vec2(target.rect.x as f32, target.rect.y as f32),
-        egui::vec2(target.rect.w as f32, target.rect.h as f32),
+/// Factory timing from `AppSettings` when the page left dwell unset.
+const DEFAULT_SCAN_MS: i32 = 100;
+const DEFAULT_ACTIVATION: [i32; 6] = [800, 700, 600, 500, 400, 200];
+
+struct Aimed {
+    id: String,
+    scan_ms: i32,
+    step_ms: i32,
+}
+
+impl Aimed {
+    fn from_target(target: &BoardTarget) -> Self {
+        let steps = match target.activation.as_deref() {
+            Some(steps) if !steps.is_empty() => steps,
+            _ => &DEFAULT_ACTIVATION,
+        };
+        Self {
+            id: target.id.clone(),
+            scan_ms: target.scan_ms.unwrap_or(DEFAULT_SCAN_MS).max(0),
+            step_ms: steps[0].max(0),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum GazeTick {
+    Idle,
+    Waiting,
+    Progress(f32),
+    Fire,
+}
+
+#[derive(Default)]
+struct GazeClock {
+    id: String,
+    started: f64,
+    fired: bool,
+}
+
+impl GazeClock {
+    fn poll(&mut self, aimed: Option<&Aimed>, now: f64) -> GazeTick {
+        let Some(aimed) = aimed else {
+            self.id.clear();
+            self.fired = false;
+            return GazeTick::Idle;
+        };
+        if self.id != aimed.id {
+            self.id.clone_from(&aimed.id);
+            self.started = now;
+            self.fired = false;
+        }
+        if self.fired {
+            return GazeTick::Progress(1.0);
+        }
+        let elapsed = (now - self.started) * 1000.0;
+        let scan = f64::from(aimed.scan_ms);
+        let step = f64::from(aimed.step_ms);
+        if elapsed < scan {
+            return GazeTick::Waiting;
+        }
+        if step <= 0.0 || elapsed >= scan + step {
+            self.fired = true;
+            return GazeTick::Fire;
+        }
+        GazeTick::Progress(((elapsed - scan) / step) as f32)
+    }
+
+    fn wants_frame(&self) -> bool {
+        !self.id.is_empty() && !self.fired
+    }
+}
+
+fn fill_for(gaze_id: &str, target_id: &str, tick: GazeTick) -> f32 {
+    if gaze_id != target_id {
+        return 0.0;
+    }
+    match tick {
+        GazeTick::Idle | GazeTick::Waiting => 0.0,
+        GazeTick::Progress(progress) => progress,
+        GazeTick::Fire => 1.0,
+    }
+}
+
+fn gaze_aim(
+    tracker: &Tracker,
+    response: &egui::Response,
+    viewport: egui::Rect,
+    targets: &[BoardTarget],
+) -> Option<Aimed> {
+    let (x, y) = if tracker.using_eyes() {
+        let (nx, ny) = tracker.normalized()?;
+        gaze::viewport_point(
+            nx,
+            ny,
+            f64::from(viewport.width()),
+            f64::from(viewport.height()),
+        )
+    } else {
+        let pointer = response.hover_pos()?;
+        (
+            f64::from(pointer.x - viewport.min.x),
+            f64::from(pointer.y - viewport.min.y),
+        )
+    };
+    hit_gaze(targets, x, y).map(Aimed::from_target)
+}
+
+fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Rect {
+    let pos = at + egui::vec2(12.0, 8.0);
+    let galley = painter.layout(
+        text.to_owned(),
+        egui::FontId::proportional(14.0),
+        egui::Color32::WHITE,
+        f32::INFINITY,
     );
+    let rect = egui::Rect::from_min_size(pos, galley.size()).expand(4.0);
+    painter.galley(pos, galley, egui::Color32::WHITE);
+    rect
+}
+
+fn chip_rect(origin: egui::Pos2, target: &BoardTarget) -> egui::Rect {
+    egui::Rect::from_min_size(
+        origin + egui::vec2(target.rect.x as f32, target.rect.y as f32),
+        egui::vec2(target.rect.w as f32, target.rect.h as f32),
+    )
+}
+
+fn paint_target(painter: &egui::Painter, origin: egui::Pos2, target: &BoardTarget, progress: f32) {
+    let rect = chip_rect(origin, target);
     painter.rect_filled(rect, 8.0, fill_color(&target.background));
+    if progress > 0.0 {
+        let alpha = (progress * 120.0).clamp(0.0, 120.0) as u8;
+        painter.rect_filled(rect, 8.0, egui::Color32::from_white_alpha(alpha));
+    }
     painter.rect_stroke(
         rect,
         8.0,

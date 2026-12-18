@@ -13,7 +13,7 @@ mod load;
 mod types;
 mod write;
 
-pub use geom::{hit_board, layout_page, BoardRect, BoardScreen, BoardTarget};
+pub use geom::{hit_board, hit_gaze, layout_page, BoardRect, BoardScreen, BoardTarget};
 pub use load::{load_page_file, load_page_xml};
 pub use types::*;
 pub use write::write_page_xml;
