@@ -663,6 +663,20 @@ impl PageDim {
             expr: text.trim().to_string(),
         }
     }
+
+    /// Pixels, a proportion of `axis`, a proportion of `height`, or an
+    /// expression against the screen. An unset dim or a failed expression is 0.
+    pub(crate) fn resolve(&self, axis: f64, height: f64, screen_w: f64, screen_h: f64) -> f64 {
+        match self.unit {
+            DimUnit::Unset => 0.0,
+            DimUnit::Pixels => self.value,
+            DimUnit::HeightProportion => height * self.value,
+            DimUnit::Proportion => axis * self.value,
+            DimUnit::Expression => {
+                eval_dim_expression(&self.expr, screen_w, screen_h).unwrap_or(0.0)
+            }
+        }
+    }
 }
 
 impl ProgressStyle {

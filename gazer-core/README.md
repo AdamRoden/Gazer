@@ -26,6 +26,8 @@ Every index (`start`, `end`, `caret`, and word positions) is a UTF-16 code-unit 
 
 The Qt app still loads and saves boards with `PageLoader` and `PageWriter`. A missing attribute, a legacy name (`margin`, `activeState`, `Cell`, `SubGrid`), or a bad token should fail or default the same way the C++ loader does. Do not point Qt at this reader until a load of every shipped layout still matches those facts.
 
+`page::layout_page` places the visible layer of one page on a screen. `page::hit_board` returns the front interactive zone or cell under a point. Shell targets sit in front of the other cells. A scrolling grid still shares its slot.
+
 ## Mapping profiles
 
 `mapping::load_mapping_json` and `mapping::load_mapping_file` read a command profile into the same steps `MappingLoader` builds. A command name maps to an ordered list of outputs (`keyTap`, `keyCombo`, `text`, mouse steps, `gamepadButton`, `gamepadAxis`). A missing `schemaVersion` is 1. A value of the wrong JSON type is ignored, matching `QJsonValue` `toString` / `toInt` / `toDouble`. Non-array commands and non-object steps are skipped.

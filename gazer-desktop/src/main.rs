@@ -3,6 +3,7 @@
 //! The shipped Windows app is still Qt. This binary calls the shared crates
 //! directly, with no cxx bridge.
 
+mod board;
 mod harper;
 mod phrase;
 mod settings;
@@ -40,6 +41,7 @@ struct SpeakApp {
     /// Dialect and dictionary for the worker. Category switches are filtered here.
     lint_config: LintConfig,
     settings_status: String,
+    board: board::BoardView,
     /// Next Backspace restores the space a pulled punctuation mark replaced.
     punct_undo: bool,
 }
@@ -58,6 +60,7 @@ impl SpeakApp {
             settings: load.settings,
             lint_config,
             settings_status,
+            board: board::BoardView::load_dock(),
             punct_undo: false,
         }
     }
@@ -271,6 +274,7 @@ impl eframe::App for SpeakApp {
             }
             // A lint click can change the phrase after the list above was built.
             self.sync_harper(now);
+            self.board.ui(ui);
             if let Some(wait) = self.harper.repaint_after(now) {
                 ui.ctx().request_repaint_after(wait);
             }
