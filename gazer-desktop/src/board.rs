@@ -2,51 +2,44 @@
 //!
 //! The page is placed on the whole viewport, which is the fullscreen overlay.
 //! A click hits the painted rect. Tobii gaze, when a tracker is connected, hits
-//! the dwell box. Otherwise the pointer does. The window stays clear around the
-//! chips. This window does not inject input.
+//! the dwell box. Otherwise the pointer does. A mapped key, mouse, or scroll
+//! step is sent from that activation. Gamepad steps wait for ViGEm.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use eframe::egui;
+use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
 use crate::gaze::{self, Tracker};
+use crate::icons::Icons;
+use crate::inject;
+use crate::pages::PageStack;
 
-use gazer_core::page::{
-    hit_board, hit_gaze, layout_page, load_page_file, BoardScreen, BoardTarget, PageDocument,
-};
+use gazer_core::page::{hit_board, hit_gaze, BoardScreen, BoardTarget};
 
 pub struct BoardView {
-    page: Result<PageDocument, String>,
-    shown: Vec<i32>,
+    stack: PageStack,
     status: String,
     gaze: GazeClock,
     tracker: Tracker,
     painted: Vec<egui::Rect>,
+    profile: MappingProfile,
+    icons: Icons,
+    phrase: String,
 }
 
 impl BoardView {
     pub fn load_dock() -> Self {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/layouts/main.xml");
-        match load_page_file(&path) {
-            Ok(page) => {
-                let shown = page.show_layers.clone();
-                Self {
-                    page: Ok(page),
-                    shown,
-                    status: "Dock".to_string(),
-                    gaze: GazeClock::default(),
-                    tracker: Tracker::start(),
-                    painted: Vec::new(),
-                }
-            }
-            Err(error) => Self {
-                page: Err(error),
-                shown: vec![1],
-                status: String::new(),
-                gaze: GazeClock::default(),
-                tracker: Tracker::start(),
-                painted: Vec::new(),
-            },
+        Self {
+            stack: PageStack::load_main(),
+            status: "Dock".to_string(),
+            gaze: GazeClock::default(),
+            tracker: Tracker::start(),
+            painted: Vec::new(),
+            profile: shipped_profile(),
+            icons: Icons::new(),
+            phrase: String::new(),
         }
     }
 
@@ -57,24 +50,24 @@ impl BoardView {
             width: f64::from(viewport.width()),
             height: f64::from(viewport.height()),
         };
-        let targets = match &self.page {
-            Ok(page) => layout_page(page, screen, &self.shown),
-            Err(error) => {
-                self.painted.clear();
-                self.painted
-                    .push(paint_status(&painter, response.rect.left_top(), error));
-                return;
-            }
-        };
+        if let Some(error) = self.stack.error() {
+            self.painted.clear();
+            self.painted
+                .push(paint_status(&painter, response.rect.left_top(), error));
+            return;
+        }
+        let phrase = self.phrase.clone();
+        let targets = self.stack.targets(screen, &phrase);
         let now = ui.input(|input| input.time);
         let aimed = gaze_aim(&self.tracker, &response, viewport, &targets);
         let tick = self.gaze.poll(aimed.as_ref(), now);
         if matches!(tick, GazeTick::Fire) {
-            if let Some(hit) = aimed
-                .as_ref()
-                .and_then(|aimed| targets.iter().find(|target| target.id == aimed.id))
-            {
-                self.activate(hit);
+            if let Some(hit) = aimed.as_ref().and_then(|aimed| {
+                targets.iter().find(|target| aim_key(target) == aimed.id)
+            }) {
+                if self.activate(ui, hit) {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             }
         }
         if self.tracker.using_eyes() || self.gaze.wants_frame() {
@@ -89,8 +82,18 @@ impl BoardView {
                 &painter,
                 viewport.min,
                 target,
-                fill_for(&gaze_id, &target.id, tick),
+                fill_for(&gaze_id, &aim_key(target), tick),
+                &target.label,
             );
+            if !target.icon.is_empty() {
+                let chip = chip_rect(viewport.min, target);
+                let icon_rect = if target.label.is_empty() {
+                    chip.shrink(10.0)
+                } else {
+                    chip.with_max_y(chip.center().y)
+                };
+                self.icons.paint(ui.ctx(), &painter, &target.icon, icon_rect);
+            }
         }
         let status = paint_status(
             &painter,
@@ -99,11 +102,7 @@ impl BoardView {
                 "{} · {} · layers {}",
                 self.status,
                 self.tracker.label(),
-                self.shown
-                    .iter()
-                    .map(i32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(",")
+                self.stack.layers_label(),
             ),
         );
         self.painted.push(status);
@@ -116,7 +115,9 @@ impl BoardView {
             let Some(hit) = hit_board(&targets, x, y) else {
                 return;
             };
-            self.activate(hit);
+            if self.activate(ui, hit) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
         }
     }
 
@@ -124,12 +125,74 @@ impl BoardView {
         &self.painted
     }
 
-    fn activate(&mut self, hit: &BoardTarget) {
-        if let Some(layers) = &hit.show_layers {
-            self.shown.clone_from(layers);
+    fn activate(&mut self, _ui: &egui::Ui, hit: &BoardTarget) -> bool {
+        use gazer_core::page::BoardEffect;
+        let mut notes = Vec::new();
+        let mut quit = false;
+        for effect in &hit.effects {
+            match effect {
+                BoardEffect::ClearPhrase => self.phrase.clear(),
+                BoardEffect::Speak => {
+                    speak_aloud(&self.phrase);
+                    notes.push("Speaking".to_string());
+                }
+                BoardEffect::Quit => quit = true,
+                BoardEffect::Type(text) => self.phrase.push_str(text),
+                BoardEffect::Inject(name) => match inject::run(&self.profile, name) {
+                    Ok(Some(summary)) => notes.push(summary),
+                    Ok(None) => {}
+                    Err(error) => notes.push(error),
+                },
+                other => {
+                    if let Err(error) = self.stack.effect(other, &hit.page_id) {
+                        notes.push(error);
+                    }
+                }
+            }
         }
-        self.status.clone_from(&hit.label);
+        self.status = if notes.is_empty() {
+            hit.label.clone()
+        } else {
+            format!("{} · {}", hit.label, notes.join(" · "))
+        };
+        quit
     }
+}
+
+fn speak_aloud(text: &str) {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut child = match std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd())",
+            ])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(_) => return,
+        };
+        if let Some(stdin) = child.stdin.as_mut() {
+            use std::io::Write;
+            let _ = stdin.write_all(text.as_bytes());
+        }
+        let _ = child.wait();
+    });
+}
+
+fn shipped_profile() -> MappingProfile {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/mappings/default.json");
+    load_mapping_file(&path).unwrap_or(MappingProfile {
+        schema_version: 1,
+        id: String::new(),
+        name: String::new(),
+        commands: HashMap::new(),
+    })
 }
 
 /// Factory timing from `AppSettings` when the page left dwell unset.
@@ -149,7 +212,7 @@ impl Aimed {
             _ => &DEFAULT_ACTIVATION,
         };
         Self {
-            id: target.id.clone(),
+            id: aim_key(target),
             scan_ms: target.scan_ms.unwrap_or(DEFAULT_SCAN_MS).max(0),
             step_ms: steps[0].max(0),
         }
@@ -202,6 +265,10 @@ impl GazeClock {
     fn wants_frame(&self) -> bool {
         !self.id.is_empty() && !self.fired
     }
+}
+
+fn aim_key(target: &BoardTarget) -> String {
+    format!("{}:{}", target.page_id, target.id)
 }
 
 fn fill_for(gaze_id: &str, target_id: &str, tick: GazeTick) -> f32 {
@@ -259,7 +326,13 @@ fn chip_rect(origin: egui::Pos2, target: &BoardTarget) -> egui::Rect {
     )
 }
 
-fn paint_target(painter: &egui::Painter, origin: egui::Pos2, target: &BoardTarget, progress: f32) {
+fn paint_target(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    target: &BoardTarget,
+    progress: f32,
+    caption: &str,
+) {
     let rect = chip_rect(origin, target);
     painter.rect_filled(rect, 8.0, fill_color(&target.background));
     if progress > 0.0 {
@@ -272,13 +345,20 @@ fn paint_target(painter: &egui::Painter, origin: egui::Pos2, target: &BoardTarge
         egui::Stroke::new(1.0, egui::Color32::from_white_alpha(40)),
         egui::StrokeKind::Inside,
     );
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        &target.label,
-        egui::FontId::proportional(14.0),
-        text_color(&target.foreground),
-    );
+    if !caption.is_empty() {
+        let at = if target.icon.is_empty() {
+            rect.center()
+        } else {
+            rect.center() + egui::vec2(0.0, rect.height() * 0.22)
+        };
+        painter.text(
+            at,
+            egui::Align2::CENTER_CENTER,
+            caption,
+            egui::FontId::proportional(14.0),
+            text_color(&target.foreground),
+        );
+    }
 }
 
 fn fill_color(token: &str) -> egui::Color32 {

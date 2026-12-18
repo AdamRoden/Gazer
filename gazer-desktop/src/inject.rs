@@ -1,0 +1,335 @@
+//! Send a mapping step with `SendInput`.
+//!
+//! Key, mouse, and scroll steps match `InputService`. A gamepad step fails
+//! until a virtual pad exists. A command the profile does not define is skipped.
+
+use std::mem::size_of;
+
+use gazer_core::mapping::{MappingOutput, MappingProfile};
+
+const INPUT_MOUSE: u32 = 0;
+const INPUT_KEYBOARD: u32 = 1;
+const KEYUP: u32 = 0x0002;
+const EXTENDED: u32 = 0x0001;
+const UNICODE: u32 = 0x0004;
+const MOVE: u32 = 0x0001;
+const LEFT_DOWN: u32 = 0x0002;
+const LEFT_UP: u32 = 0x0004;
+const RIGHT_DOWN: u32 = 0x0008;
+const RIGHT_UP: u32 = 0x0010;
+const MIDDLE_DOWN: u32 = 0x0020;
+const MIDDLE_UP: u32 = 0x0040;
+const WHEEL: u32 = 0x0800;
+const HWHEEL: u32 = 0x1000;
+const ABSOLUTE: u32 = 0x8000;
+const WHEEL_DELTA: i32 = 120;
+
+#[repr(C)]
+struct KeyStroke {
+    kind: u32,
+    _pad: u32,
+    vk: u16,
+    scan: u16,
+    flags: u32,
+    time: u32,
+    extra: usize,
+    _tail: u64,
+}
+
+#[repr(C)]
+struct MouseStroke {
+    kind: u32,
+    _pad: u32,
+    dx: i32,
+    dy: i32,
+    data: u32,
+    flags: u32,
+    time: u32,
+    _pad2: u32,
+    extra: usize,
+}
+
+/// `Ok(None)` when the profile has no steps for this name. Builtins stay with the caller.
+pub fn run(profile: &MappingProfile, name: &str) -> Result<Option<String>, String> {
+    let steps = profile.outputs_for(name);
+    if steps.is_empty() {
+        return Ok(None);
+    }
+    for step in steps {
+        send(step)?;
+    }
+    Ok(Some(name.to_string()))
+}
+
+fn send(step: &MappingOutput) -> Result<(), String> {
+    match step {
+        MappingOutput::GamepadButton { button } => {
+            Err(format!("ViGEm is not connected ({button})"))
+        }
+        MappingOutput::GamepadAxis { axis, axis_value } => {
+            Err(format!("ViGEm is not connected ({axis}={axis_value})"))
+        }
+        MappingOutput::KeyTap { key } => send_tap(key),
+        MappingOutput::KeyCombo { keys } => send_combo(keys),
+        MappingOutput::Text { value } => send_text(value),
+        MappingOutput::MouseClick { button } => mouse_click(button, 1),
+        MappingOutput::MouseDoubleClick { button } => mouse_click(button, 2),
+        MappingOutput::MouseDown { button } => mouse_flag(button, true),
+        MappingOutput::MouseUp { button } => mouse_flag(button, false),
+        MappingOutput::MouseMove { dx, dy } => mouse_move(*dx, *dy, false),
+        MappingOutput::MouseMoveTo { dx, dy } => mouse_move(*dx, *dy, true),
+        MappingOutput::MouseScroll { notches } => mouse_wheel(*notches, false),
+        MappingOutput::MouseScrollH { notches } => mouse_wheel(*notches, true),
+    }
+}
+
+fn send_tap(key: &str) -> Result<(), String> {
+    let stroke = named_key(key)?;
+    send_keys(&[key_input(&stroke, false), key_input(&stroke, true)])
+}
+
+fn send_combo(keys: &[String]) -> Result<(), String> {
+    let strokes: Result<Vec<_>, _> = keys.iter().map(|key| named_key(key)).collect();
+    let strokes = strokes?;
+    let mut inputs = Vec::with_capacity(strokes.len() * 2);
+    for stroke in &strokes {
+        inputs.push(key_input(stroke, false));
+    }
+    for stroke in strokes.iter().rev() {
+        inputs.push(key_input(stroke, true));
+    }
+    send_keys(&inputs)
+}
+
+fn send_text(value: &str) -> Result<(), String> {
+    let mut inputs = Vec::new();
+    for unit in value.encode_utf16() {
+        inputs.push(unicode_input(unit, false));
+        inputs.push(unicode_input(unit, true));
+    }
+    send_keys(&inputs)
+}
+
+fn key_input(stroke: &Stroke, up: bool) -> KeyStroke {
+    let scan = unsafe { MapVirtualKeyW(u32::from(stroke.vk), 0) } as u16;
+    let mut flags = if up { KEYUP } else { 0 };
+    if stroke.extended {
+        flags |= EXTENDED;
+    }
+    KeyStroke {
+        kind: INPUT_KEYBOARD,
+        _pad: 0,
+        vk: stroke.vk,
+        scan,
+        flags,
+        time: 0,
+        extra: 0,
+        _tail: 0,
+    }
+}
+
+fn unicode_input(unit: u16, up: bool) -> KeyStroke {
+    KeyStroke {
+        kind: INPUT_KEYBOARD,
+        _pad: 0,
+        vk: 0,
+        scan: unit,
+        flags: UNICODE | if up { KEYUP } else { 0 },
+        time: 0,
+        extra: 0,
+        _tail: 0,
+    }
+}
+
+fn send_keys(inputs: &[KeyStroke]) -> Result<(), String> {
+    if inputs.is_empty() {
+        return Ok(());
+    }
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr().cast(),
+            size_of::<KeyStroke>() as i32,
+        )
+    };
+    if sent == inputs.len() as u32 {
+        Ok(())
+    } else {
+        Err("SendInput failed".to_string())
+    }
+}
+
+struct Stroke {
+    vk: u16,
+    extended: bool,
+}
+
+fn named_key(name: &str) -> Result<Stroke, String> {
+    let trimmed = name.trim();
+    if trimmed.chars().count() == 1 {
+        let ch = trimmed.chars().next().unwrap().to_ascii_uppercase();
+        if ch.is_ascii_alphanumeric() {
+            return Ok(Stroke { vk: ch as u16, extended: false });
+        }
+    }
+    let (vk, extended) = match trimmed.to_ascii_uppercase().as_str() {
+        "BACK" | "BACKSPACE" => (0x08, false),
+        "TAB" => (0x09, false),
+        "RETURN" | "ENTER" => (0x0D, false),
+        "ESCAPE" | "ESC" => (0x1B, false),
+        "SPACE" => (0x20, false),
+        "DELETE" | "DEL" => (0x2E, true),
+        "INSERT" => (0x2D, true),
+        "HOME" => (0x24, true),
+        "END" => (0x23, true),
+        "PRIOR" | "PAGEUP" | "PAGE_UP" | "UP" => key_or_page(trimmed),
+        "NEXT" | "PAGEDOWN" | "PAGE_DOWN" | "DOWN" => key_or_page_down(trimmed),
+        "LEFT" => (0x25, true),
+        "RIGHT" => (0x27, true),
+        "CONTROL" | "CTRL" | "LCONTROL" => (0x11, false),
+        "RCONTROL" => (0xA3, true),
+        "SHIFT" | "LSHIFT" => (0x10, false),
+        "RSHIFT" => (0xA1, false),
+        "ALT" | "MENU" | "LMENU" | "LALT" => (0x12, false),
+        "RMENU" | "RALT" => (0xA5, true),
+        "LWIN" | "WIN" => (0x5B, true),
+        "RWIN" => (0x5C, true),
+        "F1" => (0x70, false),
+        "F2" => (0x71, false),
+        "F3" => (0x72, false),
+        "F4" => (0x73, false),
+        "F5" => (0x74, false),
+        "F6" => (0x75, false),
+        "F7" => (0x76, false),
+        "F8" => (0x77, false),
+        "F9" => (0x78, false),
+        "F10" => (0x79, false),
+        "F11" => (0x7A, false),
+        "F12" => (0x7B, false),
+        _ => return Err(format!("Unknown key: {trimmed}")),
+    };
+    Ok(Stroke { vk, extended })
+}
+
+fn key_or_page(name: &str) -> (u16, bool) {
+    if name.eq_ignore_ascii_case("up") {
+        (0x26, true)
+    } else {
+        (0x21, true)
+    }
+}
+
+fn key_or_page_down(name: &str) -> (u16, bool) {
+    if name.eq_ignore_ascii_case("down") {
+        (0x28, true)
+    } else {
+        (0x22, true)
+    }
+}
+
+fn mouse_buttons(button: &str) -> Result<(u32, u32), String> {
+    match button.trim().to_ascii_lowercase().as_str() {
+        "" | "left" => Ok((LEFT_DOWN, LEFT_UP)),
+        "right" => Ok((RIGHT_DOWN, RIGHT_UP)),
+        "middle" => Ok((MIDDLE_DOWN, MIDDLE_UP)),
+        other => Err(format!("Unknown mouse button: {other}")),
+    }
+}
+
+fn mouse_click(button: &str, times: u32) -> Result<(), String> {
+    let (down, up) = mouse_buttons(button)?;
+    let mut inputs = Vec::new();
+    for _ in 0..times {
+        inputs.push(mouse_input(0, 0, 0, down));
+        inputs.push(mouse_input(0, 0, 0, up));
+    }
+    send_mouse(&inputs)
+}
+
+fn mouse_flag(button: &str, down: bool) -> Result<(), String> {
+    let (press, release) = mouse_buttons(button)?;
+    send_mouse(&[mouse_input(0, 0, 0, if down { press } else { release })])
+}
+
+fn mouse_move(dx: i32, dy: i32, absolute: bool) -> Result<(), String> {
+    if !absolute {
+        return send_mouse(&[mouse_input(dx, dy, 0, MOVE)]);
+    }
+    let origin_x = unsafe { GetSystemMetrics(76) };
+    let origin_y = unsafe { GetSystemMetrics(77) };
+    let width = unsafe { GetSystemMetrics(78) }.max(1);
+    let height = unsafe { GetSystemMetrics(79) }.max(1);
+    let x = (dx - origin_x) * 65535 / (width - 1).max(1);
+    let y = (dy - origin_y) * 65535 / (height - 1).max(1);
+    send_mouse(&[mouse_input(x, y, 0, MOVE | ABSOLUTE)])
+}
+
+fn mouse_wheel(notches: i32, horizontal: bool) -> Result<(), String> {
+    let flag = if horizontal { HWHEEL } else { WHEEL };
+    send_mouse(&[mouse_input(0, 0, (notches * WHEEL_DELTA) as u32, flag)])
+}
+
+fn mouse_input(dx: i32, dy: i32, data: u32, flags: u32) -> MouseStroke {
+    MouseStroke {
+        kind: INPUT_MOUSE,
+        _pad: 0,
+        dx,
+        dy,
+        data,
+        flags,
+        time: 0,
+        _pad2: 0,
+        extra: 0,
+    }
+}
+
+fn send_mouse(inputs: &[MouseStroke]) -> Result<(), String> {
+    let sent = unsafe {
+        SendInput(
+            inputs.len() as u32,
+            inputs.as_ptr().cast(),
+            size_of::<MouseStroke>() as i32,
+        )
+    };
+    if sent == inputs.len() as u32 {
+        Ok(())
+    } else {
+        Err("SendInput failed".to_string())
+    }
+}
+
+extern "system" {
+    fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
+    fn MapVirtualKeyW(code: u32, map: u32) -> u32;
+    fn GetSystemMetrics(index: i32) -> i32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_structs_match_the_win32_size() {
+        assert_eq!(size_of::<KeyStroke>(), 40);
+        assert_eq!(size_of::<MouseStroke>(), 40);
+    }
+
+    #[test]
+    fn backspace_and_an_arrow_use_the_shipped_names() {
+        assert_eq!(named_key("Backspace").unwrap().vk, 0x08);
+        assert!(named_key("Up").unwrap().extended);
+        assert_eq!(named_key("A").unwrap().vk, b'A' as u16);
+        assert!(named_key("nope").is_err());
+    }
+
+    #[test]
+    fn an_empty_mouse_button_is_left() {
+        assert_eq!(mouse_buttons("").unwrap(), (LEFT_DOWN, LEFT_UP));
+    }
+
+    #[test]
+    fn a_gamepad_step_is_not_sent() {
+        let step = MappingOutput::GamepadButton { button: "a".to_string() };
+        assert!(send(&step).unwrap_err().contains("ViGEm"));
+    }
+}

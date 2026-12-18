@@ -2,12 +2,11 @@
 //!
 //! Top-level grids use `placeRect`. Cells and nested grids use the track mesh.
 //! Shell targets are painted after the rest, so a zone covers a cell it overlaps.
-//! A scrolling grid still shares its slot. Scroll offset and scroll-chrome columns
-//! are not applied yet.
+//! A scrolling grid keeps fixed row sizes and shifts up by `scroll_offset`.
 
 use super::types::{
-    normalized_layers, ActionType, PageAnchor, PageChrome, PageDim, PageDimPair, PageDocument,
-    PageGrid, PageTrackSize, TrackKind,
+    normalized_layers, ActionType, NavScope, PageAnchor, PageChrome, PageDim, PageDimPair,
+    PageDocument, PageGrid, PageTrackSize, TrackKind, Verb,
 };
 
 /// Screen the page is placed on. One monitor, so `desktopMode` uses this rect too.
@@ -52,26 +51,51 @@ pub struct BoardTarget {
     pub scan_ms: Option<i32>,
     /// Authored activation steps. Absent means the app default sequence.
     pub activation: Option<Vec<i32>>,
-    /// Last `ShowLayers` on this target. Empty authored layers become layer 1.
-    pub show_layers: Option<Vec<i32>>,
+    /// Page this target was laid out from.
+    pub page_id: String,
+    /// Actions in authored order.
+    pub effects: Vec<BoardEffect>,
+    pub icon: String,
+}
+
+/// One thing a dwell or click does, in authored order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardEffect {
+    ShowLayers(Vec<i32>),
+    Open(String),
+    Toggle(String),
+    CloseAll,
+    CloseOthers,
+    CloseSelf,
+    GoBack,
+    Host(String),
+    ClearPhrase,
+    Speak,
+    Quit,
+    Scroll(i32),
+    Type(String),
+    /// A mapping-profile command, such as `backspace`.
+    Inject(String),
 }
 
 /// Visible targets for `shown` layers. Empty `shown` means layer 1.
 pub fn layout_page(page: &PageDocument, screen: BoardScreen, shown: &[i32]) -> Vec<BoardTarget> {
+    layout_with(page, screen, shown, &|_| false)
+}
+
+pub fn layout_with(
+    page: &PageDocument,
+    screen: BoardScreen,
+    shown: &[i32],
+    props: &dyn Fn(&str) -> bool,
+) -> Vec<BoardTarget> {
+    let place = Place { screen, shown, props };
     let mut paint = Paint::default();
     for grid in &page.grids {
-        walk_grid(
-            page,
-            grid,
-            grid_bounds(grid, screen),
-            screen,
-            shown,
-            grid.shell,
-            &mut paint,
-        );
+        walk_grid(page, grid, grid_bounds(grid, screen), &place, grid.shell, &mut paint);
     }
     for zone in &page.zones {
-        if !layers_visible(&zone.layers, shown) {
+        if !layers_visible(&zone.layers, shown) || !prop_visible(&zone.leaf.visible_when, props) {
             continue;
         }
         let rect = place_rect(
@@ -126,36 +150,70 @@ pub fn hit_gaze(targets: &[BoardTarget], x: f64, y: f64) -> Option<&BoardTarget>
         .find(|target| target.interactive && target.dwell.contains(x, y))
 }
 
+struct Place<'a> {
+    screen: BoardScreen,
+    shown: &'a [i32],
+    props: &'a dyn Fn(&str) -> bool,
+}
+
+fn prop_visible(expr: &str, props: &dyn Fn(&str) -> bool) -> bool {
+    let trimmed = expr.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let (negated, key) = trimmed
+        .strip_prefix('!')
+        .map(|rest| (true, rest.trim()))
+        .unwrap_or((false, trimmed));
+    if key.is_empty() || !key.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+        return true;
+    }
+    let truth = props(key);
+    if negated { !truth } else { truth }
+}
+
 fn walk_grid(
     page: &PageDocument,
     grid: &PageGrid,
     bounds: BoardRect,
-    screen: BoardScreen,
-    shown: &[i32],
+    place: &Place<'_>,
     shell: bool,
     paint: &mut Paint,
 ) {
-    if !layers_visible(&grid.layers, shown) {
+    if !layers_visible(&grid.layers, place.shown) {
         return;
     }
     let shell = shell || grid.shell;
-    let Some(mesh) = grid_mesh(grid, bounds, screen) else {
+    let Some(mesh) = grid_mesh(grid, bounds, place.screen) else {
         return;
     };
     for cell in &grid.cells {
+        if !prop_visible(&cell.leaf.visible_when, place.props) {
+            continue;
+        }
         let rect = mesh.slot(cell.row, cell.col, cell.row_span, cell.col_span);
         if rect.w <= 0.0 || rect.h <= 0.0 {
+            continue;
+        }
+        if grid.scroll && !overlaps(rect, bounds) {
             continue;
         }
         paint.push(shell, target_from_leaf(&cell.leaf, rect, rect, page));
     }
     for sub in &grid.sub_grids {
-        if !layers_visible(&sub.layers, shown) {
+        if !layers_visible(&sub.layers, place.shown) {
             continue;
         }
         let slot = mesh.slot(sub.row, sub.col, sub.row_span, sub.col_span);
-        walk_grid(page, sub, slot, screen, shown, shell, paint);
+        walk_grid(page, sub, slot, place, shell, paint);
     }
+}
+
+fn overlaps(cell: BoardRect, bounds: BoardRect) -> bool {
+    cell.x < bounds.x + bounds.w
+        && cell.x + cell.w > bounds.x
+        && cell.y < bounds.y + bounds.h
+        && cell.y + cell.h > bounds.y
 }
 
 fn target_from_leaf(
@@ -166,10 +224,19 @@ fn target_from_leaf(
 ) -> BoardTarget {
     let chrome = resolved_chrome(page, &leaf.style_id, &leaf.style);
     let timing = resolved_dwell(page, leaf);
-    let label = if leaf.label.is_empty() {
+    let effects = effects_of(&leaf.actions);
+    let typed = effects.iter().find_map(|effect| match effect {
+        BoardEffect::Type(text) => Some(text.clone()),
+        _ => None,
+    });
+    let label = if !leaf.label.is_empty() {
+        leaf.label.clone()
+    } else if let Some(text) = typed {
+        text
+    } else if leaf.icon.is_empty() {
         leaf.id.clone()
     } else {
-        leaf.label.clone()
+        String::new()
     };
     BoardTarget {
         id: leaf.id.clone(),
@@ -181,7 +248,53 @@ fn target_from_leaf(
         interactive: leaf.is_interactive(),
         background: chrome.background,
         foreground: chrome.foreground,
-        show_layers: show_layers_of(&leaf.actions),
+        page_id: page.id.clone(),
+        effects,
+        icon: leaf.icon.clone(),
+    }
+}
+
+fn effects_of(actions: &[super::types::PageAction]) -> Vec<BoardEffect> {
+    let mut effects = Vec::new();
+    for action in actions {
+        match action.ty {
+            ActionType::ShowLayers => {
+                effects.push(BoardEffect::ShowLayers(normalized_layers(&action.layers)));
+            }
+            ActionType::Send if !action.send_key.is_empty() => {
+                effects.push(BoardEffect::Type(action.send_key.clone()));
+            }
+            ActionType::GoBack => effects.push(BoardEffect::GoBack),
+            ActionType::HostPage => effects.push(BoardEffect::Host(action.target_id.clone())),
+            ActionType::Nav => effects.push(nav_effect(action)),
+            ActionType::Command if !action.command.is_empty() => {
+                effects.push(command_effect(&action.command));
+            }
+            _ => {}
+        }
+    }
+    effects
+}
+
+fn nav_effect(action: &super::types::PageAction) -> BoardEffect {
+    match (action.verb, action.target_scope) {
+        (Verb::Close | Verb::Toggle, NavScope::All) => BoardEffect::CloseAll,
+        (Verb::Close | Verb::Toggle, NavScope::Others) => BoardEffect::CloseOthers,
+        (Verb::Close, _) => BoardEffect::CloseSelf,
+        (Verb::Toggle, _) => BoardEffect::Toggle(action.target_id.clone()),
+        _ => BoardEffect::Open(action.target_id.clone()),
+    }
+}
+
+fn command_effect(name: &str) -> BoardEffect {
+    match name {
+        "quitApp" => BoardEffect::Quit,
+        "compose.open" => BoardEffect::Open("compose".to_string()),
+        "compose.clear" => BoardEffect::ClearPhrase,
+        "compose.speak" => BoardEffect::Speak,
+        "settings.scroll.up" => BoardEffect::Scroll(-96),
+        "settings.scroll.down" => BoardEffect::Scroll(96),
+        other => BoardEffect::Inject(other.to_string()),
     }
 }
 
@@ -218,16 +331,6 @@ fn zone_dwell_rect(
     } else {
         dwell
     }
-}
-
-fn show_layers_of(actions: &[super::types::PageAction]) -> Option<Vec<i32>> {
-    let mut shown = None;
-    for action in actions {
-        if action.ty == ActionType::ShowLayers {
-            shown = Some(normalized_layers(&action.layers));
-        }
-    }
-    shown
 }
 
 fn resolved_chrome(page: &PageDocument, style_id: &str, inline: &PageChrome) -> PageChrome {
@@ -361,9 +464,24 @@ fn grid_mesh(grid: &PageGrid, bounds: BoardRect, screen: BoardScreen) -> Option<
         return None;
     }
     let (sw, sh) = screen_metrics(screen, bounds);
+    let row_sizes = resolve_tracks(
+        &pad_tracks(&grid.row_tracks, rows),
+        inner_h,
+        inner_h,
+        inner_h,
+        sw,
+        sh,
+        grid.scroll,
+    );
+    let mut origin_y = bounds.y + margin;
+    if grid.scroll {
+        let content = span_length(&row_sizes, gap, 0, rows as i32);
+        let max_off = (content - bounds.h).max(0.0);
+        origin_y -= (grid.scroll_offset as f64).clamp(0.0, max_off);
+    }
     Some(Mesh {
         origin_x: bounds.x + margin,
-        origin_y: bounds.y + margin,
+        origin_y,
         gap,
         cols: resolve_tracks(
             &pad_tracks(&grid.column_tracks, cols),
@@ -372,15 +490,9 @@ fn grid_mesh(grid: &PageGrid, bounds: BoardRect, screen: BoardScreen) -> Option<
             inner_h,
             sw,
             sh,
+            false,
         ),
-        rows: resolve_tracks(
-            &pad_tracks(&grid.row_tracks, rows),
-            inner_h,
-            inner_h,
-            inner_h,
-            sw,
-            sh,
-        ),
+        rows: row_sizes,
     })
 }
 
@@ -402,6 +514,7 @@ fn resolve_tracks(
     height: f64,
     screen_w: f64,
     screen_h: f64,
+    keep_fixed: bool,
 ) -> Vec<f64> {
     let mut sizes = vec![0.0; tracks.len()];
     let mut fixed = 0.0;
@@ -416,7 +529,7 @@ fn resolve_tracks(
         fixed += px;
     }
     let mut leftover = inner - fixed;
-    if leftover < 0.0 && fixed > 0.0 {
+    if leftover < 0.0 && fixed > 0.0 && !keep_fixed {
         let scale = inner / fixed;
         for (index, track) in tracks.iter().enumerate() {
             if track.kind != TrackKind::Star {
@@ -502,7 +615,13 @@ mod tests {
 
         let hit = hit_board(&targets, 900.0, 1000.0).unwrap();
         assert_eq!(hit.id, "show");
-        assert_eq!(hit.show_layers.as_deref(), Some(&[2][..]));
+        assert_eq!(
+            hit.effects,
+            vec![
+                BoardEffect::Inject("resumeDwell".to_string()),
+                BoardEffect::ShowLayers(vec![2]),
+            ]
+        );
         let show = by_id(&targets, "show");
         near(show.dwell.x, 810.0);
         near(show.dwell.y, 1180.0);
@@ -530,14 +649,18 @@ mod tests {
         near(more.rect.y, 940.0);
         near(more.rect.w, 133.0);
         near(more.rect.h, 130.0);
-        assert_eq!(more.show_layers.as_deref(), Some(&[4][..]));
+        let settings = targets.iter().find(|target| target.label == "Settings").unwrap();
+        assert_eq!(settings.effects, vec![BoardEffect::Open("main_settings_host".into())]);
+        let close_all = targets.iter().find(|target| target.label == "Close All").unwrap();
+        assert_eq!(close_all.effects, vec![BoardEffect::CloseAll]);
+        assert_eq!(more.effects, vec![BoardEffect::ShowLayers(vec![4])]);
         assert_eq!(
             hit_board(&targets, 670.0, 1000.0).map(|hit| hit.id.as_str()),
             Some("open_more")
         );
         let hide = hit_board(&targets, 960.0, 1030.0).unwrap();
         assert_eq!(hide.id, "hide");
-        assert_eq!(hide.show_layers.as_deref(), Some(&[1][..]));
+        assert_eq!(hide.effects, vec![BoardEffect::ShowLayers(vec![1])]);
     }
 
     #[test]
@@ -550,7 +673,7 @@ mod tests {
             .unwrap();
         near(title.rect.w, 448.0);
         assert!(!title.interactive);
-        assert!(title.show_layers.is_none());
+        assert!(title.effects.is_empty());
         assert!(hit_board(&targets, title.rect.x + 10.0, title.rect.y + 10.0).is_none());
     }
 }

@@ -9,6 +9,7 @@ readme = "README.md"
 
 [dependencies]
 eframe = "0.38"
+resvg = "0.45"
 gazer-core = { path = "../gazer-core" }
 gazer-harper = { path = "../gazer-harper" }
 gazer-predict = { path = "../gazer-predict" }

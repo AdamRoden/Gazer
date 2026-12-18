@@ -552,6 +552,8 @@ pub struct PageGrid {
     pub drawer_motion: bool,
     pub auto_close: bool,
     pub scroll: bool,
+    /// Pixels the scroll content is shifted up. Only used when `scroll` is set.
+    pub scroll_offset: i32,
     pub layers: Vec<i32>,
     pub shell: bool,
     pub src: String,
@@ -588,6 +590,7 @@ impl Default for PageGrid {
             drawer_motion: false,
             auto_close: false,
             scroll: false,
+            scroll_offset: 0,
             layers: vec![1],
             shell: false,
             src: String::new(),
