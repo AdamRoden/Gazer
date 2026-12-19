@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
-use crate::actions::{self, Phrase, Pointer};
+use crate::actions::{self, Mods, Phrase, Pointer};
+use crate::head::Drive;
 use crate::gaze::{self, Tracker};
 use crate::icons::Icons;
 use crate::inject;
@@ -29,6 +30,8 @@ pub struct BoardView {
     icons: Icons,
     phrase: Phrase,
     pointer: Pointer,
+    mods: Mods,
+    head: Drive,
 }
 
 impl BoardView {
@@ -43,6 +46,8 @@ impl BoardView {
             icons: Icons::new(),
             phrase: Phrase::new(),
             pointer: Pointer::default(),
+            mods: Mods::new(),
+            head: Drive::load(),
         }
     }
 
@@ -62,7 +67,9 @@ impl BoardView {
         let phrase = self.phrase.text.clone();
         let targets = self.stack.targets(screen, &phrase);
         let now = ui.input(|input| input.time);
-        let aimed = gaze_aim(&self.tracker, &response, viewport, &targets);
+        self.head.tick(&self.tracker, &self.profile, now);
+        crate::guard::beat();
+        let aimed = gaze_aim(&self.tracker, &response, viewport, &targets, self.head.gaze_offset());
         let tick = self.gaze.poll(aimed.as_ref(), now);
         if matches!(tick, GazeTick::Fire) {
             if let Some(hit) = aimed.as_ref().and_then(|aimed| {
@@ -135,7 +142,7 @@ impl BoardView {
         for effect in &hit.effects {
             let ran = match effect {
                 BoardEffect::Speak => {
-                    speak_aloud(&self.phrase.text);
+                    actions::speak(&self.phrase.text);
                     notes.push("Speaking".to_string());
                     continue;
                 }
@@ -179,8 +186,11 @@ impl BoardView {
                 | BoardEffect::Nudge { .. }
                 | BoardEffect::Wheel { .. }
                 | BoardEffect::CycleMove
-                | BoardEffect::CycleScroll => {
-                    actions::apply(&mut self.phrase, &mut self.pointer, effect)
+                | BoardEffect::CycleScroll
+                | BoardEffect::KeyEdge { .. }
+                | BoardEffect::Mod(_)
+                | BoardEffect::Say(_) => {
+                    actions::apply(&mut self.phrase, &mut self.pointer, &mut self.mods, effect)
                 }
             };
             match ran {
@@ -201,36 +211,12 @@ impl BoardView {
         if self.tracker.using_eyes() {
             let (nx, ny) = self.tracker.normalized()?;
             let (width, height) = inject::primary_pixels();
-            return Some(actions::gaze_pixels(nx, ny, width, height));
+            let (x, y) = actions::gaze_pixels(nx, ny, width, height);
+            let (dx, dy) = self.head.gaze_offset();
+            return Some((x + dx.round() as i32, y + dy.round() as i32));
         }
         inject::cursor()
     }
-}
-
-fn speak_aloud(text: &str) {
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return;
-    }
-    std::thread::spawn(move || {
-        let mut child = match std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd())",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(_) => return,
-        };
-        if let Some(stdin) = child.stdin.as_mut() {
-            use std::io::Write;
-            let _ = stdin.write_all(text.as_bytes());
-        }
-        let _ = child.wait();
-    });
 }
 
 fn shipped_profile() -> MappingProfile {
@@ -335,15 +321,17 @@ fn gaze_aim(
     response: &egui::Response,
     viewport: egui::Rect,
     targets: &[BoardTarget],
+    gaze_offset: (f64, f64),
 ) -> Option<Aimed> {
     let (x, y) = if tracker.using_eyes() {
         let (nx, ny) = tracker.normalized()?;
-        gaze::viewport_point(
+        let (x, y) = gaze::viewport_point(
             nx,
             ny,
             f64::from(viewport.width()),
             f64::from(viewport.height()),
-        )
+        );
+        (x + gaze_offset.0, y + gaze_offset.1)
     } else {
         let pointer = response.hover_pos()?;
         (

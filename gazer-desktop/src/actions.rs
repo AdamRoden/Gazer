@@ -73,6 +73,34 @@ impl Phrase {
     }
 }
 
+pub struct Mods {
+    held: Vec<String>,
+}
+
+impl Mods {
+    pub fn new() -> Self {
+        Self { held: Vec::new() }
+    }
+
+    fn toggle(&mut self, key: &str) -> Result<Option<String>, String> {
+        if key.is_empty() {
+            for name in self.held.drain(..) {
+                inject::key_up(&name)?;
+            }
+            return Ok(Some("Modifiers released".to_string()));
+        }
+        if let Some(index) = self.held.iter().position(|held| held == key) {
+            self.held.remove(index);
+            inject::key_up(key)?;
+            Ok(Some(format!("{key} up")))
+        } else {
+            inject::key_down(key)?;
+            self.held.push(key.to_string());
+            Ok(Some(format!("{key} down")))
+        }
+    }
+}
+
 pub struct Pointer {
     move_px: i32,
     move_index: usize,
@@ -176,6 +204,7 @@ impl Pointer {
 pub fn apply(
     phrase: &mut Phrase,
     pointer: &mut Pointer,
+    mods: &mut Mods,
     effect: &BoardEffect,
 ) -> Result<Option<String>, String> {
     match effect {
@@ -198,6 +227,15 @@ pub fn apply(
         }
         BoardEffect::Insert(text) => write(phrase, text, true),
         BoardEffect::Type(text) => write(phrase, text, false),
+        BoardEffect::KeyEdge { key, down } => {
+            if *down { inject::key_down(key)? } else { inject::key_up(key)? }
+            Ok(Some(key.clone()))
+        }
+        BoardEffect::Mod(key) => mods.toggle(key),
+        BoardEffect::Say(text) => {
+            speak(text);
+            Ok(Some("Speaking".to_string()))
+        }
         BoardEffect::Click { button, kind } => Ok(Some(pointer.click(button, *kind)?)),
         BoardEffect::Nudge { dx, dy, step } => Ok(Some(pointer.nudge(*dx, *dy, *step)?)),
         BoardEffect::Wheel { vertical, horizontal } => {
@@ -231,13 +269,47 @@ fn write(phrase: &mut Phrase, text: &TypedText, into_phrase: bool) -> Result<Opt
     let text = glyph(&text.plain, &text.shifted, shift);
     if into_phrase {
         phrase.insert(&text);
-        Ok(None)
-    } else if text.is_empty() {
-        Ok(None)
+        return Ok(None);
+    }
+    if text.is_empty() {
+        return Ok(None);
+    }
+    if text.chars().count() == 1 && text.chars().next().is_some_and(|ch| ch.is_ascii_alphanumeric()) {
+        if shift {
+            inject::key_down("Shift")?;
+        }
+        inject::tap_key(&text)?;
+        if shift {
+            inject::key_up("Shift")?;
+        }
     } else {
         inject::type_text(&text)?;
-        Ok(Some(text))
     }
+    Ok(Some(text))
+}
+
+pub fn speak(text: &str) {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd())",
+            ])
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .and_then(|mut child| {
+                if let Some(stdin) = child.stdin.as_mut() {
+                    use std::io::Write;
+                    let _ = stdin.write_all(text.as_bytes());
+                }
+                child.wait()
+            });
+    });
 }
 
 pub fn gaze_pixels(nx: f64, ny: f64, width: i32, height: i32) -> (i32, i32) {
@@ -320,7 +392,8 @@ mod tests {
 
     fn run(phrase: &mut Phrase, effect: BoardEffect) {
         let mut pointer = Pointer::default();
-        apply(phrase, &mut pointer, &effect).unwrap();
+        let mut mods = Mods::new();
+        apply(phrase, &mut pointer, &mut mods, &effect).unwrap();
     }
 
     fn text(plain: &str, shifted: &str) -> TypedText {

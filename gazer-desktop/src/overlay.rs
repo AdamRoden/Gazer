@@ -9,6 +9,7 @@ use eframe::egui;
 pub struct Overlay {
     hwnd: usize,
     last: Vec<PixelRect>,
+    restack_at: std::time::Instant,
 }
 
 impl Overlay {
@@ -16,6 +17,7 @@ impl Overlay {
         Self {
             hwnd: 0,
             last: Vec::new(),
+            restack_at: std::time::Instant::now(),
         }
     }
 
@@ -26,6 +28,10 @@ impl Overlay {
         }
         if self.hwnd == 0 {
             return;
+        }
+        if self.restack_at.elapsed() >= std::time::Duration::from_millis(300) {
+            restack(self.hwnd as *mut std::ffi::c_void);
+            self.restack_at = std::time::Instant::now();
         }
         let pixels: Vec<PixelRect> = rects
             .iter()
@@ -107,6 +113,12 @@ fn set_region(hwnd: *mut std::ffi::c_void, rects: &[PixelRect]) -> bool {
     unsafe { SetWindowRgn(hwnd, region, 0) != 0 }
 }
 
+fn restack(hwnd: *mut std::ffi::c_void) {
+    unsafe {
+        SetWindowPos(hwnd, (-1isize) as *mut std::ffi::c_void, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+    }
+}
+
 fn find_hwnd() -> *mut std::ffi::c_void {
     struct Search {
         pid: u32,
@@ -158,6 +170,15 @@ extern "system" {
     fn EnumWindows(
         callback: Option<unsafe extern "system" fn(*mut std::ffi::c_void, isize) -> i32>,
         param: isize,
+    ) -> i32;
+    fn SetWindowPos(
+        hwnd: *mut std::ffi::c_void,
+        after: *mut std::ffi::c_void,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
     ) -> i32;
     fn GetWindowThreadProcessId(hwnd: *mut std::ffi::c_void, pid: *mut u32) -> u32;
     fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut WinRect) -> i32;

@@ -2,7 +2,7 @@
 //!
 //! This is the shared reader. The shipped app still loads profiles with
 //! `MappingLoader` and runs them through `MappingEngine`. Head-pose curves
-//! and ViGEm injection stay in Qt.
+//! live in `head_pose`. The scratch app injects gamepad steps through ViGEm.
 
 use std::collections::HashMap;
 use std::fs;

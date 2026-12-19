@@ -63,12 +63,8 @@ pub fn run(profile: &MappingProfile, name: &str) -> Result<Option<String>, Strin
 
 fn send(step: &MappingOutput) -> Result<(), String> {
     match step {
-        MappingOutput::GamepadButton { button } => {
-            Err(format!("ViGEm is not connected ({button})"))
-        }
-        MappingOutput::GamepadAxis { axis, axis_value } => {
-            Err(format!("ViGEm is not connected ({axis}={axis_value})"))
-        }
+        MappingOutput::GamepadButton { button } => crate::vigem::tap_button(button),
+        MappingOutput::GamepadAxis { axis, axis_value } => crate::vigem::set_axis(axis, *axis_value),
         MappingOutput::KeyTap { key } => send_tap(key),
         MappingOutput::KeyCombo { keys } => send_combo(keys),
         MappingOutput::Text { value } => send_text(value),
@@ -303,6 +299,25 @@ pub(crate) fn wheel(notches: i32, horizontal: bool) -> Result<(), String> {
     mouse_wheel(notches, horizontal)
 }
 
+pub(crate) fn wheel_units(delta: i32, horizontal: bool) -> Result<(), String> {
+    let flag = if horizontal { HWHEEL } else { WHEEL };
+    send_mouse(&[mouse_input(0, 0, delta as u32, flag)])
+}
+
+pub(crate) fn key_down(name: &str) -> Result<(), String> {
+    let stroke = named_key(name)?;
+    send_keys(&[key_input(&stroke, false)])
+}
+
+pub(crate) fn key_up(name: &str) -> Result<(), String> {
+    let stroke = named_key(name)?;
+    send_keys(&[key_input(&stroke, true)])
+}
+
+pub(crate) fn tap_key(name: &str) -> Result<(), String> {
+    send_tap(name)
+}
+
 pub(crate) fn type_text(value: &str) -> Result<(), String> {
     send_text(value)
 }
@@ -372,8 +387,8 @@ mod tests {
     }
 
     #[test]
-    fn a_gamepad_step_is_not_sent() {
-        let step = MappingOutput::GamepadButton { button: "a".to_string() };
-        assert!(send(&step).unwrap_err().contains("ViGEm"));
+    fn a_gamepad_button_uses_the_x360_bit() {
+        assert_eq!(crate::vigem::button_bit("A").unwrap(), 0x1000);
+        assert!(crate::vigem::button_bit("nope").is_err());
     }
 }

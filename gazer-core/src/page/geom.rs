@@ -77,6 +77,10 @@ pub enum BoardEffect {
     Insert(TypedText),
     /// Type into the focused app. `shifted` wins when shift is latched.
     Type(TypedText),
+    /// Hold or release one key. Used by `sendEdge`.
+    KeyEdge { key: String, down: bool },
+    /// Speak this canned text. `Speak` speaks the compose phrase.
+    Say(String),
     Backspace,
     DeleteWord,
     /// Latch shift for the next `Insert` or `Type`.
@@ -90,6 +94,8 @@ pub enum BoardEffect {
     Wheel { vertical: i32, horizontal: i32 },
     CycleMove,
     CycleScroll,
+    /// Toggle one modifier key. An empty name releases every held modifier.
+    Mod(String),
     /// A mapping-profile command. An empty profile step is reported by name.
     Inject(String),
 }
@@ -303,6 +309,9 @@ fn effects_of(page_id: &str, actions: &[PageAction]) -> Vec<BoardEffect> {
             ActionType::GoBack => effects.push(BoardEffect::GoBack),
             ActionType::HostPage => effects.push(BoardEffect::Host(action.target_id.clone())),
             ActionType::Nav => effects.push(nav_effect(action)),
+            ActionType::Speak if !action.speak_text.is_empty() => {
+                effects.push(BoardEffect::Say(action.speak_text.clone()));
+            }
             ActionType::Command if !action.command.is_empty() => {
                 effects.push(command_effect(page_id, &action.command));
             }
@@ -313,6 +322,13 @@ fn effects_of(page_id: &str, actions: &[PageAction]) -> Vec<BoardEffect> {
 }
 
 fn typed_effect(page_id: &str, action: &PageAction) -> BoardEffect {
+    let edge = action.send_edge.trim();
+    if edge.eq_ignore_ascii_case("down") || edge.eq_ignore_ascii_case("up") {
+        return BoardEffect::KeyEdge {
+            key: action.send_key.clone(),
+            down: edge.eq_ignore_ascii_case("down"),
+        };
+    }
     let text = TypedText {
         plain: action.send_key.clone(),
         shifted: action.shift_send_key.clone(),
@@ -392,6 +408,13 @@ fn command_effect(page_id: &str, name: &str) -> BoardEffect {
         "settings.scroll.up" => BoardEffect::Scroll(-96),
         "settings.scroll.down" => BoardEffect::Scroll(96),
         "leftShift" | "rightShift" => BoardEffect::Shift,
+        "leftCtrl" => BoardEffect::Mod("Control".to_string()),
+        "rightCtrl" => BoardEffect::Mod("RControl".to_string()),
+        "leftAlt" => BoardEffect::Mod("Alt".to_string()),
+        "rightAlt" => BoardEffect::Mod("RAlt".to_string()),
+        "leftWin" => BoardEffect::Mod("LWin".to_string()),
+        "rightWin" => BoardEffect::Mod("RWin".to_string()),
+        "releaseModifiers" => BoardEffect::Mod(String::new()),
         "cycleMouseMoveAmount" => BoardEffect::CycleMove,
         "cycleMouseScrollAmount" => BoardEffect::CycleScroll,
         "mouseScrollUp" => BoardEffect::Wheel { vertical: 1, horizontal: 0 },

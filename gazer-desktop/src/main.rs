@@ -4,10 +4,13 @@
 //! directly, with no cxx bridge.
 
 mod actions;
+mod dll;
 mod board;
 mod editor;
 mod gaze;
+mod guard;
 mod harper;
+mod head;
 mod icons;
 mod inject;
 mod overlay;
@@ -15,10 +18,16 @@ mod pages;
 mod phrase;
 mod settings;
 mod speak;
+mod vigem;
 
 use eframe::egui;
 
 fn main() -> eframe::Result {
+    if std::env::args().any(|arg| arg == "--guard") {
+        guard::watch();
+        return Ok(());
+    }
+    guard::spawn();
     let (width, height) = overlay::primary_points();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -61,6 +70,12 @@ impl SpeakApp {
             editor: editor::PageEditor::open(),
             overlay: overlay::Overlay::new(),
         }
+    }
+}
+
+impl Drop for SpeakApp {
+    fn drop(&mut self) {
+        crate::guard::clear();
     }
 }
 

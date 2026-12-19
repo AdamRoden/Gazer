@@ -1,7 +1,7 @@
 //! Tobii gaze, in the same normalized display space `TrackerTobii` uses.
 //!
 //! The DLL is loaded at runtime from the Tobii install. No device means the
-//! overlay keeps using the pointer. Head pose is not subscribed.
+//! overlay keeps using the pointer. Head pose is subscribed when the DLL has it.
 
 use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_void};
@@ -29,6 +29,7 @@ struct Shared {
     stop: AtomicBool,
     running: AtomicBool,
     latest: Mutex<Option<(f64, f64)>>,
+    head: Mutex<Option<gazer_core::Pose>>,
     label: Mutex<String>,
 }
 
@@ -43,6 +44,7 @@ impl Tracker {
             stop: AtomicBool::new(false),
             running: AtomicBool::new(false),
             latest: Mutex::new(None),
+            head: Mutex::new(None),
             label: Mutex::new("Pointer".to_string()),
         });
         let worker = Arc::clone(&shared);
@@ -64,6 +66,10 @@ impl Tracker {
 
     pub fn using_eyes(&self) -> bool {
         self.shared.running.load(Ordering::Relaxed)
+    }
+
+    pub fn head(&self) -> Option<gazer_core::Pose> {
+        *self.shared.head.lock().unwrap_or_else(|err| err.into_inner())
     }
 
     pub fn label(&self) -> String {
@@ -103,6 +109,10 @@ fn run(shared: Arc<Shared>) {
         return;
     }
     session.subscribed = true;
+    if let Some(subscribe) = session.fns.head_subscribe {
+        let head = unsafe { subscribe(session.device, on_head, user) };
+        session.head_subscribed = head == NO_ERROR;
+    }
     while !shared.stop.load(Ordering::Relaxed) {
         let device = session.device;
         let wait = unsafe { (session.fns.wait)(1, &device) };
@@ -128,6 +138,7 @@ fn run(shared: Arc<Shared>) {
     }
     shared.running.store(false, Ordering::Relaxed);
     *shared.latest.lock().unwrap_or_else(|err| err.into_inner()) = None;
+    *shared.head.lock().unwrap_or_else(|err| err.into_inner()) = None;
 }
 
 fn reconnect(session: &Session, shared: &Shared) -> bool {
@@ -164,6 +175,41 @@ extern "C" fn on_gaze(point: *const GazePointC, user: *mut c_void) {
     }
 }
 
+#[repr(C)]
+struct HeadPoseC {
+    _timestamp_us: i64,
+    position_validity: i32,
+    position_xyz: [f32; 3],
+    rotation_validity_xyz: [i32; 3],
+    rotation_xyz: [f32; 3],
+}
+
+extern "C" fn on_head(pose: *const HeadPoseC, user: *mut c_void) {
+    if pose.is_null() || user.is_null() {
+        return;
+    }
+    let shared = unsafe { &*(user as *const Shared) };
+    let pose = unsafe { &*pose };
+    const RAD: f64 = 180.0 / std::f64::consts::PI;
+    let pitch_valid = pose.rotation_validity_xyz[0] == VALID;
+    let yaw_valid = pose.rotation_validity_xyz[1] == VALID;
+    let roll_valid = pose.rotation_validity_xyz[2] == VALID;
+    let position_valid = pose.position_validity == VALID;
+    let sample = gazer_core::Pose {
+        yaw: if yaw_valid { -f64::from(pose.rotation_xyz[1]) * RAD } else { 0.0 },
+        pitch: if pitch_valid { f64::from(pose.rotation_xyz[0]) * RAD } else { 0.0 },
+        roll: if roll_valid { f64::from(pose.rotation_xyz[2]) * RAD } else { 0.0 },
+        x: if position_valid { -f64::from(pose.position_xyz[0]) * 0.1 } else { 0.0 },
+        y: if position_valid { f64::from(pose.position_xyz[1]) * 0.1 } else { 0.0 },
+        z: if position_valid { f64::from(pose.position_xyz[2]) * 0.1 } else { 0.0 },
+        yaw_valid,
+        pitch_valid,
+        roll_valid,
+        position_valid,
+    };
+    *shared.head.lock().unwrap_or_else(|err| err.into_inner()) = Some(sample);
+}
+
 extern "C" fn on_url(url: *const c_char, user: *mut c_void) {
     if url.is_null() || user.is_null() {
         return;
@@ -194,6 +240,14 @@ struct Fns {
         *mut c_void,
     ) -> i32,
     unsubscribe: unsafe extern "C" fn(*mut c_void) -> i32,
+    head_subscribe: Option<
+        unsafe extern "C" fn(
+            *mut c_void,
+            extern "C" fn(*const HeadPoseC, *mut c_void),
+            *mut c_void,
+        ) -> i32,
+    >,
+    head_unsubscribe: Option<unsafe extern "C" fn(*mut c_void) -> i32>,
 }
 
 struct Session {
@@ -201,6 +255,7 @@ struct Session {
     api: *mut c_void,
     device: *mut c_void,
     subscribed: bool,
+    head_subscribed: bool,
     fns: Fns,
 }
 
@@ -253,6 +308,7 @@ impl Session {
             api,
             device,
             subscribed: false,
+            head_subscribed: false,
             fns,
         })
     }
@@ -261,6 +317,11 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         unsafe {
+            if self.head_subscribed && !self.device.is_null() {
+                if let Some(unsubscribe) = self.fns.head_unsubscribe {
+                    unsubscribe(self.device);
+                }
+            }
             if self.subscribed && !self.device.is_null() {
                 (self.fns.unsubscribe)(self.device);
             }
@@ -279,33 +340,19 @@ impl Drop for Session {
 
 fn load_fns(module: *mut c_void) -> Option<Fns> {
     Some(Fns {
-        api_create: proc(module, "tobii_api_create")?,
-        api_destroy: proc(module, "tobii_api_destroy")?,
-        enumerate: proc(module, "tobii_enumerate_local_device_urls")?,
-        device_create: proc(module, "tobii_device_create")?,
-        device_destroy: proc(module, "tobii_device_destroy")?,
-        wait: proc(module, "tobii_wait_for_callbacks")?,
-        process: proc(module, "tobii_device_process_callbacks")?,
-        reconnect: proc(module, "tobii_device_reconnect")?,
-        subscribe: proc(module, "tobii_gaze_point_subscribe")?,
-        unsubscribe: proc(module, "tobii_gaze_point_unsubscribe")?,
+        api_create: crate::dll::symbol(module, "tobii_api_create")?,
+        api_destroy: crate::dll::symbol(module, "tobii_api_destroy")?,
+        enumerate: crate::dll::symbol(module, "tobii_enumerate_local_device_urls")?,
+        device_create: crate::dll::symbol(module, "tobii_device_create")?,
+        device_destroy: crate::dll::symbol(module, "tobii_device_destroy")?,
+        wait: crate::dll::symbol(module, "tobii_wait_for_callbacks")?,
+        process: crate::dll::symbol(module, "tobii_device_process_callbacks")?,
+        reconnect: crate::dll::symbol(module, "tobii_device_reconnect")?,
+        subscribe: crate::dll::symbol(module, "tobii_gaze_point_subscribe")?,
+        unsubscribe: crate::dll::symbol(module, "tobii_gaze_point_unsubscribe")?,
+        head_subscribe: crate::dll::symbol(module, "tobii_head_pose_subscribe"),
+        head_unsubscribe: crate::dll::symbol(module, "tobii_head_pose_unsubscribe"),
     })
-}
-
-/// `T` is one Stream Engine function pointer, the same width as the address
-/// `GetProcAddress` returns.
-fn proc<T: Copy>(module: *mut c_void, name: &str) -> Option<T> {
-    let c_name = CString::new(name).ok()?;
-    let ptr = unsafe { GetProcAddress(module, c_name.as_ptr()) };
-    if ptr.is_null() {
-        return None;
-    }
-    assert_eq!(std::mem::size_of::<T>(), std::mem::size_of::<*mut c_void>());
-    let mut out = std::mem::MaybeUninit::<T>::uninit();
-    unsafe {
-        std::ptr::copy_nonoverlapping(&ptr, out.as_mut_ptr().cast(), 1);
-        Some(out.assume_init())
-    }
 }
 
 fn find_dll() -> Option<PathBuf> {
@@ -368,7 +415,6 @@ fn set_label(shared: &Shared, label: &str) {
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
-    fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *mut c_void;
     fn FreeLibrary(module: *mut c_void) -> i32;
 }
 

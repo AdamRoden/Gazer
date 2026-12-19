@@ -7,9 +7,12 @@
 
 mod button_action;
 mod harper_rules;
+pub mod head_pose;
 pub mod mapping;
 pub mod page;
 mod speak_settings;
+
+pub use head_pose::{eval_curve, eval_maps, HeadConfig, HeadOutput, HeadState, Pose};
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};
 
