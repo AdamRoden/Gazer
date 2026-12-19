@@ -1,8 +1,8 @@
 /**
  * ElevenLabs: Eleven v4 or v4 Turbo, streamed as 24 kHz PCM.
- * Bracket tags are kept. A tag lasts one breath, so tagged lines are split
- * on punctuation and each piece is its own stream. Speed and pitch are not
- * sent to the API.
+ * Bracket tags are kept. A line is split only at the end of a sentence.
+ * A standing style is repeated on each sentence. An inline tag stays where
+ * it was written. Speed and pitch are not sent to the API.
  */
 (function (global) {
   "use strict";
@@ -84,25 +84,26 @@
   }
 
   /**
-   * Punctuation that ends a breath.
-   * 3.14, 1,000, 3:30, and example.com stay in one piece.
+   * `.` `!` `?` end a sentence. 3.14, example.com, and `...` do not.
    */
-  function isBreathPunct(text, index) {
+  function isSentenceEnd(text, index) {
     const ch = text.charAt(index);
-    if (ch === "!" || ch === "?" || ch === "…") return true;
-    if (ch !== "." && ch !== "," && ch !== ";" && ch !== ":") return false;
+    if (ch !== "." && ch !== "!" && ch !== "?") return false;
     const prev = text.charAt(index - 1);
     const next = text.charAt(index + 1);
-    if (isDigitChar(prev) && isDigitChar(next)) return false;
-    if (ch === "." && isLetterChar(prev) && isLetterChar(next)) return false;
+    if (ch === ".") {
+      if (isDigitChar(prev) && isDigitChar(next)) return false;
+      if (isLetterChar(prev) && isLetterChar(next)) return false;
+      if (prev === "." || next === ".") return false;
+    }
     return true;
   }
 
   /**
-   * Split on breaths. Punctuation stays with the words before it.
-   * Brackets are opaque, so a comma inside [low, slow] is not a split.
+   * Split on sentence endings. The mark stays with the words before it.
+   * Brackets are opaque, so a period inside a tag is not a split.
    */
-  function splitAtPunctuation(text) {
+  function splitSentences(text) {
     const src = String(text || "");
     const parts = [];
     let buf = "";
@@ -120,31 +121,17 @@
         if (ch === "]") depth -= 1;
         continue;
       }
-      if (ch === "\n" || ch === "\r") {
-        push();
-        if (ch === "\r" && src.charAt(i + 1) === "\n") i += 1;
-        continue;
-      }
-      if (ch === "—" || ch === "–" || (ch === "-" && src.charAt(i + 1) === "-")) {
-        buf += ch === "-" ? "--" : ch;
-        if (ch === "-") i += 1;
-        push();
-        continue;
-      }
-      if (isBreathPunct(src, i)) {
-        buf += ch;
-        while (src.charAt(i + 1) && "!?.…,;:".indexOf(src.charAt(i + 1)) !== -1) {
-          i += 1;
-          buf += src.charAt(i);
-        }
-        while (isClosingMark(src.charAt(i + 1))) {
-          i += 1;
-          buf += src.charAt(i);
-        }
-        push();
-        continue;
-      }
       buf += ch;
+      if (!isSentenceEnd(src, i)) continue;
+      while (src.charAt(i + 1) === "!" || src.charAt(i + 1) === "?") {
+        i += 1;
+        buf += src.charAt(i);
+      }
+      while (isClosingMark(src.charAt(i + 1))) {
+        i += 1;
+        buf += src.charAt(i);
+      }
+      push();
     }
     push();
     return parts;
@@ -156,11 +143,11 @@
   }
 
   /**
-   * Breath pieces that can be spoken. A tag or pause with no words
-   * rides on the next piece, or the previous one when nothing follows.
+   * Sentences that can be spoken. A tag with no words rides on the next
+   * sentence, or the previous one when nothing follows.
    */
-  function breathParts(text) {
-    const raw = splitAtPunctuation(text);
+  function sentenceParts(text) {
+    const raw = splitSentences(text);
     const parts = [];
     let held = "";
     for (let i = 0; i < raw.length; i++) {
@@ -179,45 +166,61 @@
     return parts;
   }
 
-  /** Bracket tags at the start of a piece. A tag later in the piece stays local. */
-  function leadingTagRun(text) {
-    const match = String(text || "").match(/^\s*((?:\[[^\]]*\]\s*)+)/);
-    return match ? match[1].replace(/\s+/g, " ").trim() : "";
+  /**
+   * One request per sentence. A standing style is applied to each sentence.
+   * An inline tag is not copied onto the sentences after it.
+   * Each send carries the other sentences as previousText and nextText.
+   */
+  function withContinuity(texts) {
+    return texts.map((text, index) => ({
+      text,
+      previousText: texts.slice(0, index).join(" "),
+      nextText: texts.slice(index + 1).join(" ")
+    }));
   }
 
-  /**
-   * One request body per breath.
-   * The standing style, plus any tags at the start of the line, is repeated
-   * on every breath. A tag written later stays on that breath.
-   * With no tag at all, the line stays one request.
-   */
   function taggedSends(phrase, tag) {
     const text = String(phrase == null ? "" : phrase);
     const clean = normalizeStandingTag(tag);
-    if (!clean && !phraseHasInlineTags(text)) return [text];
-    const parts = breathParts(text);
-    if (parts.length <= 1) return [applyStandingTag(text, clean)];
-    const lead = leadingTagRun(text);
+    const parts = sentenceParts(text);
+    if (parts.length <= 1) return withContinuity([applyStandingTag(text, clean)]);
     const sends = [];
     for (let i = 0; i < parts.length; i++) {
-      let body = parts[i].trim();
-      if (lead && body.charAt(0) !== "[") body = (lead + " " + body).trim();
+      const body = parts[i].trim();
       if (!hasNonTagSpeechContent(body)) continue;
       sends.push(applyStandingTag(body, clean));
     }
-    return sends.length ? sends : [applyStandingTag(text, clean)];
+    return withContinuity(sends.length ? sends : [applyStandingTag(text, clean)]);
+  }
+
+  function isSend(item) {
+    return !!item && typeof item === "object" && typeof item.text === "string";
   }
 
   function requestPhrases(opts) {
     const source = opts && Array.isArray(opts.phrases) && opts.phrases.length
       ? opts.phrases
       : [opts && opts.phrase];
-    const out = [];
+    if (source.some(isSend)) {
+      const sends = [];
+      for (let i = 0; i < source.length; i++) {
+        if (!isSend(source[i])) continue;
+        const text = String(source[i].text || "").trim();
+        if (!text) continue;
+        sends.push({
+          text,
+          previousText: String(source[i].previousText || ""),
+          nextText: String(source[i].nextText || "")
+        });
+      }
+      return sends.length ? sends : withContinuity([""]);
+    }
+    const texts = [];
     for (let i = 0; i < source.length; i++) {
       const text = String(source[i] == null ? "" : source[i]).trim();
-      if (text) out.push(text);
+      if (text) texts.push(text);
     }
-    return out.length ? out : [""];
+    return withContinuity(texts.length ? texts : [""]);
   }
 
   function elevenModelId() {
@@ -235,7 +238,7 @@
    * Eleven v4 and v4 Turbo keep bracket tags and return pitch plus the HTTP body.
    * A local fallback model strips tags, ignores pitch, and has no body.
    * Speed 0 is a real value and clamps to 0.25. Pitch 0 means unset and becomes 1.
-   * Omitting `model` stays on Eleven so the PCM stream path does not change.
+   * Omitting `model` uses v4 Turbo. Speak and preview pass the selected id.
    */
   function prepareSpeakRequest(input) {
     const src = input || {};
@@ -349,6 +352,10 @@
    */
   async function openPcmStream(opts) {
     const prepared = prepareSpeakRequest(opts);
+    if (prepared.body) {
+      if (opts.previousText) prepared.body.previous_text = String(opts.previousText);
+      if (opts.nextText) prepared.body.next_text = String(opts.nextText);
+    }
     const voiceId = encodeURIComponent(String(opts.voiceId || ""));
     const res = await fetch(
       `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}/stream?output_format=${PCM_STREAM_FORMAT}`,
@@ -467,21 +474,24 @@
     if (stall.aborted()) throw stall.mapError(new Error("aborted"));
   }
 
-  function phraseFields(opts, phrase) {
-    return {
-      phrase: String(phrase || ""),
-      voiceId: opts.voiceId,
-      apiKey: opts.apiKey,
-      speed: opts.speed,
-      pitch: opts.pitch
-    };
+  /** The caller's request, with this sentence's text and neighbor fields. */
+  function phraseFields(opts, send) {
+    const record = isSend(send);
+    const child = Object.assign({}, opts, {
+      phrase: String(record ? send.text : (send || ""))
+    });
+    if (record && send.previousText) child.previousText = String(send.previousText);
+    else delete child.previousText;
+    if (record && send.nextText) child.nextText = String(send.nextText);
+    else delete child.nextText;
+    return child;
   }
 
   /**
    * One phrase request. A stall aborts only this request, so the error
    * stays a timeout instead of looking like the user stopped the turn.
    */
-  function openTracked(opts, phrase) {
+  function openTracked(opts, send) {
     const local = typeof AbortController !== "undefined" ? new AbortController() : null;
     const cancelFetch = () => { try { if (local) local.abort(); } catch (_) {} };
     let stopStall = () => {};
@@ -499,7 +509,7 @@
       if (onParent && opts.signal) opts.signal.removeEventListener("abort", onParent);
       onParent = null;
     };
-    const child = phraseFields(opts, phrase);
+    const child = phraseFields(opts, send);
     child.signal = local ? local.signal : opts.signal;
     child.abort = local ? cancelFetch : opts.abort;
     const job = openPcmWithStall(child).then(
@@ -515,9 +525,9 @@
     return { job, cancel };
   }
 
-  /** Download one later breath while an earlier one is still being read. */
-  function bufferTracked(opts, phrase) {
-    const tracked = openTracked(opts, phrase);
+  /** Download one later sentence while an earlier one is still being read. */
+  function bufferTracked(opts, send) {
+    const tracked = openTracked(opts, send);
     const job = tracked.job.then(async (opened) => {
       const parts = [];
       try {

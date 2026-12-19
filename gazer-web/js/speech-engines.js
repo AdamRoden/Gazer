@@ -95,16 +95,7 @@
       throw new Error("AacEleven missing");
     }
     const voiceId = payload.voiceId || engine.voiceId;
-    const collected = await Eleven.collectPcm({
-      phrase: payload.phrase,
-      phrases: payload.phrases,
-      voiceId,
-      apiKey: payload.apiKey,
-      speed: payload.speed,
-      pitch: payload.pitch,
-      signal: payload.signal,
-      abort: payload.abort
-    });
+    const collected = await Eleven.collectPcm(Object.assign({}, payload, { voiceId }));
     return {
       id: "eleven",
       blob: Eleven.pcm16ToWavBlob(collected.pcm, collected.sampleRate),

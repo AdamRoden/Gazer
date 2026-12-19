@@ -263,7 +263,6 @@ void SpeechEngine::startEleven(const QString& phrase, const QString& voiceId)
     m_pendingVoiceId = voiceId;
     m_retried429 = false;
     m_bake = !PcmFx::isIdentity(m_pendingPrep.localSpeed, m_settings.speechPitch);
-    m_useHttp = m_bake || m_pendingSends.size() > 1;
 
     if (!ElevenRequest::isElevenModel(m_pendingPrep.modelId)) {
         speakSapi(m_pendingSpoken);
@@ -278,7 +277,7 @@ void SpeechEngine::startEleven(const QString& phrase, const QString& voiceId)
     emit statusChanged();
 
     GAZER_INFO << "ElevenLabs speak model" << m_pendingPrep.modelId << "voice" << voiceId
-               << "breaths" << m_pendingSends.size() << "http" << m_useHttp;
+               << "sentences" << m_pendingSends.size();
     beginElevenTransport();
 }
 
@@ -292,12 +291,7 @@ void SpeechEngine::beginElevenTransport()
     if (!m_heardAudio) {
         m_pcm.clear();
     }
-    if (m_useHttp) {
-        m_eleven.startPhrases(key, m_pendingVoiceId, m_pendingSends, m_pendingPrep.modelId);
-    } else {
-        const QString text = m_pendingSends.isEmpty() ? QString() : m_pendingSends.front();
-        m_eleven.startSpeech(key, m_pendingVoiceId, text, m_pendingPrep.modelId);
-    }
+    m_eleven.startPhrases(key, m_pendingVoiceId, m_pendingSends, m_pendingPrep.modelId);
 }
 
 void SpeechEngine::fallbackSapi(const QString& spoken)

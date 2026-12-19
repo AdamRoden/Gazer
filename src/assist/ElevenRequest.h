@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QByteArray>
+#include <QList>
 #include <QString>
 #include <QStringList>
 #include <QStringView>
@@ -46,11 +46,19 @@ struct Prepared {
 /// alone when it already starts with that tag (ignoring leading space).
 [[nodiscard]] QString applyStandingTag(QStringView phrase, QStringView tag);
 
-/// One request per breath when a standing style or an inline `[tag]` is present.
-/// Untagged text stays one string. The standing style and any tags at the start
-/// of the line are repeated on every breath. A tag written later stays on that
-/// breath. Decimals, clock times, domains, and commas inside brackets stay whole.
-[[nodiscard]] QStringList taggedSends(QStringView phrase, QStringView tag);
+/// One HTTP request. `previousText` and `nextText` are the other sentences,
+/// joined, for `previous_text` and `next_text`.
+struct Send {
+    QString text;
+    QString previousText;
+    QString nextText;
+};
+
+/// One request per sentence. Split only on `.` `!` `?`.
+/// Decimals, domains, and `...` stay in the sentence. Commas, dashes, and
+/// newlines do not split. A standing style is applied to every sentence.
+/// An inline `[tag]` stays in the sentence where it was written.
+[[nodiscard]] QList<Send> taggedSends(QStringView phrase, QStringView tag);
 
 /// ElevenLabs key handoff. The approval page copies an `sk_` key. The code is
 /// not exchanged. `challenge` and `state` are base64url.
@@ -62,14 +70,6 @@ struct Prepared {
 /// (0 becomes 0.25). Pitch 0 means unset and becomes 1, then clamps to 0.5–2.
 [[nodiscard]] Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel,
                                            double speed, double pitch = 1.0);
-
-/// Text-to-dialogue WebSocket. Eleven v4 and v4 Turbo both stream on this route.
-/// `modelId` is placed in the query as given. The caller passes a canonical id.
-[[nodiscard]] QString dialogueStreamUrl(QStringView modelId);
-[[nodiscard]] QByteArray registerVoicesMessage(QStringView voiceId);
-[[nodiscard]] QByteArray speakInputsMessage(QStringView text, QStringView voiceId);
-[[nodiscard]] QByteArray closeSocketMessage();
-[[nodiscard]] QByteArray keepAliveMessage();
 
 } // namespace ElevenRequest
 } // namespace gazer

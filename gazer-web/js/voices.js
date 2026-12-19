@@ -1033,6 +1033,7 @@ function defaultLoadKeys(storageKey) {
               phrase: PREVIEW_TEXT,
               voiceId: item.voice.voice_id,
               apiKey,
+              model: selectedModel(),
               speed: d.getSpeechSpeed(),
               pitch: d.getSpeechPitch()
             });

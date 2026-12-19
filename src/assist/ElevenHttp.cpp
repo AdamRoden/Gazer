@@ -75,7 +75,7 @@ ElevenHttpStream::ElevenHttpStream(QNetworkAccessManager* nam, QObject* parent)
 }
 
 void ElevenHttpStream::start(const QString& apiKey, const QString& voiceId,
-                             const QStringList& phrases, const QString& modelId)
+                             const QList<ElevenRequest::Send>& phrases, const QString& modelId)
 {
     abort();
     m_settled = false;
@@ -143,9 +143,16 @@ ElevenHttpStream::ReplySlot* ElevenHttpStream::openPhrase(int index)
     query.addQueryItem(QStringLiteral("output_format"), QStringLiteral("pcm_24000"));
     url.setQuery(query);
 
+    const ElevenRequest::Send& send = m_phrases.at(index);
     QJsonObject body;
-    body.insert(QStringLiteral("text"), m_phrases.at(index));
+    body.insert(QStringLiteral("text"), send.text);
     body.insert(QStringLiteral("model_id"), m_modelId);
+    if (!send.previousText.isEmpty()) {
+        body.insert(QStringLiteral("previous_text"), send.previousText);
+    }
+    if (!send.nextText.isEmpty()) {
+        body.insert(QStringLiteral("next_text"), send.nextText);
+    }
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "application/octet-stream");

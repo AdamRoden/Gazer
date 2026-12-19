@@ -24,7 +24,6 @@ private slots:
     void localSpeedClamp();
     void sapiStripsTags();
     void nonFiniteSpeedDefaults();
-    void dialogueMessages();
     void voicesCacheRoundTrip();
     void voicesCacheTtl();
     void taggedBreaths();
@@ -133,39 +132,6 @@ void ElevenRequestTest::nonFiniteSpeedDefaults()
     QCOMPARE(p.localSpeed, 1.0);
 }
 
-void ElevenRequestTest::dialogueMessages()
-{
-    const QString url = dialogueStreamUrl(kModelTurbo);
-    QVERIFY(url.startsWith(
-        QStringLiteral("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input?")));
-    QVERIFY(url.contains(QStringLiteral("model_id=eleven_v4_turbo")));
-    QVERIFY(dialogueStreamUrl(kModelV4).contains(QStringLiteral("model_id=eleven_v4")));
-    QVERIFY(!dialogueStreamUrl(kModelV4).contains(QStringLiteral("model_id=eleven_v4_turbo")));
-    QVERIFY(url.contains(QStringLiteral("output_format=pcm_24000")));
-    QCOMPARE(QString(kVoicesUrl), QStringLiteral("https://api.elevenlabs.io/v2/voices"));
-    QCOMPARE(kSpeakTimeoutMs, 25000);
-    QCOMPARE(kVoicesTimeoutMs, 15000);
-
-    const QJsonObject reg =
-        QJsonDocument::fromJson(registerVoicesMessage(QStringLiteral("abc\"x"))).object();
-    QCOMPARE(reg.value(QStringLiteral("voices")).toArray().at(0).toString(),
-             QStringLiteral("abc\"x"));
-    QVERIFY(!reg.contains(QStringLiteral("xi_api_key")));
-
-    const QJsonObject line =
-        QJsonDocument::fromJson(speakInputsMessage(QStringLiteral("Hi [laugh]"), QStringLiteral("v1")))
-            .object()
-            .value(QStringLiteral("inputs"))
-            .toArray()
-            .at(0)
-            .toObject();
-    QCOMPARE(line.value(QStringLiteral("text")).toString(), QStringLiteral("Hi [laugh]"));
-    QCOMPARE(line.value(QStringLiteral("voice_id")).toString(), QStringLiteral("v1"));
-    QVERIFY(line.value(QStringLiteral("new_turn")).toBool());
-    QVERIFY(QJsonDocument::fromJson(closeSocketMessage()).object().value(QStringLiteral("close_socket")).toBool());
-    QVERIFY(QJsonDocument::fromJson(keepAliveMessage()).object().value(QStringLiteral("keep_alive")).toBool());
-}
-
 void ElevenRequestTest::voicesCacheRoundTrip()
 {
     QTemporaryDir dir;
@@ -205,23 +171,26 @@ void ElevenRequestTest::voicesCacheTtl()
 void ElevenRequestTest::taggedBreaths()
 {
     auto sends = [](const char* phrase, const char* tag) {
-        return taggedSends(QString::fromUtf8(phrase), QString::fromUtf8(tag));
+        QStringList texts;
+        for (const Send& send : taggedSends(QString::fromUtf8(phrase), QString::fromUtf8(tag))) {
+            texts.push_back(send.text);
+        }
+        return texts;
     };
     QCOMPARE(sends("Hello, how are you?", ""),
              QStringList{QStringLiteral("Hello, how are you?")});
     QCOMPARE(sends("Hello, how are you? I am here.", "happy"),
-             QStringList({QStringLiteral("[happy] Hello,"), QStringLiteral("[happy] how are you?"),
+             QStringList({QStringLiteral("[happy] Hello, how are you?"),
                           QStringLiteral("[happy] I am here.")}));
     QCOMPARE(sends("Hello there", "whisper"),
              QStringList{QStringLiteral("[whisper] Hello there")});
     QCOMPARE(sends("[happy] Hello, there.", "happy"),
-             QStringList({QStringLiteral("[happy] Hello,"), QStringLiteral("[happy] there.")}));
+             QStringList{QStringLiteral("[happy] Hello, there.")});
     QCOMPARE(sends("[whisper] Hello, there. [loud] Bye, friend.", ""),
-             QStringList({QStringLiteral("[whisper] Hello,"), QStringLiteral("[whisper] there."),
-                          QStringLiteral("[loud] Bye,"), QStringLiteral("[whisper] friend.")}));
+             QStringList({QStringLiteral("[whisper] Hello, there."),
+                          QStringLiteral("[loud] Bye, friend.")}));
     QCOMPARE(sends("[whisper] Hello, there.", "happy"),
-             QStringList({QStringLiteral("[happy] [whisper] Hello,"),
-                          QStringLiteral("[happy] [whisper] there.")}));
+             QStringList{QStringLiteral("[happy] [whisper] Hello, there.")});
     QCOMPARE(sends("Pay [laughs] now. Next.", "happy"),
              QStringList({QStringLiteral("[happy] Pay [laughs] now."),
                           QStringLiteral("[happy] Next.")}));
@@ -231,23 +200,29 @@ void ElevenRequestTest::taggedBreaths()
     QCOMPARE(sends("Hello. [sighs]", "happy"),
              QStringList{QStringLiteral("[happy] Hello. [sighs]")});
     QCOMPARE(sends("Pay 1,000.50 today, thanks.", "happy"),
-             QStringList({QStringLiteral("[happy] Pay 1,000.50 today,"),
-                          QStringLiteral("[happy] thanks.")}));
+             QStringList{QStringLiteral("[happy] Pay 1,000.50 today, thanks.")});
     QCOMPARE(sends("Meet at 3:30, please.", "happy"),
-             QStringList({QStringLiteral("[happy] Meet at 3:30,"), QStringLiteral("[happy] please.")}));
+             QStringList{QStringLiteral("[happy] Meet at 3:30, please.")});
     QCOMPARE(sends("Visit example.com, please.", "happy"),
-             QStringList({QStringLiteral("[happy] Visit example.com,"),
-                          QStringLiteral("[happy] please.")}));
+             QStringList{QStringLiteral("[happy] Visit example.com, please.")});
     QCOMPARE(sends("So did I. Then I left.", "happy"),
              QStringList({QStringLiteral("[happy] So did I."), QStringLiteral("[happy] Then I left.")}));
     QCOMPARE(sends("Wait... what?", "happy"),
-             QStringList({QStringLiteral("[happy] Wait..."), QStringLiteral("[happy] what?")}));
+             QStringList{QStringLiteral("[happy] Wait... what?")});
     QCOMPARE(sends("Wait \u2014 what?", "happy"),
-             QStringList({QStringLiteral("[happy] Wait \u2014"), QStringLiteral("[happy] what?")}));
+             QStringList{QStringLiteral("[happy] Wait \u2014 what?")});
     QCOMPARE(sends("Hello\nthere.", "happy"),
-             QStringList({QStringLiteral("[happy] Hello"), QStringLiteral("[happy] there.")}));
+             QStringList{QStringLiteral("[happy] Hello\nthere.")});
     QCOMPARE(sends("[low, slow] Hello, there.", ""),
-             QStringList({QStringLiteral("[low, slow] Hello,"), QStringLiteral("[low, slow] there.")}));
+             QStringList{QStringLiteral("[low, slow] Hello, there.")});
+
+    const QList<Send> three = taggedSends(QStringLiteral("So did I. Then I left. Done."),
+                                          QStringLiteral("happy"));
+    QCOMPARE(three.at(1).text, QStringLiteral("[happy] Then I left."));
+    QCOMPARE(three.at(1).previousText, QStringLiteral("[happy] So did I."));
+    QCOMPARE(three.at(1).nextText, QStringLiteral("[happy] Done."));
+    QVERIFY(three.at(0).previousText.isEmpty());
+    QVERIFY(three.at(2).nextText.isEmpty());
 }
 
 void ElevenRequestTest::keyHandoffUrlNamesClipboard()

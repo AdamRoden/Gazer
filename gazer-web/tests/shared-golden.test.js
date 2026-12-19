@@ -403,7 +403,12 @@ async function speakPlan(input) {
     voiceId,
     speed: prepared.fx.speed,
     spokenText: null,
-    requests: sends.map((text) => ({ text, modelId: prepared.modelId, voiceId }))
+    requests: sends.map((send) => {
+      const req = { text: send.text, modelId: prepared.modelId, voiceId };
+      if (send.previousText) req.previousText = send.previousText;
+      if (send.nextText) req.nextText = send.nextText;
+      return req;
+    })
   };
 }
 

@@ -1,6 +1,5 @@
 #include "assist/ElevenClient.h"
 
-#include "assist/DialogueSocket.h"
 #include "assist/ElevenHttp.h"
 #include "assist/ElevenRequest.h"
 #include "utils/AtomicFile.h"
@@ -25,12 +24,8 @@ namespace gazer {
 ElevenClient::ElevenClient(QObject* parent)
     : QObject(parent)
     , m_nam(new QNetworkAccessManager(this))
-    , m_dialogue(new DialogueSocket(this))
     , m_http(new ElevenHttpStream(m_nam, this))
 {
-    connect(m_dialogue, &DialogueSocket::speechChunk, this, &ElevenClient::speechChunk);
-    connect(m_dialogue, &DialogueSocket::speechStreamEnded, this, &ElevenClient::speechStreamEnded);
-    connect(m_dialogue, &DialogueSocket::speechFailed, this, &ElevenClient::speechFailed);
     connect(m_http, &ElevenHttpStream::speechChunk, this, &ElevenClient::speechChunk);
     connect(m_http, &ElevenHttpStream::speechStreamEnded, this, &ElevenClient::speechStreamEnded);
     connect(m_http, &ElevenHttpStream::speechFailed, this, &ElevenClient::speechFailed);
@@ -281,23 +276,14 @@ void ElevenClient::finishVoicesPass()
     }
 }
 
-void ElevenClient::startSpeech(const QString& apiKey, const QString& voiceId, const QString& text,
-                               const QString& modelId)
-{
-    m_http->abort();
-    m_dialogue->start(apiKey, voiceId, text, modelId);
-}
-
 void ElevenClient::startPhrases(const QString& apiKey, const QString& voiceId,
-                                const QStringList& phrases, const QString& modelId)
+                                const QList<ElevenRequest::Send>& phrases, const QString& modelId)
 {
-    m_dialogue->abort();
     m_http->start(apiKey, voiceId, phrases, modelId);
 }
 
 void ElevenClient::abortSpeech()
 {
-    m_dialogue->abort();
     m_http->abort();
 }
 

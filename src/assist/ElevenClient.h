@@ -1,5 +1,7 @@
 #pragma once
 
+#include "assist/ElevenRequest.h"
+
 #include <QByteArray>
 #include <QDateTime>
 #include <QJsonArray>
@@ -13,11 +15,8 @@ class QNetworkReply;
 
 namespace gazer {
 
-class DialogueSocket;
-
 /// GUI-thread ElevenLabs voice catalog and speech transport.
-/// One untagged identity phrase on Eleven v4 or v4 Turbo uses `DialogueSocket`.
-/// Several breaths, or a speed or pitch that is not 1, use `ElevenHttpStream`.
+/// Eleven v4 and v4 Turbo speak through `ElevenHttpStream`.
 class ElevenClient final : public QObject {
     Q_OBJECT
 
@@ -28,14 +27,10 @@ public:
 
     void validateApiKey(const QString& apiKey);
     void refreshCatalog(const QString& apiKey);
-    /// One text-to-dialogue WebSocket utterance. `modelId` is `eleven_v4` or
-    /// `eleven_v4_turbo`.
-    void startSpeech(const QString& apiKey, const QString& voiceId, const QString& text,
-                     const QString& modelId);
-    /// One HTTP PCM stream per breath, prefetching the next. `modelId` is
+    /// One HTTP PCM stream per sentence, prefetching the next. `modelId` is
     /// `eleven_v4` or `eleven_v4_turbo`.
-    void startPhrases(const QString& apiKey, const QString& voiceId, const QStringList& phrases,
-                      const QString& modelId);
+    void startPhrases(const QString& apiKey, const QString& voiceId,
+                      const QList<ElevenRequest::Send>& phrases, const QString& modelId);
     void abortSpeech();
 
     [[nodiscard]] static QString speechDir();
@@ -67,7 +62,6 @@ private:
 
     QNetworkAccessManager* m_nam = nullptr;
     QNetworkReply* m_pageReply = nullptr;
-    DialogueSocket* m_dialogue = nullptr;
     class ElevenHttpStream* m_http = nullptr;
     int m_walkGen = 0;
     bool m_walkValidate = false;

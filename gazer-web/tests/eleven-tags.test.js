@@ -33,6 +33,10 @@ function same(actual, expected) {
   assert.deepStrictEqual(actual, expected);
 }
 
+function spoken(phrase, tag) {
+  return Eleven.taggedSends(phrase, tag).map((send) => send.text);
+}
+
 const tests = [];
 
 function add(name, fn) {
@@ -40,99 +44,88 @@ function add(name, fn) {
 }
 
 add("untagged lines stay one request", () => {
-  same(Eleven.taggedSends("Hello, how are you?", ""), ["Hello, how are you?"]);
+  same(spoken("Hello, how are you?", ""), ["Hello, how are you?"]);
 });
 
-add("standing style is repeated after each breath", () => {
-  same(Eleven.taggedSends("Hello, how are you? I am here.", "happy"), [
-    "[happy] Hello,",
-    "[happy] how are you?",
+add("a standing style is repeated on each sentence", () => {
+  same(spoken("Hello, how are you? I am here.", "happy"), [
+    "[happy] Hello, how are you?",
     "[happy] I am here."
   ]);
 });
 
-add("one breath stays one request", () => {
-  same(Eleven.taggedSends("Hello there", "whisper"), ["[whisper] Hello there"]);
+add("one sentence stays one request", () => {
+  same(spoken("Hello there", "whisper"), ["[whisper] Hello there"]);
 });
 
 add("a phrase that already starts with the style is not doubled", () => {
-  same(Eleven.taggedSends("[happy] Hello, there.", "happy"), [
-    "[happy] Hello,",
-    "[happy] there."
+  same(spoken("[happy] Hello, there.", "happy"), [
+    "[happy] Hello, there."
   ]);
 });
 
-add("the opening tag is repeated, and a later tag stays on its breath", () => {
-  same(Eleven.taggedSends("[whisper] Hello, there. [loud] Bye, friend.", ""), [
-    "[whisper] Hello,",
-    "[whisper] there.",
-    "[loud] Bye,",
-    "[whisper] friend."
+add("an inline tag stays on its sentence", () => {
+  same(spoken("[whisper] Hello, there. [loud] Bye, friend.", ""), [
+    "[whisper] Hello, there.",
+    "[loud] Bye, friend."
   ]);
 });
 
-add("standing style stacks in front of an inline tag", () => {
-  same(Eleven.taggedSends("[whisper] Hello, there.", "happy"), [
-    "[happy] [whisper] Hello,",
-    "[happy] [whisper] there."
+add("a standing style stacks in front of an inline tag", () => {
+  same(spoken("[whisper] Hello, there.", "happy"), [
+    "[happy] [whisper] Hello, there."
   ]);
 });
 
-add("a tag in the middle of a breath stays on that breath", () => {
-  same(Eleven.taggedSends("Pay [laughs] now. Next.", "happy"), [
+add("a tag in the middle of a sentence stays there", () => {
+  same(spoken("Pay [laughs] now. Next.", "happy"), [
     "[happy] Pay [laughs] now.",
     "[happy] Next."
   ]);
 });
 
-add("a tag-only breath rides along instead of being its own request", () => {
-  same(Eleven.taggedSends("Hello. [sighs] There. Again.", "happy"), [
+add("a tag-only sentence rides along instead of being its own request", () => {
+  same(spoken("Hello. [sighs] There. Again.", "happy"), [
     "[happy] Hello.",
     "[happy] [sighs] There.",
     "[happy] Again."
   ]);
-  same(Eleven.taggedSends("Hello. [sighs]", "happy"), ["[happy] Hello. [sighs]"]);
+  same(spoken("Hello. [sighs]", "happy"), ["[happy] Hello. [sighs]"]);
 });
 
-add("numbers, names, and domains do not split early", () => {
-  same(Eleven.taggedSends("Pay 1,000.50 today, thanks.", "happy"), [
-    "[happy] Pay 1,000.50 today,",
-    "[happy] thanks."
+add("commas, times, domains, ellipsis, dashes, and newlines stay in the sentence", () => {
+  same(spoken("Pay 1,000.50 today, thanks.", "happy"), [
+    "[happy] Pay 1,000.50 today, thanks."
   ]);
-  same(Eleven.taggedSends("Meet at 3:30, please.", "happy"), [
-    "[happy] Meet at 3:30,",
-    "[happy] please."
+  same(spoken("Meet at 3:30, please.", "happy"), [
+    "[happy] Meet at 3:30, please."
   ]);
-  same(Eleven.taggedSends("Visit example.com, please.", "happy"), [
-    "[happy] Visit example.com,",
-    "[happy] please."
+  same(spoken("Visit example.com, please.", "happy"), [
+    "[happy] Visit example.com, please."
   ]);
-  same(Eleven.taggedSends("So did I. Then I left.", "happy"), [
+  same(spoken("So did I. Then I left.", "happy"), [
     "[happy] So did I.",
     "[happy] Then I left."
   ]);
-});
-
-add("ellipsis, dash, and newline are breaths", () => {
-  same(Eleven.taggedSends("Wait... what?", "happy"), [
-    "[happy] Wait...",
-    "[happy] what?"
-  ]);
-  same(Eleven.taggedSends("Wait — what?", "happy"), [
-    "[happy] Wait —",
-    "[happy] what?"
-  ]);
-  same(Eleven.taggedSends("Hello\nthere.", "happy"), [
-    "[happy] Hello",
-    "[happy] there."
+  same(spoken("Wait... what?", "happy"), ["[happy] Wait... what?"]);
+  same(spoken("Wait — what?", "happy"), ["[happy] Wait — what?"]);
+  same(spoken("Hello\nthere.", "happy"), ["[happy] Hello\nthere."]);
+  same(spoken("[low, slow] Hello, there.", ""), [
+    "[low, slow] Hello, there."
   ]);
 });
 
-add("a comma inside a tag is not a breath", () => {
-  same(Eleven.taggedSends("[low, slow] Hello, there.", ""), [
-    "[low, slow] Hello,",
-    "[low, slow] there."
+add("later sentences name the text around them", () => {
+  const sends = Eleven.taggedSends("So did I. Then I left. Done.", "happy");
+  same(sends.map((send) => send.text), [
+    "[happy] So did I.",
+    "[happy] Then I left.",
+    "[happy] Done."
   ]);
+  same(sends[1].previousText, "[happy] So did I.");
+  same(sends[1].nextText, "[happy] Done.");
+  same(sends[0].previousText, "");
+  same(sends[2].nextText, "");
 });
 
 function pcmResponse(bytes) {
@@ -155,13 +148,16 @@ function pcmResponse(bytes) {
 function installFetch(handler) {
   const previous = global.fetch;
   const calls = [];
+  const bodies = [];
   global.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push(body.text);
+    bodies.push(body);
     return handler(body.text, calls);
   };
   return {
     calls,
+    bodies,
     restore: () => { global.fetch = previous; }
   };
 }
@@ -183,6 +179,32 @@ add("collectPcm stitches each breath in order", async () => {
     same(Array.from(collected.pcm), [1, 0, 1, 0, 2, 0, 2, 0]);
     assert.strictEqual(collected.sampleRate, 24000);
     assert.strictEqual(collected.modelId, "eleven_v4_turbo");
+    assert.strictEqual(fake.bodies[0].model_id, "eleven_v4_turbo");
+    assert.strictEqual(fake.bodies[1].model_id, "eleven_v4_turbo");
+  } finally {
+    fake.restore();
+  }
+});
+
+add("collectPcm sends eleven v4 on every breath", async () => {
+  const fake = installFetch(() => pcmResponse(new Uint8Array([1, 0])));
+  try {
+    const collected = await Eleven.collectPcm({
+      phrases: ["Hello,", "there."],
+      voiceId: "voice",
+      apiKey: "key",
+      model: "eleven_v4",
+      speed: 1,
+      pitch: 1
+    });
+    assert.strictEqual(collected.modelId, "eleven_v4");
+    assert.strictEqual(fake.bodies.length, 2);
+    assert.strictEqual(fake.bodies[0].model_id, "eleven_v4");
+    assert.strictEqual(fake.bodies[1].model_id, "eleven_v4");
+    assert.strictEqual(fake.bodies[0].next_text, "there.");
+    assert.strictEqual(fake.bodies[0].previous_text, undefined);
+    assert.strictEqual(fake.bodies[1].previous_text, "Hello,");
+    assert.strictEqual(fake.bodies[1].next_text, undefined);
   } finally {
     fake.restore();
   }

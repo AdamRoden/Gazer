@@ -280,16 +280,20 @@ function makeSpeech(hooks) {
       phraseHasInlineTags() { return false; },
       hasNonTagSpeechContent(text) { return String(text || "").trim().length > 0; },
       stripInlineTags(text) { return String(text || ""); },
-      async playStream() { order.push("stream"); }
+      async playStream(opts) {
+        order.push("stream");
+        if (typeof hooks.onStream === "function") hooks.onStream(opts);
+      }
     },
     SpeechEngines: {
       normalizeModelId: Engines.normalizeModelId,
       resolveEngine: Engines.resolveEngine,
       async produce(_engine, payload) {
         order.push("download");
+        if (typeof hooks.onProduce === "function") hooks.onProduce(payload);
         return {
           blob,
-          modelId: "eleven_v4_turbo",
+          modelId: payload.model || "eleven_v4_turbo",
           voiceId: payload.voiceId,
           fx: { speed: payload.speed, pitch: payload.pitch }
         };
@@ -301,7 +305,7 @@ function makeSpeech(hooks) {
       async applyElement() { return true; },
       watch() {}
     },
-    modelSelect: { value: "eleven_v4_turbo" },
+    modelSelect: hooks.modelSelect || { value: "eleven_v4_turbo" },
     volumeGainMax: 5,
     getVolumeGain: () => 2,
     getSpeechSpeed: hooks.getSpeechSpeed,
@@ -462,6 +466,28 @@ tests.push(["applyFxToBuffer result is what playBuffer starts", async () => {
   });
   assert.strictEqual(ok, true);
   assert.strictEqual(played, processed);
+}]);
+
+tests.push(["selected eleven v4 is the model sent to ElevenLabs", async () => {
+  let streamed = null;
+  const identity = makeSpeech({
+    getSpeechSpeed: () => 1,
+    getSpeechPitch: () => 1,
+    modelSelect: { value: "eleven_v4" },
+    onStream(opts) { streamed = opts; }
+  });
+  await identity.api.speakPhrase("Hello there", { recordHistory: false });
+  assert.strictEqual(streamed.model, "eleven_v4");
+
+  let produced = null;
+  const baked = makeSpeech({
+    getSpeechSpeed: () => 1.4,
+    getSpeechPitch: () => 1,
+    modelSelect: { value: "eleven_v4" },
+    onProduce(payload) { produced = payload; }
+  });
+  await baked.api.speakPhrase("Hello there", { recordHistory: false });
+  assert.strictEqual(produced.model, "eleven_v4");
 }]);
 
 tests.push(["identity speed and pitch keep the PCM stream", async () => {

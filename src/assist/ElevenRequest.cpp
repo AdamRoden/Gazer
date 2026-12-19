@@ -1,10 +1,5 @@
 #include "assist/ElevenRequest.h"
 
-#include "assist/PcmWav.h"
-
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
 #include <QRegularExpression>
 #include <QUrl>
 #include <QUrlQuery>
@@ -34,11 +29,6 @@ bool isRetiredEleven(const QString& s)
     return s == QLatin1String("eleven_v3") || s == QLatin1String("eleven_flash_v2_5")
            || s == QLatin1String("eleven_flash_v2") || s == QLatin1String("eleven_multilingual_v2")
            || s == QLatin1String("eleven_turbo_v2") || s == QLatin1String("eleven_turbo_v2_5");
-}
-
-QByteArray jsonBytes(const QJsonObject& obj)
-{
-    return QJsonDocument(obj).toJson(QJsonDocument::Compact);
 }
 
 } // namespace
@@ -128,28 +118,29 @@ bool isClosingMark(QChar ch)
            || ch == QLatin1Char(']') || ch == QChar(0x201D) || ch == QChar(0x2019);
 }
 
-bool isBreathPunct(const QString& text, int index)
+bool isSentenceEnd(const QString& text, int index)
 {
     const QChar ch = text.at(index);
-    if (ch == QLatin1Char('!') || ch == QLatin1Char('?') || ch == QChar(0x2026)) {
-        return true;
-    }
-    if (ch != QLatin1Char('.') && ch != QLatin1Char(',') && ch != QLatin1Char(';')
-        && ch != QLatin1Char(':')) {
+    if (ch != QLatin1Char('.') && ch != QLatin1Char('!') && ch != QLatin1Char('?')) {
         return false;
     }
     const QChar prev = index > 0 ? text.at(index - 1) : QChar();
     const QChar next = index + 1 < text.size() ? text.at(index + 1) : QChar();
-    if (isDigitChar(prev) && isDigitChar(next)) {
-        return false;
-    }
-    if (ch == QLatin1Char('.') && isAsciiLetter(prev) && isAsciiLetter(next)) {
-        return false;
+    if (ch == QLatin1Char('.')) {
+        if (isDigitChar(prev) && isDigitChar(next)) {
+            return false;
+        }
+        if (isAsciiLetter(prev) && isAsciiLetter(next)) {
+            return false;
+        }
+        if (prev == QLatin1Char('.') || next == QLatin1Char('.')) {
+            return false;
+        }
     }
     return true;
 }
 
-QStringList splitAtPunctuation(const QString& src)
+QStringList splitSentences(const QString& src)
 {
     QStringList parts;
     QString buf;
@@ -173,37 +164,20 @@ QStringList splitAtPunctuation(const QString& src)
             }
             continue;
         }
-        if (ch == QLatin1Char('\n') || ch == QLatin1Char('\r')) {
-            push();
-            if (ch == QLatin1Char('\r') && i + 1 < src.size() && src.at(i + 1) == QLatin1Char('\n')) {
-                ++i;
-            }
-            continue;
-        }
-        if (ch == QChar(0x2014) || ch == QChar(0x2013)
-            || (ch == QLatin1Char('-') && i + 1 < src.size() && src.at(i + 1) == QLatin1Char('-'))) {
-            buf += ch == QLatin1Char('-') ? QStringLiteral("--") : QString(ch);
-            if (ch == QLatin1Char('-')) {
-                ++i;
-            }
-            push();
-            continue;
-        }
-        if (isBreathPunct(src, i)) {
-            buf += ch;
-            const QString marks = QStringLiteral("!?.") + QChar(0x2026) + QStringLiteral(",;:");
-            while (i + 1 < src.size() && marks.contains(src.at(i + 1))) {
-                ++i;
-                buf += src.at(i);
-            }
-            while (i + 1 < src.size() && isClosingMark(src.at(i + 1))) {
-                ++i;
-                buf += src.at(i);
-            }
-            push();
-            continue;
-        }
         buf += ch;
+        if (!isSentenceEnd(src, i)) {
+            continue;
+        }
+        const QString marks = QStringLiteral("!?");
+        while (i + 1 < src.size() && marks.contains(src.at(i + 1))) {
+            ++i;
+            buf += src.at(i);
+        }
+        while (i + 1 < src.size() && isClosingMark(src.at(i + 1))) {
+            ++i;
+            buf += src.at(i);
+        }
+        push();
     }
     push();
     return parts;
@@ -217,9 +191,9 @@ QString gluePieces(const QString& left, const QString& right)
     return (left.isEmpty() ? right : left).trimmed();
 }
 
-QStringList breathParts(const QString& text)
+QStringList sentenceParts(const QString& text)
 {
-    const QStringList raw = splitAtPunctuation(text);
+    const QStringList raw = splitSentences(text);
     QStringList parts;
     QString held;
     for (const QString& piece : raw) {
@@ -241,45 +215,46 @@ QStringList breathParts(const QString& text)
     return parts;
 }
 
-QString leadingTagRun(const QString& text)
+QList<Send> withContinuity(const QStringList& texts)
 {
-    static const QRegularExpression re(QStringLiteral(R"(^\s*((?:\[[^\]]*\]\s*)+))"));
-    const QRegularExpressionMatch match = re.match(text);
-    if (!match.hasMatch()) {
-        return {};
+    QList<Send> out;
+    out.reserve(texts.size());
+    for (int i = 0; i < texts.size(); ++i) {
+        Send send;
+        send.text = texts.at(i);
+        if (i > 0) {
+            send.previousText = texts.mid(0, i).join(QLatin1Char(' '));
+        }
+        if (i + 1 < texts.size()) {
+            send.nextText = texts.mid(i + 1).join(QLatin1Char(' '));
+        }
+        out.push_back(send);
     }
-    return match.captured(1).simplified();
+    return out;
 }
 
 } // namespace
 
-QStringList taggedSends(QStringView phrase, QStringView tag)
+QList<Send> taggedSends(QStringView phrase, QStringView tag)
 {
     const QString text = phrase.toString();
     const QString clean = normalizeStandingTag(tag);
-    if (clean.isEmpty() && !phraseHasInlineTags(text)) {
-        return {text};
-    }
-    const QStringList parts = breathParts(text);
+    const QStringList parts = sentenceParts(text);
     if (parts.size() <= 1) {
-        return {applyStandingTag(text, clean)};
+        return withContinuity({applyStandingTag(text, clean)});
     }
-    const QString lead = leadingTagRun(text);
     QStringList sends;
-    for (QString body : parts) {
-        body = body.trimmed();
-        if (!lead.isEmpty() && (body.isEmpty() || body.front() != QLatin1Char('['))) {
-            body = (lead + QLatin1Char(' ') + body).trimmed();
-        }
+    for (const QString& part : parts) {
+        const QString body = part.trimmed();
         if (!hasNonTagSpeechContent(body)) {
             continue;
         }
         sends.push_back(applyStandingTag(body, clean));
     }
     if (sends.isEmpty()) {
-        return {applyStandingTag(text, clean)};
+        return withContinuity({applyStandingTag(text, clean)});
     }
-    return sends;
+    return withContinuity(sends);
 }
 
 QString keyHandoffUrl(QStringView challenge, QStringView state)
@@ -323,53 +298,6 @@ Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel, doub
     out.localPitch = std::clamp(pitchValue, 0.5, 2.0);
     out.pitchApplies = eleven;
     return out;
-}
-
-QString dialogueStreamUrl(QStringView modelId)
-{
-    QUrl url(QStringLiteral("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"));
-    QUrlQuery query;
-    query.addQueryItem(QStringLiteral("model_id"), modelId.toString());
-    query.addQueryItem(QStringLiteral("output_format"),
-                       QStringLiteral("pcm_%1").arg(PcmWav::kSampleRate));
-    url.setQuery(query);
-    return url.toString(QUrl::FullyEncoded);
-}
-
-QByteArray registerVoicesMessage(QStringView voiceId)
-{
-    QJsonObject obj;
-    QJsonArray voices;
-    voices.append(voiceId.toString());
-    obj.insert(QStringLiteral("voices"), voices);
-    return jsonBytes(obj);
-}
-
-QByteArray speakInputsMessage(QStringView text, QStringView voiceId)
-{
-    QJsonObject line;
-    line.insert(QStringLiteral("text"), text.toString());
-    line.insert(QStringLiteral("voice_id"), voiceId.toString());
-    line.insert(QStringLiteral("new_turn"), true);
-    QJsonArray inputs;
-    inputs.append(line);
-    QJsonObject obj;
-    obj.insert(QStringLiteral("inputs"), inputs);
-    return jsonBytes(obj);
-}
-
-QByteArray closeSocketMessage()
-{
-    QJsonObject obj;
-    obj.insert(QStringLiteral("close_socket"), true);
-    return jsonBytes(obj);
-}
-
-QByteArray keepAliveMessage()
-{
-    QJsonObject obj;
-    obj.insert(QStringLiteral("keep_alive"), true);
-    return jsonBytes(obj);
 }
 
 } // namespace ElevenRequest

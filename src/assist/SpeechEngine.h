@@ -5,7 +5,6 @@
 
 #include <QObject>
 #include <QString>
-#include <QStringList>
 
 namespace gazer {
 
@@ -114,9 +113,8 @@ private:
     QString m_pendingSpoken;
     QString m_pendingVoiceId;
     ElevenRequest::Prepared m_pendingPrep;
-    QStringList m_pendingSends;
+    QList<ElevenRequest::Send> m_pendingSends;
     bool m_bake = false;
-    bool m_useHttp = false;
     LastClip m_lastClip;
     QByteArray m_pcm;
     QString m_tmpClip;

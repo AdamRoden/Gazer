@@ -1,24 +1,26 @@
 #pragma once
 
+#include "assist/ElevenRequest.h"
+
 #include <QObject>
 #include <QString>
-#include <QStringList>
 
 class QNetworkAccessManager;
 class QTimer;
 
 namespace gazer {
 
-/// One HTTP PCM stream per breath. The next request starts while the current
-/// body is still downloading. GUI thread only.
+/// Eleven v4 and v4 Turbo speech. Each sentence is
+/// `POST /v1/text-to-speech/{voice_id}/stream`. The next request starts while
+/// the current body is still downloading. GUI thread only.
 class ElevenHttpStream final : public QObject {
     Q_OBJECT
 
 public:
     explicit ElevenHttpStream(QNetworkAccessManager* nam, QObject* parent = nullptr);
 
-    void start(const QString& apiKey, const QString& voiceId, const QStringList& phrases,
-               const QString& modelId);
+    void start(const QString& apiKey, const QString& voiceId,
+               const QList<ElevenRequest::Send>& phrases, const QString& modelId);
     void abort();
 
 signals:
@@ -44,7 +46,7 @@ private:
     QString m_key;
     QString m_voiceId;
     QString m_modelId;
-    QStringList m_phrases;
+    QList<ElevenRequest::Send> m_phrases;
     int m_openAt = 0;
     ReplySlot* m_live = nullptr;
     ReplySlot* m_ahead = nullptr;

@@ -214,19 +214,16 @@
         "spokenText": null,
         "requests": [
           {
-            "text": "[happy] Hello,",
+            "text": "[happy] Hello, how are you?",
             "modelId": "eleven_v4_turbo",
-            "voiceId": "v1"
-          },
-          {
-            "text": "[happy] how are you?",
-            "modelId": "eleven_v4_turbo",
-            "voiceId": "v1"
+            "voiceId": "v1",
+            "nextText": "[happy] I am here."
           },
           {
             "text": "[happy] I am here.",
             "modelId": "eleven_v4_turbo",
-            "voiceId": "v1"
+            "voiceId": "v1",
+            "previousText": "[happy] Hello, how are you?"
           }
         ]
       }

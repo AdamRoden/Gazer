@@ -475,11 +475,18 @@ QJsonObject runCase(const QJsonObject& entry, QString* error)
         out.insert(QStringLiteral("spokenText"), QJsonValue::Null);
         QJsonArray requests;
         const QString tag = input.value(QStringLiteral("tag")).toString();
-        for (const QString& text : ElevenRequest::taggedSends(phrase, tag)) {
+        const QList<ElevenRequest::Send> sends = ElevenRequest::taggedSends(phrase, tag);
+        for (const ElevenRequest::Send& send : sends) {
             QJsonObject req;
-            req.insert(QStringLiteral("text"), text);
+            req.insert(QStringLiteral("text"), send.text);
             req.insert(QStringLiteral("modelId"), prepared.modelId);
             req.insert(QStringLiteral("voiceId"), voiceId);
+            if (!send.previousText.isEmpty()) {
+                req.insert(QStringLiteral("previousText"), send.previousText);
+            }
+            if (!send.nextText.isEmpty()) {
+                req.insert(QStringLiteral("nextText"), send.nextText);
+            }
             requests.append(req);
         }
         out.insert(QStringLiteral("requests"), requests);

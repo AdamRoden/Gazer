@@ -209,8 +209,6 @@ set(GAZER_SOURCES
     src/assist/SpeechHistory.cpp
     src/assist/Mp3File.cpp
     src/assist/SpeechEngine.cpp
-    src/assist/WsFrame.cpp
-    src/assist/DialogueSocket.cpp
     src/assist/PcmStreamPlayer.cpp
     src/assist/ClipPlayer.cpp
     src/assist/AudioOutput.cpp
@@ -365,8 +363,6 @@ set(GAZER_HEADERS
     src/assist/TtsService.h
     src/assist/ElevenRequest.h
     src/assist/SpeechEngine.h
-    src/assist/WsFrame.h
-    src/assist/DialogueSocket.h
     src/assist/PcmRate.h
     src/assist/PcmWav.h
     src/assist/PcmStreamPlayer.h
@@ -739,8 +735,6 @@ add_executable(GazerSpeechTests
     src/assist/SystemVolume.cpp
     src/assist/ElevenRequest.cpp
     src/assist/VoiceStyles.cpp
-    src/assist/WsFrame.cpp
-    src/assist/DialogueSocket.cpp
     src/assist/ComposeBuffer.cpp
     src/app/ComposeAutoType.cpp
     src/assist/HarperLint.cpp

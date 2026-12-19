@@ -163,17 +163,8 @@
     /** Full ElevenLabs clip. Null when the turn was aborted. */
     function produceElevenClip(req) {
       return withElevenAbort((signal, abort) => SpeechEngines.produce(
-        { id: "eleven", voiceId: req.voiceId },
-        {
-          phrase: req.phrase,
-          phrases: req.phrases,
-          voiceId: req.voiceId,
-          apiKey: req.apiKey,
-          speed: req.speed,
-          pitch: req.pitch,
-          signal,
-          abort
-        },
+        { id: "eleven", voiceId: req.voiceId, modelId: req.model },
+        Object.assign({}, req, { signal, abort }),
         { Eleven }
       ));
     }
@@ -284,13 +275,7 @@
       await withElevenAbort(async (signal, abort) => {
         const route = await Output.prepare();
         if (!route.ok || !route.node) throw new Error("no audio output");
-        await Eleven.playStream({
-          phrase: req.phrase,
-          phrases: req.phrases,
-          voiceId: req.voiceId,
-          apiKey: req.apiKey,
-          speed: req.speed,
-          pitch: req.pitch,
+        await Eleven.playStream(Object.assign({}, req, {
           signal,
           abort,
           getContext: () => route.ctx,
@@ -304,7 +289,7 @@
           onStarted: h.onStarted,
           onEnded: h.onEnded,
           onPcm: h.onPcm
-        });
+        }));
       });
     }
 
@@ -716,6 +701,7 @@
                 phrases: elevenSends(),
                 voiceId: engine.voiceId || elevenVoiceId,
                 apiKey,
+                model: engine.modelId,
                 speed,
                 pitch
               }, {
@@ -749,6 +735,7 @@
               phrases: elevenSends(),
               voiceId,
               apiKey,
+              model: engine.modelId,
               speed,
               pitch
             });
