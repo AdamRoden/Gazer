@@ -34,7 +34,7 @@ private slots:
 void ElevenRequestTest::normalizeAliasesAndUnknown()
 {
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_v4_turbo")), QString(kModelTurbo));
-    QCOMPARE(normalizeModelId(QStringLiteral("eleven_v4")), QString(kModelTurbo));
+    QCOMPARE(normalizeModelId(QStringLiteral("eleven_v4")), QString(kModelV4));
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_v3")), QString(kModelTurbo));
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_flash_v2_5")), QString(kModelTurbo));
     QCOMPARE(normalizeModelId(QStringLiteral("eleven_flash_v2")), QString(kModelTurbo));
@@ -50,6 +50,7 @@ void ElevenRequestTest::normalizeAliasesAndUnknown()
 
 void ElevenRequestTest::isElevenAfterNormalize()
 {
+    QVERIFY(isElevenModel(QStringLiteral("eleven_v4")));
     QVERIFY(isElevenModel(QStringLiteral("eleven_v4_turbo")));
     QVERIFY(isElevenModel(QStringLiteral("eleven_v3")));
     QVERIFY(isElevenModel(QStringLiteral("eleven_flash_v2")));
@@ -81,6 +82,10 @@ void ElevenRequestTest::tagsStayOnTurbo()
     QCOMPARE(tags.modelId, QString(kModelTurbo));
     QCOMPARE(tags.text, QStringLiteral("Hello [laugh] there"));
     QCOMPARE(tags.localSpeed, 1.4);
+    const Prepared v4 = prepareSpeakRequest(QStringLiteral("Hello [laugh] there"), kModelV4, 1.4);
+    QCOMPARE(v4.modelId, QString(kModelV4));
+    QCOMPARE(v4.text, QStringLiteral("Hello [laugh] there"));
+    QVERIFY(v4.pitchApplies);
 }
 
 void ElevenRequestTest::localSpeedClamp_data()
@@ -130,10 +135,12 @@ void ElevenRequestTest::nonFiniteSpeedDefaults()
 
 void ElevenRequestTest::dialogueMessages()
 {
-    const QString url = dialogueStreamUrl();
+    const QString url = dialogueStreamUrl(kModelTurbo);
     QVERIFY(url.startsWith(
         QStringLiteral("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input?")));
     QVERIFY(url.contains(QStringLiteral("model_id=eleven_v4_turbo")));
+    QVERIFY(dialogueStreamUrl(kModelV4).contains(QStringLiteral("model_id=eleven_v4")));
+    QVERIFY(!dialogueStreamUrl(kModelV4).contains(QStringLiteral("model_id=eleven_v4_turbo")));
     QVERIFY(url.contains(QStringLiteral("output_format=pcm_24000")));
     QCOMPARE(QString(kVoicesUrl), QStringLiteral("https://api.elevenlabs.io/v2/voices"));
     QCOMPARE(kSpeakTimeoutMs, 25000);

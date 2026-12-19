@@ -29,11 +29,10 @@ double clampOrDefault(double v, double lo, double hi, double fallback)
     return std::clamp(v, lo, hi);
 }
 
-bool isLegacyEleven(const QString& s)
+bool isRetiredEleven(const QString& s)
 {
-    return s == kModelTurbo || s == QLatin1String("eleven_v3")
-           || s == QLatin1String("eleven_flash_v2_5") || s == QLatin1String("eleven_flash_v2")
-           || s == QLatin1String("eleven_multilingual_v2") || s == QLatin1String("eleven_v4")
+    return s == QLatin1String("eleven_v3") || s == QLatin1String("eleven_flash_v2_5")
+           || s == QLatin1String("eleven_flash_v2") || s == QLatin1String("eleven_multilingual_v2")
            || s == QLatin1String("eleven_turbo_v2") || s == QLatin1String("eleven_turbo_v2_5");
 }
 
@@ -47,10 +46,10 @@ QByteArray jsonBytes(const QJsonObject& obj)
 QString normalizeModelId(QStringView id)
 {
     const QString s = id.toString();
-    if (s == kModelSapi) {
+    if (s == kModelSapi || s == kModelV4 || s == kModelTurbo) {
         return s;
     }
-    if (isLegacyEleven(s)) {
+    if (isRetiredEleven(s)) {
         return kModelTurbo.toString();
     }
     return kModelSapi.toString();
@@ -58,7 +57,8 @@ QString normalizeModelId(QStringView id)
 
 bool isElevenModel(QStringView id)
 {
-    return normalizeModelId(id) == kModelTurbo;
+    const QString model = normalizeModelId(id);
+    return model == kModelV4 || model == kModelTurbo;
 }
 
 bool phraseHasInlineTags(QStringView text)
@@ -313,22 +313,23 @@ Prepared prepareSpeakRequest(QStringView phrase, QStringView selectedModel, doub
     const QString modelId = normalizeModelId(selectedModel);
     Prepared out;
     out.modelId = modelId;
-    out.text = modelId == kModelTurbo ? phraseStr : stripInlineTags(phraseStr);
+    const bool eleven = isElevenModel(modelId);
+    out.text = eleven ? phraseStr : stripInlineTags(phraseStr);
     out.localSpeed = clampOrDefault(speed, kDesiredSpeedMin, kDesiredSpeedMax, 1.0);
     double pitchValue = pitch;
     if (!std::isfinite(pitchValue) || pitchValue == 0.0) {
         pitchValue = 1.0;
     }
     out.localPitch = std::clamp(pitchValue, 0.5, 2.0);
-    out.pitchApplies = modelId == kModelTurbo;
+    out.pitchApplies = eleven;
     return out;
 }
 
-QString dialogueStreamUrl()
+QString dialogueStreamUrl(QStringView modelId)
 {
     QUrl url(QStringLiteral("wss://api.elevenlabs.io/v1/text-to-dialogue/stream-input"));
     QUrlQuery query;
-    query.addQueryItem(QStringLiteral("model_id"), kModelTurbo.toString());
+    query.addQueryItem(QStringLiteral("model_id"), modelId.toString());
     query.addQueryItem(QStringLiteral("output_format"),
                        QStringLiteral("pcm_%1").arg(PcmWav::kSampleRate));
     url.setQuery(query);

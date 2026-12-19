@@ -196,7 +196,7 @@ XML `mouseMoveByDirection` is the compass form of the nudge commands.
 | `soundboard.assign.sb_r_c` | Create a phrase in an empty cell from the composer text. |
 | `soundboard.topic.<id>` | Switch topic. |
 | `soundboard.newTopic` / `soundboard.loadStarters` | Topics. |
-| `speech.model.sapi` / `.eleven_v4_turbo` | Composer engine. `.eleven_flash_v2_5` and `.eleven_v3` also select v4 Turbo. |
+| `speech.model.sapi` / `.eleven_v4` / `.eleven_v4_turbo` | Composer engine. `.eleven_flash_v2_5` and `.eleven_v3` also select v4 Turbo. |
 | `speech.voice.<id>` | Select a voice (percent-encoded id). |
 | `speech.voicePreview.<id>` / `speech.preview` | Preview without selecting / preview current. |
 | `speech.fav.toggle` / `speech.fav.toggle.<id>` | Favorite the current or named ElevenLabs voice. |
@@ -244,7 +244,7 @@ Patterns — boards generate many concrete names from these:
 | `settings.speech.predictions.toggle` | Turn word suggestions on the Speak page on or off. |
 | `settings.speech.output.<id>` | Play speech on that device. An empty id follows the Windows default. `<id>` is the percent-encoded device key. |
 | `settings.speech.output.refresh` | Rescan playback devices on the Speak page. |
-| `settings.speech.model.sapi` / `.eleven_v4_turbo` | Same handlers as `speech.model.*`. |
+| `settings.speech.model.sapi` / `.eleven_v4` / `.eleven_v4_turbo` | Same handlers as `speech.model.*`. |
 | `settings.dwell.slow` / `.normal` / `.fast` / `.custom` | Dwell presets (standard + rapid together). |
 | `settings.dwell.custom.save` / `.restore` | Save or restore Custom timings. |
 | `settings.mag.follow.slow` / `.sticky` / `.smooth` / `.snappy` | Gaze follow (indicator, gaze mouse, live lens). |

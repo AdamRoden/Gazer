@@ -281,17 +281,18 @@ void ElevenClient::finishVoicesPass()
     }
 }
 
-void ElevenClient::startSpeech(const QString& apiKey, const QString& voiceId, const QString& text)
+void ElevenClient::startSpeech(const QString& apiKey, const QString& voiceId, const QString& text,
+                               const QString& modelId)
 {
     m_http->abort();
-    m_dialogue->start(apiKey, voiceId, text);
+    m_dialogue->start(apiKey, voiceId, text, modelId);
 }
 
 void ElevenClient::startPhrases(const QString& apiKey, const QString& voiceId,
-                                const QStringList& phrases)
+                                const QStringList& phrases, const QString& modelId)
 {
     m_dialogue->abort();
-    m_http->start(apiKey, voiceId, phrases);
+    m_http->start(apiKey, voiceId, phrases, modelId);
 }
 
 void ElevenClient::abortSpeech()

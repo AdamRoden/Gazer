@@ -6,14 +6,14 @@
 (function (global) {
   "use strict";
 
-  /** Only ElevenLabs model this app calls. Older ids migrate here. */
+  /** Eleven v4 Turbo is the default when a caller omits the model. Older ids migrate here. */
   const ELEVEN_MODEL_ID = "eleven_v4_turbo";
 
   const MODEL_ALIASES = {
     browser_tts: "browser_tts",
     piper_tts: "browser_tts",
     eleven_v4_turbo: ELEVEN_MODEL_ID,
-    eleven_v4: ELEVEN_MODEL_ID,
+    eleven_v4: "eleven_v4",
     eleven_v3: ELEVEN_MODEL_ID,
     eleven_flash_v2_5: ELEVEN_MODEL_ID,
     eleven_flash_v2: ELEVEN_MODEL_ID,
@@ -25,6 +25,7 @@
   /** listMode = active voice list in the panel; engine = produce path. */
   const MODEL_UI = {
     browser_tts: { listMode: "browser", engine: "browser" },
+    eleven_v4: { listMode: "eleven", engine: "eleven" },
     eleven_v4_turbo: { listMode: "eleven", engine: "eleven" }
   };
 

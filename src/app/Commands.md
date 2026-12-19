@@ -175,7 +175,7 @@ When adding a command: register it and add a row here.
 | `soundboard.assign.sb_r_c` | Prefix; create a phrase in an empty cell from the composer text |
 | `soundboard.topic.<id>` | Prefix; switch topic |
 | `soundboard.newTopic` / `soundboard.loadStarters` | Topics |
-| `speech.model.sapi` / `.eleven_v4_turbo` | Composer engine. `.eleven_flash_v2_5` and `.eleven_v3` also select v4 Turbo. |
+| `speech.model.sapi` / `.eleven_v4` / `.eleven_v4_turbo` | Composer engine. `.eleven_flash_v2_5` and `.eleven_v3` also select v4 Turbo. |
 | `speech.voice.<id>` | Prefix; select a voice (percent-encoded id) |
 | `speech.voicePreview.<id>` | Prefix; preview that voice without selecting it |
 | `speech.preview` | Preview the current voice |
@@ -225,7 +225,7 @@ Patterns, not every generated name:
 | `settings.speech.linkCancel` | Leave the create-key page and reopen Settings on Speak |
 | `settings.speech.editKey` / `.clearKey` | Open the key board / wipe DPAPI |
 | `settings.speech.key.paste` / `.save` / `.cancel` / `.clear` | Key board. Clear deletes the stored key. Save stores a valid key, or an empty key, and closes |
-| `settings.speech.model.sapi` / `.eleven_v4_turbo` | Same handlers as `speech.model.*` (ComposeCommands) |
+| `settings.speech.model.sapi` / `.eleven_v4` / `.eleven_v4_turbo` | Same handlers as `speech.model.*` (ComposeCommands) |
 | `settings.dwell.slow` / `.normal` / `.fast` / `.custom` | Dwell presets (standard + rapid dwells together) |
 | `settings.dwell.custom.save` / `.restore` | Save or restore Custom timings |
 | `settings.mag.follow.slow` / `.sticky` / `.smooth` / `.snappy` | Gaze follow (indicator, gaze mouse, live lens) |

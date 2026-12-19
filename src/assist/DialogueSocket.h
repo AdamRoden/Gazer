@@ -32,7 +32,7 @@ struct DialogueEvent {
 [[nodiscard]] DialogueUpgrade parseDialogueUpgrade(const QByteArray& rx);
 [[nodiscard]] DialogueEvent parseDialogueEvent(const QByteArray& payload);
 
-/// v4 Turbo text-to-dialogue WebSocket. GUI thread only.
+/// Eleven v4 and v4 Turbo text-to-dialogue WebSocket. GUI thread only.
 /// Emits PCM as the server sends it, then `speechStreamEnded`.
 class DialogueSocket final : public QObject {
     Q_OBJECT
@@ -41,7 +41,8 @@ public:
     explicit DialogueSocket(QObject* parent = nullptr);
     ~DialogueSocket() override;
 
-    void start(const QString& apiKey, const QString& voiceId, const QString& text);
+    void start(const QString& apiKey, const QString& voiceId, const QString& text,
+               const QString& modelId);
     void abort();
 
 signals:
@@ -69,6 +70,7 @@ private:
     QByteArray m_wsKey;
     QString m_streamText;
     QString m_streamVoice;
+    QString m_modelId;
     bool m_upgraded = false;
     bool m_aborting = false;
     bool m_streamDone = false;

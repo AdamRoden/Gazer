@@ -278,6 +278,8 @@ PageDocument ComposeUi::buildVoicesDocument()
     const QString lang = m_settings.speechLangFilter;
     const QString g = m_genderFilter;
     const bool windows = model == QLatin1String("sapi");
+    const bool v4 = model == QString(ElevenRequest::kModelV4);
+    const bool turbo = model == QString(ElevenRequest::kModelTurbo);
 
     PageGrid title = compose_detail::speakTitleBar(QStringLiteral("Select Voice"), false, key, false);
     if (!title.cells.isEmpty()) {
@@ -285,8 +287,9 @@ PageDocument ComposeUi::buildVoicesDocument()
     }
     grid.subGrids.push_back(std::move(title));
 
-    PageGrid models = makeNested(QStringLiteral("models"), 1, 0, 1, 2, 8);
-    models.columnTracks = {PageTrackSize::starWeight(), PageTrackSize::starWeight()};
+    PageGrid models = makeNested(QStringLiteral("models"), 1, 0, 1, 3, 8);
+    models.columnTracks = {PageTrackSize::starWeight(), PageTrackSize::starWeight(),
+                           PageTrackSize::starWeight()};
     auto modelCell = [&](const QString& id, const QString& label, int col, const QString& cmd,
                          bool on) {
         PageCell c = cell(id, label, 0, col, cmd, on ? key : value);
@@ -297,9 +300,11 @@ PageDocument ComposeUi::buildVoicesDocument()
         }
         models.cells.push_back(std::move(c));
     };
-    modelCell(QStringLiteral("m_turbo"), QStringLiteral("ElevenLabs v4 Turbo"), 0,
-              QStringLiteral("speech.model.eleven_v4_turbo"), !windows);
-    modelCell(QStringLiteral("m_sapi"), QStringLiteral("Windows"), 1, QStringLiteral("speech.model.sapi"),
+    modelCell(QStringLiteral("m_v4"), QStringLiteral("v4"), 0, QStringLiteral("speech.model.eleven_v4"),
+              v4);
+    modelCell(QStringLiteral("m_turbo"), QStringLiteral("v4 Turbo"), 1,
+              QStringLiteral("speech.model.eleven_v4_turbo"), turbo);
+    modelCell(QStringLiteral("m_sapi"), QStringLiteral("Windows"), 2, QStringLiteral("speech.model.sapi"),
               windows);
     grid.subGrids.push_back(std::move(models));
 

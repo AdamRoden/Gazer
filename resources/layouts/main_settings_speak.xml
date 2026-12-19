@@ -23,9 +23,10 @@
           </Row>
         </Row>
         <Row id="row_eng" columns="2" gap="6" style="row">
-          <Label style="plain" label="Composer voice" caption="v4 Turbo streams as soon as audio is ready. XML Speak stays SAPI."/>
-          <Row columns="2" style="row">
+          <Label style="plain" label="Composer voice" caption="v4 is the higher-quality voice. v4 Turbo starts sooner. Both stream as audio arrives. XML Speak stays SAPI."/>
+          <Row columns="3" style="row">
             <Choice id="m_sapi" style="joinLeft" label="SAPI" bind="settings.speech.model.sapi" command="settings.speech.model.sapi"/>
+            <Choice id="m_v4" style="join" label="v4" bind="settings.speech.model.eleven_v4" command="settings.speech.model.eleven_v4"/>
             <Choice id="m_turbo" style="joinRight" label="v4 Turbo" bind="settings.speech.model.eleven_v4_turbo" command="settings.speech.model.eleven_v4_turbo"/>
           </Row>
         </Row>

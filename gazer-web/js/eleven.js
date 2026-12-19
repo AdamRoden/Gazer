@@ -1,5 +1,5 @@
 /**
- * ElevenLabs: v4 Turbo only, streamed as 24 kHz PCM.
+ * ElevenLabs: Eleven v4 or v4 Turbo, streamed as 24 kHz PCM.
  * Bracket tags are kept. A tag lasts one breath, so tagged lines are split
  * on punctuation and each piece is its own stream. Speed and pitch are not
  * sent to the API.
@@ -232,7 +232,7 @@
   }
 
   /**
-   * Eleven v4 Turbo keeps bracket tags and returns pitch plus the HTTP body.
+   * Eleven v4 and v4 Turbo keep bracket tags and return pitch plus the HTTP body.
    * A local fallback model strips tags, ignores pitch, and has no body.
    * Speed 0 is a real value and clamps to 0.25. Pitch 0 means unset and becomes 1.
    * Omitting `model` stays on Eleven so the PCM stream path does not change.

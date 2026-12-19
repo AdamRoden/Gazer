@@ -17,8 +17,9 @@
       "input": {
         "model": "eleven_v4"
       },
+      "note": "Eleven v4 stays eleven_v4. It is not folded into v4 Turbo.",
       "expect": {
-        "modelId": "eleven_v4_turbo"
+        "modelId": "eleven_v4"
       }
     },
     {
@@ -357,7 +358,7 @@
         "speed": 1.4,
         "pitch": 1.2
       },
-      "note": "v4 Turbo keeps tags. Pitch is returned (clamped 0.5–2) and the HTTP body is text plus model id. The local fallback omits both.",
+      "note": "v4 Turbo keeps tags. Pitch is returned (clamped 0.5–2) and the HTTP body is text plus model id. Eleven v4 does the same with its own model id. The local fallback omits both.",
       "expect": {
         "modelId": "eleven_v4_turbo",
         "text": "Hello [laugh] there",
@@ -366,6 +367,27 @@
         "body": {
           "text": "Hello [laugh] there",
           "modelId": "eleven_v4_turbo"
+        }
+      }
+    },
+    {
+      "id": "prepare-v4-keeps-tags",
+      "op": "prepareSpeak",
+      "input": {
+        "phrase": "Hello [laugh] there",
+        "model": "eleven_v4",
+        "speed": 1.4,
+        "pitch": 1.2
+      },
+      "note": "Eleven v4 keeps tags and pitch. The HTTP body uses eleven_v4, not v4 Turbo.",
+      "expect": {
+        "modelId": "eleven_v4",
+        "text": "Hello [laugh] there",
+        "speed": 1.4,
+        "pitch": 1.2,
+        "body": {
+          "text": "Hello [laugh] there",
+          "modelId": "eleven_v4"
         }
       }
     },

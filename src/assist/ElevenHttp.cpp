@@ -1,7 +1,5 @@
 #include "assist/ElevenHttp.h"
 
-#include "assist/ElevenRequest.h"
-
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkAccessManager>
@@ -77,13 +75,14 @@ ElevenHttpStream::ElevenHttpStream(QNetworkAccessManager* nam, QObject* parent)
 }
 
 void ElevenHttpStream::start(const QString& apiKey, const QString& voiceId,
-                             const QStringList& phrases)
+                             const QStringList& phrases, const QString& modelId)
 {
     abort();
     m_settled = false;
     m_heard = false;
     m_key = apiKey;
     m_voiceId = voiceId.trimmed();
+    m_modelId = modelId;
     m_phrases = phrases;
     m_openAt = 0;
     if (!m_nam || m_key.trimmed().isEmpty() || m_voiceId.isEmpty() || m_phrases.isEmpty()) {
@@ -146,7 +145,7 @@ ElevenHttpStream::ReplySlot* ElevenHttpStream::openPhrase(int index)
 
     QJsonObject body;
     body.insert(QStringLiteral("text"), m_phrases.at(index));
-    body.insert(QStringLiteral("model_id"), ElevenRequest::kModelTurbo.toString());
+    body.insert(QStringLiteral("model_id"), m_modelId);
     QNetworkRequest req(url);
     req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     req.setRawHeader("Accept", "application/octet-stream");

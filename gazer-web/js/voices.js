@@ -570,7 +570,8 @@ function defaultLoadKeys(storageKey) {
     function modelLabelForSummary(model) {
       const mid = modelId(model);
       if (mid === "browser_tts") return "Browser";
-      if (SpeechEngines.isElevenModel(mid)) return "v4 Turbo";
+      if (mid === "eleven_v4") return "v4";
+      if (mid === "eleven_v4_turbo") return "v4 Turbo";
       return "Voice";
     }
 
@@ -1298,6 +1299,7 @@ function defaultLoadKeys(storageKey) {
       revokeAndFallback: handleInvalidElevenKey,
       fallbackToDefaultModel,
       applyModelUi,
+      selectedModel,
       isElevenModelSelected,
       isVoicesPanelOpen,
       openVoicesPanel,

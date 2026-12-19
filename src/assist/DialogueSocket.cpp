@@ -147,7 +147,8 @@ DialogueSocket::~DialogueSocket()
     abort();
 }
 
-void DialogueSocket::start(const QString& apiKey, const QString& voiceId, const QString& text)
+void DialogueSocket::start(const QString& apiKey, const QString& voiceId, const QString& text,
+                          const QString& modelId)
 {
     const QString key = apiKey.trimmed();
     const QString id = voiceId.trimmed();
@@ -167,6 +168,7 @@ void DialogueSocket::start(const QString& apiKey, const QString& voiceId, const 
     m_textAcc.clear();
     m_streamText = text;
     m_streamVoice = id;
+    m_modelId = modelId;
 
     m_socket = new QSslSocket(this);
     const QNetworkProxyQuery proxyQuery(QUrl(QStringLiteral("https://api.elevenlabs.io")));
@@ -194,7 +196,7 @@ void DialogueSocket::start(const QString& apiKey, const QString& voiceId, const 
     }
     m_wsKey = raw.toBase64();
     armIdleTimer();
-    GAZER_INFO << "ElevenLabs stream" << ElevenRequest::kModelTurbo << "voice" << id;
+    GAZER_INFO << "ElevenLabs stream" << m_modelId << "voice" << id;
     m_socket->setProperty("xiKey", key);
     m_socket->connectToHostEncrypted(QStringLiteral("api.elevenlabs.io"), 443);
 }
@@ -259,7 +261,7 @@ void DialogueSocket::onSocketEncrypted()
     }
     const QString key = m_socket->property("xiKey").toString();
     m_socket->setProperty("xiKey", {});
-    const QUrl url(ElevenRequest::dialogueStreamUrl());
+    const QUrl url(ElevenRequest::dialogueStreamUrl(m_modelId));
     const QString path = url.path() + QLatin1Char('?') + url.query();
     QByteArray req;
     req += "GET " + path.toUtf8() + " HTTP/1.1\r\n";

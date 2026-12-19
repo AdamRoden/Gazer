@@ -17,7 +17,8 @@ class ElevenHttpStream final : public QObject {
 public:
     explicit ElevenHttpStream(QNetworkAccessManager* nam, QObject* parent = nullptr);
 
-    void start(const QString& apiKey, const QString& voiceId, const QStringList& phrases);
+    void start(const QString& apiKey, const QString& voiceId, const QStringList& phrases,
+               const QString& modelId);
     void abort();
 
 signals:
@@ -42,6 +43,7 @@ private:
     QTimer* m_stall = nullptr;
     QString m_key;
     QString m_voiceId;
+    QString m_modelId;
     QStringList m_phrases;
     int m_openAt = 0;
     ReplySlot* m_live = nullptr;

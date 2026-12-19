@@ -16,8 +16,8 @@ namespace gazer {
 class DialogueSocket;
 
 /// GUI-thread ElevenLabs voice catalog and speech transport.
-/// One untagged identity phrase uses `DialogueSocket`. Several breaths, or a
-/// speed or pitch that is not 1, use `ElevenHttpStream`.
+/// One untagged identity phrase on Eleven v4 or v4 Turbo uses `DialogueSocket`.
+/// Several breaths, or a speed or pitch that is not 1, use `ElevenHttpStream`.
 class ElevenClient final : public QObject {
     Q_OBJECT
 
@@ -28,10 +28,14 @@ public:
 
     void validateApiKey(const QString& apiKey);
     void refreshCatalog(const QString& apiKey);
-    /// One text-to-dialogue WebSocket utterance.
-    void startSpeech(const QString& apiKey, const QString& voiceId, const QString& text);
-    /// One HTTP PCM stream per breath, prefetching the next.
-    void startPhrases(const QString& apiKey, const QString& voiceId, const QStringList& phrases);
+    /// One text-to-dialogue WebSocket utterance. `modelId` is `eleven_v4` or
+    /// `eleven_v4_turbo`.
+    void startSpeech(const QString& apiKey, const QString& voiceId, const QString& text,
+                     const QString& modelId);
+    /// One HTTP PCM stream per breath, prefetching the next. `modelId` is
+    /// `eleven_v4` or `eleven_v4_turbo`.
+    void startPhrases(const QString& apiKey, const QString& voiceId, const QStringList& phrases,
+                      const QString& modelId);
     void abortSpeech();
 
     [[nodiscard]] static QString speechDir();

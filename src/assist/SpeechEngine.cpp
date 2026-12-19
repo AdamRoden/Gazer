@@ -293,10 +293,10 @@ void SpeechEngine::beginElevenTransport()
         m_pcm.clear();
     }
     if (m_useHttp) {
-        m_eleven.startPhrases(key, m_pendingVoiceId, m_pendingSends);
+        m_eleven.startPhrases(key, m_pendingVoiceId, m_pendingSends, m_pendingPrep.modelId);
     } else {
         const QString text = m_pendingSends.isEmpty() ? QString() : m_pendingSends.front();
-        m_eleven.startSpeech(key, m_pendingVoiceId, text);
+        m_eleven.startSpeech(key, m_pendingVoiceId, text, m_pendingPrep.modelId);
     }
 }
 

@@ -1253,7 +1253,11 @@
       onKeyStateChanged: (state) => { Voices?.onElevenKeyStateChanged(state); },
       isHelpDismissed: () => !!(Shell && Shell.isHelpDismissed && Shell.isHelpDismissed()),
       onKeySaved: () => {
-        Voices?.applyModelUi(SpeechEngines.ELEVEN_MODEL_ID, { persist: true });
+        const current = Voices?.selectedModel?.();
+        const next = SpeechEngines.isElevenModel(current)
+          ? current
+          : SpeechEngines.ELEVEN_MODEL_ID;
+        Voices?.applyModelUi(next, { persist: true });
         Voices?.openVoicesPanel("eleven");
         const search = document.getElementById("voice-search-input");
         if (!search) return;

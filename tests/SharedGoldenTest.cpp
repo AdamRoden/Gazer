@@ -478,7 +478,7 @@ QJsonObject runCase(const QJsonObject& entry, QString* error)
         for (const QString& text : ElevenRequest::taggedSends(phrase, tag)) {
             QJsonObject req;
             req.insert(QStringLiteral("text"), text);
-            req.insert(QStringLiteral("modelId"), QString(ElevenRequest::kModelTurbo));
+            req.insert(QStringLiteral("modelId"), prepared.modelId);
             req.insert(QStringLiteral("voiceId"), voiceId);
             requests.append(req);
         }

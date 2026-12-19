@@ -336,6 +336,8 @@ void registerComposeCommands(CommandRegistry& commands, ComposeUi& compose)
     };
     commands.registerBuiltin({"speech.model.sapi", "settings.speech.model.sapi"},
                              setModel(QStringLiteral("sapi")));
+    commands.registerBuiltin({"speech.model.eleven_v4", "settings.speech.model.eleven_v4"},
+                             setModel(QStringLiteral("eleven_v4")));
     commands.registerBuiltin({"speech.model.eleven_v4_turbo",
                               "settings.speech.model.eleven_v4_turbo"},
                              setModel(QStringLiteral("eleven_v4_turbo")));

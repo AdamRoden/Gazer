@@ -19,7 +19,7 @@ Gaze tools on top of the page session.
 | `SidecarHost` | `<Run>` Python / AHK files (one-shot or persist). Path jail: page dir, AppData, app `resources`. |
 | `ChildProcess` | Shared spawn/kill for AHK and `<Run>` children. `killChildren` disconnects first so parent dtors are safe. |
 | `TtsService` | SAPI voice |
-| `SpeechEngine` | Canned = SAPI. Composed = Eleven v4 Turbo when model+key+voiceId, else SAPI. Turbo audio plays as PCM arrives. Abort + generation. Three Eleven failures latch SAPI until model, voice, or API key changes. Speak never types. |
+| `SpeechEngine` | Canned = SAPI. Composed = Eleven v4 or v4 Turbo when model+key+voiceId, else SAPI. One untagged identity phrase on either model plays as PCM arrives. Abort + generation. Three Eleven failures latch SAPI until model, voice, or API key changes. Speak never types. |
 | `ClipPlayer` | GUI-thread `QMediaPlayer` for a saved WAV or MPEG clip. `play()` true means the engine owns the clip; `failed()` is the SAPI fallback; `stopped()` always means finished. Gain > 1× is a `ClipBoost` preprocess, then the same play path. Manual: `tests/fixtures/speech/beep.mp3` |
 | `ClipBoost` | Decode clip → Int16 WAV with `AudioGain`. Not a player. |
 | `AudioGain` | Int16 PCM scale + clamp for clip boost (1–5×) |
@@ -33,8 +33,8 @@ Gaze tools on top of the page session.
 | `PcmStreamPlayer` | GUI-thread `QAudioSink` for live int16 PCM. Identity playback is rate 1. Boost uses `AudioGain`. |
 | `PcmFx` | Pitch resample, then pitch-preserving speed. Used when either is not 1, before History stores the clip. |
 | `SpeechHistory` | Last 50 composed utterances (`history.json` + optional WAV or MPEG). |
-| `ElevenRequest` | ElevenLabs request policy (v4 Turbo, breath tags, local speed and pitch). No network. |
+| `ElevenRequest` | ElevenLabs request policy (v4 and v4 Turbo, breath tags, local speed and pitch). No network. |
 | `SpeechSecrets` | DPAPI ElevenLabs API key (`secrets/eleven.dpapi`) |
-| `DialogueSocket` | v4 Turbo text-to-dialogue WebSocket for one untagged identity phrase. PCM chunks, abortable. |
-| `ElevenHttp` | One HTTP PCM stream per breath, prefetching the next. Used for tagged phrases and for baked speed or pitch. |
+| `DialogueSocket` | Eleven v4 and v4 Turbo text-to-dialogue WebSocket for one untagged identity phrase. PCM chunks, abortable. |
+| `ElevenHttp` | One HTTP PCM stream per breath, prefetching the next. Used for tagged phrases and for baked speed or pitch, on either Eleven model. |
 | `ElevenClient` | GUI-thread `GET /v2/voices` (account, then defaults, 15 s per page). Cache field `catalog` is `v2`. Speech goes to `DialogueSocket` or `ElevenHttp`. |

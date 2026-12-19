@@ -214,24 +214,25 @@ QVector<Choice> defaultsChoices(const AppSettings& settings, const QString& id)
     if (id == QLatin1String("speechModel")) {
         const QString live = ElevenRequest::normalizeModelId(settings.speechModel);
         const QString sapiId = QString(ElevenRequest::kModelSapi);
+        const QString v4Id = QString(ElevenRequest::kModelV4);
         const QString turboId = QString(ElevenRequest::kModelTurbo);
-        Choice sapi;
-        sapi.label = QStringLiteral("SAPI");
-        sapi.token = sapiId;
-        sapi.selected = live == sapiId;
-        sapi.status = QStringLiteral("Speech model: SAPI");
-        sapi.apply = [sapiId](AppSettings& next) {
-            next.speechModel = ElevenRequest::normalizeModelId(sapiId);
+        auto choice = [](const QString& label, const QString& id, bool on, const QString& status) {
+            Choice item;
+            item.label = label;
+            item.token = id;
+            item.selected = on;
+            item.status = status;
+            item.apply = [id](AppSettings& next) {
+                next.speechModel = ElevenRequest::normalizeModelId(id);
+            };
+            return item;
         };
-        Choice eleven;
-        eleven.label = QStringLiteral("ElevenLabs");
-        eleven.token = turboId;
-        eleven.selected = live == turboId;
-        eleven.status = QStringLiteral("Speech model: ElevenLabs");
-        eleven.apply = [turboId](AppSettings& next) {
-            next.speechModel = ElevenRequest::normalizeModelId(turboId);
-        };
-        return {sapi, eleven};
+        return {choice(QStringLiteral("SAPI"), sapiId, live == sapiId,
+                       QStringLiteral("Speech model: SAPI")),
+                choice(QStringLiteral("v4"), v4Id, live == v4Id,
+                       QStringLiteral("Speech model: Eleven v4")),
+                choice(QStringLiteral("v4 Turbo"), turboId, live == turboId,
+                       QStringLiteral("Speech model: Eleven v4 Turbo"))};
     }
     if (id == QLatin1String("mousePickStyle")) {
         const struct {

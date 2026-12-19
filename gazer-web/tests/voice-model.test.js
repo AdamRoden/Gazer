@@ -123,6 +123,15 @@ test("an Eleven model stays Eleven and the legacy key matches it", () => {
   assert.strictEqual(saved.legacy, "eleven_v4_turbo");
 });
 
+test("eleven v4 stays eleven v4 and is not rewritten to turbo", () => {
+  const saved = bindWith({
+    aac_voice_model: "eleven_v4",
+    elevenlabs_model: "eleven_v4"
+  });
+  assert.strictEqual(saved.model, "eleven_v4");
+  assert.strictEqual(saved.legacy, "eleven_v4");
+});
+
 function element(tag) {
   const node = {
     tag,
