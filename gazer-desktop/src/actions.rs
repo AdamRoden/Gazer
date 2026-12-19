@@ -13,37 +13,42 @@ const SCROLL_STEPS: [i32; 4] = [1, 3, 6, 10];
 
 pub struct Phrase {
     pub text: String,
-    punct_undo: bool,
-    shift: bool,
+    pub caret_utf16: i32,
+    pub punct_undo: bool,
+    pub shift: bool,
 }
 
 impl Phrase {
     pub fn new() -> Self {
-        Self { text: String::new(), punct_undo: false, shift: false }
+        Self { text: String::new(), caret_utf16: 0, punct_undo: false, shift: false }
     }
 
     fn clear(&mut self) {
         self.text.clear();
+        self.caret_utf16 = 0;
         self.punct_undo = false;
     }
 
     fn backspace(&mut self) {
         let state = self.snapshot();
         if let Some(next) = apply_live_key(&state, LiveKey::Backspace, &[]) {
-            self.text = next.text;
-            self.punct_undo = next.punct_undo;
+            self.adopt(next);
             return;
         }
         let mut units: Vec<u16> = self.text.encode_utf16().collect();
-        if units.pop().is_some() {
-            self.text = String::from_utf16_lossy(&units);
+        let at = (self.caret_utf16 as usize).min(units.len());
+        if at > 0 {
+            units.remove(at - 1);
+            self.caret_utf16 = (at - 1) as i32;
         }
+        self.text = String::from_utf16_lossy(&units);
         self.punct_undo = false;
     }
 
     fn delete_word(&mut self) {
-        let edit = gazer_core::delete_word_before(&self.text, end_caret(&self.text));
+        let edit = gazer_core::delete_word_before(&self.text, self.caret_utf16);
         self.text = edit.text;
+        self.caret_utf16 = edit.caret;
         self.punct_undo = false;
     }
 
@@ -52,24 +57,31 @@ impl Phrase {
         if let (Some(ch), None) = (chars.next(), chars.next()) {
             let state = self.snapshot();
             if let Some(next) = apply_live_key(&state, LiveKey::Char(ch), &[]) {
-                self.text = next.text;
-                self.punct_undo = next.punct_undo;
+                self.adopt(next);
                 return;
             }
             self.text.push(ch);
+            self.caret_utf16 += 1;
             self.punct_undo = false;
             return;
         }
         self.text.push_str(text);
+        self.caret_utf16 = end_caret(&self.text);
         self.punct_undo = false;
     }
 
-    fn snapshot(&self) -> PhraseState {
+    pub(crate) fn snapshot(&self) -> PhraseState {
         PhraseState {
             text: self.text.clone(),
-            caret_utf16: end_caret(&self.text),
+            caret_utf16: self.caret_utf16,
             punct_undo: self.punct_undo,
         }
+    }
+
+    pub(crate) fn adopt(&mut self, next: PhraseState) {
+        self.text = next.text;
+        self.caret_utf16 = next.caret_utf16;
+        self.punct_undo = next.punct_undo;
     }
 }
 
@@ -80,6 +92,10 @@ pub struct Mods {
 impl Mods {
     pub fn new() -> Self {
         Self { held: Vec::new() }
+    }
+
+    pub fn down(&self, key: &str) -> bool {
+        self.held.iter().any(|held| held == key)
     }
 
     fn toggle(&mut self, key: &str) -> Result<Option<String>, String> {
@@ -191,6 +207,10 @@ impl Pointer {
         inject::button(button, down)?;
         self.held[index] = down;
         Ok(())
+    }
+
+    pub fn holding(&self, button: &str) -> bool {
+        held_index(button).is_ok_and(|index| self.held[index])
     }
 
     fn mark_up(&mut self, button: &str) {

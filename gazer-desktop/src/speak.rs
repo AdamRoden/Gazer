@@ -7,13 +7,12 @@ use gazer_harper::LintConfig;
 use crate::harper::HarperHost;
 use crate::phrase::{
     apply_chip, apply_live_key, char_index_at_utf16, punct_mark_holds, replace_utf16,
-    utf16_index_at_char, LiveKey, PhraseState,
+    utf16_index_at_char, LiveKey,
 };
 use crate::settings::{self, SpeakFile, SpeakLoad};
 
 pub struct SpeakPane {
-    phrase: String,
-    caret_utf16: i32,
+    phrase: crate::actions::Phrase,
     pending_char_cursor: Option<usize>,
     harper: HarperHost,
     settings: SpeakSettings,
@@ -22,8 +21,6 @@ pub struct SpeakPane {
     settings_status: String,
     speak_draft: settings::SpeakDraft,
     speak_notice: String,
-    /// Next Backspace restores the space a pulled punctuation mark replaced.
-    punct_undo: bool,
 }
 
 impl SpeakPane {
@@ -33,8 +30,7 @@ impl SpeakPane {
             crate::harper::lint_job_config(&load.settings.dialect, &load.settings.dictionary);
         let settings_status = settings_line(&load);
         Self {
-            phrase: String::new(),
-            caret_utf16: 0,
+            phrase: crate::actions::Phrase::new(),
             pending_char_cursor: None,
             harper: HarperHost::spawn(),
             speak_draft: settings::SpeakDraft::from_settings(&load.settings),
@@ -42,8 +38,11 @@ impl SpeakPane {
             lint_config,
             speak_notice: String::new(),
             settings_status,
-            punct_undo: false,
         }
+    }
+
+    pub fn phrase_mut(&mut self) -> &mut crate::actions::Phrase {
+        &mut self.phrase
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui) {
@@ -62,19 +61,19 @@ impl SpeakPane {
             state.store(ui.ctx(), id);
         }
 
-        let output = egui::TextEdit::multiline(&mut self.phrase)
+        let output = egui::TextEdit::multiline(&mut self.phrase.text)
             .id(id)
             .desired_rows(6)
             .desired_width(f32::INFINITY)
             .hint_text("Type a phrase")
             .show(ui);
         if let Some(range) = output.cursor_range {
-            self.caret_utf16 = utf16_index_at_char(&self.phrase, range.primary.index.0);
+            self.phrase.caret_utf16 = utf16_index_at_char(&self.phrase.text, range.primary.index.0);
         } else if output.response.changed() {
-            self.caret_utf16 = utf16_index_at_char(&self.phrase, self.phrase.chars().count());
+            self.phrase.caret_utf16 = utf16_index_at_char(&self.phrase.text, self.phrase.text.chars().count());
         }
-        if self.punct_undo && !punct_mark_holds(&self.phrase, self.caret_utf16) {
-            self.punct_undo = false;
+        if self.phrase.punct_undo && !punct_mark_holds(&self.phrase.text, self.phrase.caret_utf16) {
+            self.phrase.punct_undo = false;
         }
 
         let now = ui.input(|input| input.time);
@@ -94,9 +93,9 @@ impl SpeakPane {
             }
             for chip in chips {
                 if ui.button(&chip).clicked() {
-                    let (next, caret) = apply_chip(&self.phrase, self.caret_utf16, &chip);
+                    let (next, caret) = apply_chip(&self.phrase.text, self.phrase.caret_utf16, &chip);
                     self.write_phrase(next, caret);
-                    gazer_predict::note_line(&self.phrase);
+                    gazer_predict::note_line(&self.phrase.text);
                     ui.memory_mut(|mem| mem.request_focus(id));
                 }
             }
@@ -111,7 +110,7 @@ impl SpeakPane {
         } else {
             let lints = self.shown_lints();
             if lints.is_empty() {
-                if self.harper.checking(&self.phrase) {
+                if self.harper.checking(&self.phrase.text) {
                     ui.label("Checking…");
                 } else {
                     ui.label("No lints");
@@ -129,7 +128,7 @@ impl SpeakPane {
                     };
                     if ui.button(caption).clicked() {
                         let (next, caret) = replace_utf16(
-                            &self.phrase,
+                            &self.phrase.text,
                             i32::try_from(edit.start_utf16).unwrap_or(i32::MAX),
                             i32::try_from(edit.end_utf16).unwrap_or(i32::MAX),
                             &edit.replacement,
@@ -169,8 +168,8 @@ impl SpeakPane {
 
     fn write_phrase(&mut self, text: String, caret: i32) {
         self.pending_char_cursor = Some(char_index_at_utf16(&text, caret));
-        self.phrase = text;
-        self.caret_utf16 = caret;
+        self.phrase.text = text;
+        self.phrase.caret_utf16 = caret;
     }
 
     /// Hand a lone character or an unmodified Backspace to [`apply_live_key`].
@@ -191,11 +190,7 @@ impl SpeakPane {
         }
         let snapshot = ui.input(|input| input.events.clone());
         let mut drop_at = vec![false; snapshot.len()];
-        let mut phrase = PhraseState {
-            text: self.phrase.clone(),
-            caret_utf16: self.caret_utf16,
-            punct_undo: self.punct_undo,
-        };
+        let mut phrase = self.phrase.snapshot();
         for (index, event) in snapshot.iter().enumerate() {
             let key = match event {
                 egui::Event::Text(chunk) => {
@@ -222,7 +217,7 @@ impl SpeakPane {
             return;
         }
         self.write_phrase(phrase.text, phrase.caret_utf16);
-        self.punct_undo = phrase.punct_undo;
+        self.phrase.punct_undo = phrase.punct_undo;
         ui.input_mut(|input| {
             let mut index = 0;
             input.events.retain(|_| {
@@ -239,8 +234,8 @@ impl SpeakPane {
             self.harper.spelling("", &self.lint_config);
             return Vec::new();
         }
-        let words = gazer_predict::suggest(&self.phrase, self.caret_utf16, LIMIT);
-        let prefix = gazer_predict::open_prefix(&self.phrase, self.caret_utf16);
+        let words = gazer_predict::suggest(&self.phrase.text, self.phrase.caret_utf16, LIMIT);
+        let prefix = gazer_predict::open_prefix(&self.phrase.text, self.phrase.caret_utf16);
         if prefix.is_empty() || words.len() >= gazer_predict::SPELL_BELOW {
             self.harper.spelling("", &self.lint_config);
             return words;
@@ -251,7 +246,7 @@ impl SpeakPane {
 
     fn sync_harper(&mut self, now: f64) {
         let phrase = if self.settings.harper_enabled {
-            self.phrase.as_str()
+            self.phrase.text.as_str()
         } else {
             ""
         };
@@ -262,7 +257,7 @@ impl SpeakPane {
     fn shown_lints(&self) -> Vec<gazer_harper::Lint> {
         let filter = self.settings.lint_filter();
         self.harper
-            .lints(&self.phrase, self.caret_utf16)
+            .lints(&self.phrase.text, self.phrase.caret_utf16)
             .into_iter()
             .filter(|lint| gazer_core::harper_group_enabled(lint.group, &filter))
             .collect()

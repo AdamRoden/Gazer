@@ -4,6 +4,7 @@
 //! directly, with no cxx bridge.
 
 mod actions;
+mod assist;
 mod dll;
 mod board;
 mod editor;
@@ -16,6 +17,7 @@ mod inject;
 mod overlay;
 mod pages;
 mod phrase;
+mod session;
 mod settings;
 mod speak;
 mod vigem;
@@ -124,7 +126,10 @@ impl eframe::App for SpeakApp {
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.board.ui(ui));
+            .show(ui, |ui| {
+                let phrase = self.speak.phrase_mut();
+                self.board.ui(ui, phrase);
+            });
         let mut visible = Vec::new();
         if let Some(tools) = tools {
             visible.push(tools.response.rect.expand(8.0));

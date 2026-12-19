@@ -1,0 +1,356 @@
+//! Live assist flags and the settings keys the boards edit.
+//!
+//! A change splices that key into the existing file. Other lines stay as they were.
+//! A missing file is left missing.
+
+use serde_json::{json, Value};
+
+use crate::settings;
+
+struct Assist {
+    look_to_scroll: bool,
+    magnifier: bool,
+    mag_pick: bool,
+    reticle: bool,
+    combo_mouse: bool,
+    gaze_follow: bool,
+    dwell_suspend: bool,
+}
+
+struct Frame {
+    shift: bool,
+    win: bool,
+    left: bool,
+    middle: bool,
+    right: bool,
+}
+
+#[derive(PartialEq)]
+struct Pack {
+    sequence: &'static [i32],
+    rapid: &'static [i32],
+    mouse: i32,
+    mag: i32,
+    blink: i32,
+}
+
+const SLOW: Pack = Pack { sequence: &[1200, 1000, 800, 600, 400], rapid: &[800, 700, 600, 500, 400, 200], mouse: 1200, mag: 800, blink: 250 };
+const NORMAL: Pack = Pack { sequence: &[800, 700, 600, 500, 400, 200], rapid: &[400, 600, 400, 300, 200, 100], mouse: 800, mag: 600, blink: 200 };
+const FAST: Pack = Pack { sequence: &[400, 600, 400, 250, 150, 50], rapid: &[100, 600, 400, 250, 150, 50], mouse: 400, mag: 300, blink: 150 };
+
+pub struct Session {
+    assist: Assist,
+    frame: Frame,
+    doc: Value,
+    raw: String,
+}
+
+impl Session {
+    pub fn load() -> Self {
+        let raw = settings::settings_file()
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .unwrap_or_default();
+        let doc = serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+        Self {
+            assist: Assist {
+                look_to_scroll: false,
+                magnifier: false,
+                mag_pick: false,
+                reticle: false,
+                combo_mouse: false,
+                gaze_follow: false,
+                dwell_suspend: false,
+            },
+            frame: Frame { shift: false, win: false, left: false, middle: false, right: false },
+            doc,
+            raw,
+        }
+    }
+
+    pub fn set_frame(&mut self, shift: bool, win: bool, left: bool, middle: bool, right: bool) {
+        self.frame = Frame { shift, win, left, middle, right };
+    }
+
+    pub fn prop(&self, key: &str) -> bool {
+        match key {
+            "hover_custom" | "settings.hover.custom.toggle" => self.bool("hoverCustom"),
+            "flash_custom" | "settings.flash.custom.toggle" => self.bool("flashCustom"),
+            "settings.dwell.slow" => self.preset() == Some(&SLOW),
+            "settings.dwell.normal" => self.preset() == Some(&NORMAL),
+            "settings.dwell.fast" => self.preset() == Some(&FAST),
+            "settings.dwell.custom" => self.preset().is_none() && self.doc.get("dwellSequence").is_some(),
+            "mod.shift" => self.frame.shift,
+            "mod.win" => self.frame.win,
+            "mouse.leftHold" => self.frame.left,
+            "mouse.middleHold" => self.frame.middle,
+            "mouse.rightHold" => self.frame.right,
+            "lookToScroll" => self.assist.look_to_scroll,
+            "magnifier" => self.assist.magnifier,
+            "mouseMoveMagPick" => self.assist.mag_pick,
+            "gazeReticle" => self.assist.reticle,
+            "comboMouse" => self.assist.combo_mouse,
+            "gazeMouseFollow" => self.assist.gaze_follow,
+            "dwellSuspend" => self.assist.dwell_suspend,
+            _ => false,
+        }
+    }
+
+    pub fn follows_gaze(&self) -> bool {
+        self.assist.gaze_follow || self.assist.combo_mouse
+    }
+
+    pub fn show_reticle(&self) -> bool {
+        self.assist.reticle
+    }
+
+    pub fn show_magnifier(&self) -> bool {
+        self.assist.magnifier || self.assist.mag_pick
+    }
+
+    pub fn look_to_scroll(&self) -> bool {
+        self.assist.look_to_scroll
+    }
+
+    pub fn dwell_suspended(&self) -> bool {
+        self.assist.dwell_suspend
+    }
+
+    pub fn dwell_steps(&self) -> Vec<i32> {
+        ints(self.doc.get("dwellSequence")).unwrap_or_else(|| NORMAL.sequence.to_vec())
+    }
+
+    pub fn scan_ms(&self) -> i32 {
+        self.doc.get("scanGraceMs").and_then(Value::as_i64).unwrap_or(100) as i32
+    }
+
+    pub fn label(&self, key: &str) -> String {
+        match self.doc.get(key) {
+            Some(Value::Bool(on)) => if *on { "On" } else { "Off" }.to_string(),
+            Some(Value::Number(number)) => number.to_string(),
+            Some(Value::String(text)) => text.clone(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| item.as_i64().map(|n| n.to_string()).or_else(|| item.as_str().map(str::to_string)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => "—".to_string(),
+        }
+    }
+
+    pub fn toggle(&mut self, key: &str) -> String {
+        let flag = match key {
+            "lookToScroll" => &mut self.assist.look_to_scroll,
+            "magnifier" => &mut self.assist.magnifier,
+            "mouseMoveMagPick" => &mut self.assist.mag_pick,
+            "gazeReticle" => &mut self.assist.reticle,
+            "comboMouse" => &mut self.assist.combo_mouse,
+            "gazeMouseFollow" => &mut self.assist.gaze_follow,
+            "dwellSuspend" => &mut self.assist.dwell_suspend,
+            _ => return key.to_string(),
+        };
+        *flag = !*flag;
+        format!("{key} {}", if *flag { "on" } else { "off" })
+    }
+
+    pub fn setting(&mut self, command: &str) -> Result<String, String> {
+        if command.starts_with("settings.edit.") {
+            return Ok("That editor stays on the Qt settings form".to_string());
+        }
+        if let Some(name) = command.strip_prefix("settings.dwell.") {
+            return self.dwell_preset_command(name);
+        }
+        if command == "settings.hover.custom.toggle" {
+            return self.flip_bool("hoverCustom");
+        }
+        if command == "settings.flash.custom.toggle" {
+            return self.flip_bool("flashCustom");
+        }
+        if let Some(rest) = command.strip_prefix("settings.nudge.") {
+            return self.nudge(rest);
+        }
+        Ok(command.to_string())
+    }
+
+    fn bool(&self, key: &str) -> bool {
+        self.doc.get(key).and_then(Value::as_bool).unwrap_or(false)
+    }
+
+    fn preset(&self) -> Option<&'static Pack> {
+        let sequence = self.dwell_steps();
+        [&SLOW, &NORMAL, &FAST].into_iter().find(|pack| pack.sequence == sequence)
+    }
+
+    fn dwell_preset_command(&mut self, name: &str) -> Result<String, String> {
+        let pack = match name {
+            "slow" => SLOW,
+            "normal" => NORMAL,
+            "fast" => FAST,
+            "custom" | "custom.save" | "custom.restore" => {
+                return Ok("Custom timing stays on the Qt form".to_string());
+            }
+            _ => return Ok(name.to_string()),
+        };
+        self.put_all(&[
+            ("dwellSequence", json!(pack.sequence)),
+            ("rapidDwellSequence", json!(pack.rapid)),
+            ("mouseMoveDwellMs", json!(pack.mouse)),
+            ("magPickDwellMs", json!(pack.mag)),
+            ("blinkGraceMs", json!(pack.blink)),
+        ])?;
+        Ok(format!("Dwell: {name}"))
+    }
+
+    fn flip_bool(&mut self, key: &str) -> Result<String, String> {
+        let next = !self.bool(key);
+        self.put(key, json!(next))?;
+        Ok(format!("{key} {}", if next { "on" } else { "off" }))
+    }
+
+    fn nudge(&mut self, rest: &str) -> Result<String, String> {
+        let (key, dir) = if let Some(key) = rest.strip_suffix(".inc") {
+            (key, 1.0)
+        } else if let Some(key) = rest.strip_suffix(".dec") {
+            (key, -1.0)
+        } else {
+            return Ok(rest.to_string());
+        };
+        let step = if key.ends_with("Ms") { 20.0 } else { 1.0 };
+        let next = self.doc.get(key).and_then(Value::as_f64).unwrap_or(0.0) + dir * step;
+        let value = if key.ends_with("Ms") || next.fract() == 0.0 { json!(next as i64) } else { json!(next) };
+        self.put(key, value)?;
+        Ok(format!("{key} {}", self.label(key)))
+    }
+
+    fn put(&mut self, key: &str, value: Value) -> Result<(), String> {
+        self.put_all(&[(key, value)])
+    }
+
+    fn put_all(&mut self, pairs: &[(&str, Value)]) -> Result<(), String> {
+        for (key, value) in pairs {
+            self.doc[*key] = value.clone();
+            self.raw = splice(&self.raw, key, value);
+        }
+        let Some(path) = settings::settings_file() else {
+            return Err("AppData is not set".to_string());
+        };
+        if !path.is_file() {
+            return Err("No settings.json yet. The Qt app creates that file.".to_string());
+        }
+        std::fs::write(path, &self.raw).map_err(|err| err.to_string())
+    }
+}
+
+fn ints(value: Option<&Value>) -> Option<Vec<i32>> {
+    Some(value?.as_array()?.iter().filter_map(|item| item.as_i64().map(|n| n as i32)).collect())
+}
+
+fn splice(document: &str, key: &str, value: &Value) -> String {
+    let rendered = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
+    let needle = format!("\"{key}\"");
+    if let Some(at) = document.find(&needle) {
+        let colon = skip_ws(document, at + needle.len());
+        if document.as_bytes().get(colon) == Some(&b':') {
+            let value_at = skip_ws(document, colon + 1);
+            let end = json_value_end(document, value_at);
+            return format!("{}{rendered}{}", &document[..value_at], &document[end..]);
+        }
+    }
+    let Some(end) = document.rfind('}') else {
+        return format!("{{\"{key}\": {rendered}}}");
+    };
+    let head = document[..end].trim_end();
+    let comma = head.chars().rev().find(|ch| !ch.is_whitespace()).is_some_and(|ch| ch != '{');
+    format!(
+        "{head}{} \"{key}\": {rendered}\n{}",
+        if comma { "," } else { "" },
+        &document[end..]
+    )
+}
+
+fn skip_ws(text: &str, mut index: usize) -> usize {
+    let bytes = text.as_bytes();
+    while index < bytes.len() && matches!(bytes[index], b' ' | b'\n' | b'\r' | b'\t') {
+        index += 1;
+    }
+    index
+}
+
+fn json_value_end(text: &str, start: usize) -> usize {
+    let bytes = text.as_bytes();
+    if start >= bytes.len() {
+        return start;
+    }
+    match bytes[start] {
+        b'"' => string_end(bytes, start),
+        b'{' | b'[' => nested_end(bytes, start),
+        _ => {
+            let mut index = start;
+            while index < bytes.len() && !matches!(bytes[index], b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t') {
+                index += 1;
+            }
+            index
+        }
+    }
+}
+
+fn string_end(bytes: &[u8], start: usize) -> usize {
+    let mut index = start + 1;
+    while index < bytes.len() {
+        if bytes[index] == b'\\' {
+            index += 2;
+            continue;
+        }
+        if bytes[index] == b'"' {
+            return index + 1;
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+fn nested_end(bytes: &[u8], start: usize) -> usize {
+    let mut depth = 0;
+    let mut in_string = false;
+    let mut index = start;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if in_string {
+            if byte == b'\\' {
+                index += 2;
+                continue;
+            }
+            if byte == b'"' {
+                in_string = false;
+            }
+            index += 1;
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return index + 1;
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_splice_changes_one_key_and_leaves_the_other_line() {
+        let raw = "{\n  \"scanGraceMs\": 100,\n  \"dwellMs\": 800\n}\n";
+        let next = splice(raw, "scanGraceMs", &json!(120));
+        assert!(next.contains("\"scanGraceMs\": 120"));
+        assert!(next.contains("\"dwellMs\": 800"));
+        assert!(!next.contains("\"scanGraceMs\": 100"));
+    }
+}

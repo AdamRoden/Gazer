@@ -14,7 +14,8 @@ mod types;
 mod write;
 
 pub use geom::{
-    hit_board, hit_gaze, layout_page, BoardEffect, BoardRect, BoardScreen, BoardTarget, TypedText,
+    hit_board, hit_gaze, layout_page, layout_with, BoardEffect, BoardRect, BoardScreen, BoardTarget,
+    TypedText,
 };
 pub use load::{load_page_file, load_page_xml};
 pub use types::*;

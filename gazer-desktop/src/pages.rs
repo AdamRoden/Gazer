@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 
 use gazer_core::page::{
-    layout_page, load_page_file, BoardEffect, BoardScreen, BoardTarget, PageCell, PageDocument,
+    load_page_file, BoardEffect, BoardScreen, BoardTarget, PageCell, PageDocument,
     PageGrid,
 };
 
@@ -50,14 +50,20 @@ impl PageStack {
         format!("{layers} · {names}")
     }
 
-    pub fn targets(&mut self, screen: BoardScreen, phrase: &str) -> Vec<BoardTarget> {
+    pub fn targets(
+        &mut self,
+        screen: BoardScreen,
+        phrase: &str,
+        props: &dyn Fn(&str) -> bool,
+    ) -> Vec<BoardTarget> {
+        use gazer_core::page::layout_with;
         self.stamp_phrase(phrase);
         let Some(root) = &self.root else {
             return Vec::new();
         };
-        let mut all = layout_page(&root.doc, screen, &root.shown);
+        let mut all = layout_with(&root.doc, screen, &root.shown, props);
         for page in &self.open {
-            all.extend(layout_page(&page.doc, screen, &page.shown));
+            all.extend(layout_with(&page.doc, screen, &page.shown, props));
         }
         all
     }
@@ -251,7 +257,7 @@ mod tests {
     fn the_keyboard_opens_in_front_and_close_all_removes_it() {
         let mut stack = PageStack::load_main();
         stack.open_page("qwerty_main").unwrap();
-        let targets = stack.targets(screen(), "");
+        let targets = stack.targets(screen(), "", &|_| false);
         assert!(targets.iter().any(|target| {
             target.page_id == "qwerty_main"
                 && target.effects.iter().any(|effect| {
@@ -259,19 +265,19 @@ mod tests {
                 })
         }));
         stack.effect(&BoardEffect::CloseAll, "main").unwrap();
-        assert!(stack.targets(screen(), "").iter().all(|target| target.page_id != "qwerty_main"));
+        assert!(stack.targets(screen(), "", &|_| false).iter().all(|target| target.page_id != "qwerty_main"));
     }
 
     #[test]
     fn settings_hosts_dwell_then_speak() {
         let mut stack = PageStack::load_main();
         stack.open_page("main_settings_host").unwrap();
-        let dwell = stack.targets(screen(), "");
+        let dwell = stack.targets(screen(), "", &|_| false);
         assert!(dwell.iter().any(|target| target.label == "Dwell"));
         stack
             .effect(&BoardEffect::Host("main_settings_speak".into()), "main_settings_host")
             .unwrap();
-        let speak = stack.targets(screen(), "");
+        let speak = stack.targets(screen(), "", &|_| false);
         assert!(speak.iter().any(|target| target.label == "Speech"));
         assert!(speak.iter().all(|target| target.label != "Presets"));
     }

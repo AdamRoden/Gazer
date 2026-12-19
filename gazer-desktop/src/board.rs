@@ -12,6 +12,7 @@ use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
 use crate::actions::{self, Mods, Phrase, Pointer};
+use crate::session::Session;
 use crate::head::Drive;
 use crate::gaze::{self, Tracker};
 use crate::icons::Icons;
@@ -28,10 +29,10 @@ pub struct BoardView {
     painted: Vec<egui::Rect>,
     profile: MappingProfile,
     icons: Icons,
-    phrase: Phrase,
     pointer: Pointer,
     mods: Mods,
     head: Drive,
+    session: Session,
 }
 
 impl BoardView {
@@ -44,14 +45,14 @@ impl BoardView {
             painted: Vec::new(),
             profile: shipped_profile(),
             icons: Icons::new(),
-            phrase: Phrase::new(),
             pointer: Pointer::default(),
             mods: Mods::new(),
             head: Drive::load(),
+            session: Session::load(),
         }
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, phrase: &mut Phrase) {
         let viewport = ui.ctx().content_rect();
         let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
         let screen = BoardScreen {
@@ -64,18 +65,31 @@ impl BoardView {
                 .push(paint_status(&painter, response.rect.left_top(), error));
             return;
         }
-        let phrase = self.phrase.text.clone();
-        let targets = self.stack.targets(screen, &phrase);
+        let phrase_text = phrase.text.clone();
+        self.session.set_frame(
+            phrase.shift,
+            self.mods.down("LWin"),
+            self.pointer.holding("left"),
+            self.pointer.holding("middle"),
+            self.pointer.holding("right"),
+        );
+        let session = &self.session;
+        let targets = self.stack.targets(screen, &phrase_text, &|key| session.prop(key));
+        self.drive_assist();
         let now = ui.input(|input| input.time);
         self.head.tick(&self.tracker, &self.profile, now);
         crate::guard::beat();
-        let aimed = gaze_aim(&self.tracker, &response, viewport, &targets, self.head.gaze_offset());
+        let aimed = if self.session.dwell_suspended() {
+            None
+        } else {
+            gaze_aim(&self.tracker, &response, viewport, &targets, self.head.gaze_offset(), &self.session)
+        };
         let tick = self.gaze.poll(aimed.as_ref(), now);
         if matches!(tick, GazeTick::Fire) {
             if let Some(hit) = aimed.as_ref().and_then(|aimed| {
                 targets.iter().find(|target| aim_key(target) == aimed.id)
             }) {
-                if self.activate(hit) {
+                if self.activate(hit, phrase) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -88,12 +102,20 @@ impl BoardView {
         self.painted.clear();
         for target in &targets {
             self.painted.push(chip_rect(viewport.min, target));
+            let mut label = if target.setting_key.is_empty() {
+                target.label.clone()
+            } else {
+                self.session.label(&target.setting_key)
+            };
+            if !target.bind.is_empty() && self.session.prop(&target.bind) {
+                label = format!("● {label}");
+            }
             paint_target(
                 &painter,
                 viewport.min,
                 target,
                 fill_for(&gaze_id, &aim_key(target), tick),
-                &target.label,
+                &label,
             );
             if !target.icon.is_empty() {
                 let chip = chip_rect(viewport.min, target);
@@ -116,6 +138,7 @@ impl BoardView {
             ),
         );
         self.painted.push(status);
+        self.paint_assist(ui, &painter, viewport);
         if response.clicked() {
             let Some(pointer) = response.interact_pointer_pos() else {
                 return;
@@ -125,7 +148,7 @@ impl BoardView {
             let Some(hit) = hit_board(&targets, x, y) else {
                 return;
             };
-            if self.activate(hit) {
+            if self.activate(hit, phrase) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -135,14 +158,14 @@ impl BoardView {
         &self.painted
     }
 
-    fn activate(&mut self, hit: &BoardTarget) -> bool {
+    fn activate(&mut self, hit: &BoardTarget, phrase: &mut Phrase) -> bool {
         use gazer_core::page::BoardEffect;
         let mut notes = Vec::new();
         let mut quit = false;
         for effect in &hit.effects {
             let ran = match effect {
                 BoardEffect::Speak => {
-                    actions::speak(&self.phrase.text);
+                    actions::speak(&phrase.text);
                     notes.push("Speaking".to_string());
                     continue;
                 }
@@ -190,7 +213,18 @@ impl BoardView {
                 | BoardEffect::KeyEdge { .. }
                 | BoardEffect::Mod(_)
                 | BoardEffect::Say(_) => {
-                    actions::apply(&mut self.phrase, &mut self.pointer, &mut self.mods, effect)
+                    actions::apply(phrase, &mut self.pointer, &mut self.mods, effect)
+                }
+                BoardEffect::Setting(command) => {
+                    match self.session.setting(command) {
+                        Ok(note) => notes.push(note),
+                        Err(error) => notes.push(error),
+                    }
+                    continue;
+                }
+                BoardEffect::ToggleAssist(key) => {
+                    notes.push(self.session.toggle(key));
+                    continue;
                 }
             };
             match ran {
@@ -205,6 +239,49 @@ impl BoardView {
             format!("{} · {}", hit.label, notes.join(" · "))
         };
         quit
+    }
+
+    fn drive_assist(&mut self) {
+        if self.session.follows_gaze() {
+            if let Some((x, y)) = self.aim_pixels() {
+                let _ = inject::move_to(x, y);
+            }
+        }
+        if self.session.look_to_scroll() {
+            if let Some((nx, ny)) = self.tracker.normalized() {
+                let vertical = ((ny - 0.5) * 6.0).round() as i32;
+                let horizontal = ((nx - 0.5) * 6.0).round() as i32;
+                if vertical != 0 {
+                    let _ = inject::wheel(vertical, false);
+                }
+                if horizontal != 0 {
+                    let _ = inject::wheel(horizontal, true);
+                }
+            }
+        }
+    }
+
+    fn paint_assist(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, viewport: egui::Rect) {
+        if self.session.show_reticle() {
+            if let Some((nx, ny)) = self.tracker.normalized() {
+                let (x, y) = gaze::viewport_point(nx, ny, f64::from(viewport.width()), f64::from(viewport.height()));
+                let (dx, dy) = self.head.gaze_offset();
+                let center = viewport.min + egui::vec2((x + dx) as f32, (y + dy) as f32);
+                painter.circle_stroke(center, 14.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(80, 180, 255)));
+                self.painted.push(egui::Rect::from_center_size(center, egui::vec2(36.0, 36.0)));
+            }
+        }
+        if self.session.show_magnifier() {
+            if let Some((x, y)) = self.aim_pixels() {
+                if let Some(pixels) = crate::assist::capture(x - 40, y - 40, 80, 80) {
+                    let image = egui::ColorImage::from_rgba_unmultiplied([80, 80], &pixels);
+                    let texture = ui.ctx().load_texture("gazer-mag", image, egui::TextureOptions::LINEAR);
+                    let rect = egui::Rect::from_min_size(viewport.min + egui::vec2(24.0, 80.0), egui::vec2(160.0, 160.0));
+                    painter.image(texture.id(), rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                    self.painted.push(rect);
+                }
+            }
+        }
     }
 
     fn aim_pixels(&self) -> Option<(i32, i32)> {
@@ -229,26 +306,22 @@ fn shipped_profile() -> MappingProfile {
     })
 }
 
-/// Factory timing from `AppSettings` when the page left dwell unset.
-const DEFAULT_SCAN_MS: i32 = 100;
-const DEFAULT_ACTIVATION: [i32; 6] = [800, 700, 600, 500, 400, 200];
-
 struct Aimed {
     id: String,
     scan_ms: i32,
-    step_ms: i32,
+    steps: Vec<i32>,
 }
 
 impl Aimed {
-    fn from_target(target: &BoardTarget) -> Self {
-        let steps = match target.activation.as_deref() {
-            Some(steps) if !steps.is_empty() => steps,
-            _ => &DEFAULT_ACTIVATION,
-        };
+    fn from_target(target: &BoardTarget, session: &Session) -> Self {
         Self {
             id: aim_key(target),
-            scan_ms: target.scan_ms.unwrap_or(DEFAULT_SCAN_MS).max(0),
-            step_ms: steps[0].max(0),
+            scan_ms: target.scan_ms.unwrap_or_else(|| session.scan_ms()).max(0),
+            steps: target
+                .activation
+                .clone()
+                .filter(|steps| !steps.is_empty())
+                .unwrap_or_else(|| session.dwell_steps()),
         }
     }
 }
@@ -261,43 +334,55 @@ enum GazeTick {
     Fire,
 }
 
-#[derive(Default)]
+impl Default for GazeClock {
+    fn default() -> Self {
+        Self { id: String::new(), started: 0.0, step: 0, scanning: true }
+    }
+}
+
 struct GazeClock {
     id: String,
     started: f64,
-    fired: bool,
+    step: usize,
+    scanning: bool,
 }
 
 impl GazeClock {
     fn poll(&mut self, aimed: Option<&Aimed>, now: f64) -> GazeTick {
         let Some(aimed) = aimed else {
             self.id.clear();
-            self.fired = false;
+            self.step = 0;
+            self.scanning = true;
             return GazeTick::Idle;
         };
         if self.id != aimed.id {
             self.id.clone_from(&aimed.id);
             self.started = now;
-            self.fired = false;
+            self.step = 0;
+            self.scanning = true;
         }
-        if self.fired {
-            return GazeTick::Progress(1.0);
+        let mut elapsed = (now - self.started) * 1000.0;
+        if self.scanning {
+            if elapsed < f64::from(aimed.scan_ms.max(0)) {
+                return GazeTick::Waiting;
+            }
+            self.scanning = false;
+            self.started = now;
+            elapsed = 0.0;
         }
-        let elapsed = (now - self.started) * 1000.0;
-        let scan = f64::from(aimed.scan_ms);
-        let step = f64::from(aimed.step_ms);
-        if elapsed < scan {
-            return GazeTick::Waiting;
-        }
-        if step <= 0.0 || elapsed >= scan + step {
-            self.fired = true;
+        let step_ms = f64::from(aimed.steps.get(self.step).copied().unwrap_or(0).max(0));
+        if step_ms <= 0.0 || elapsed >= step_ms {
+            if self.step + 1 < aimed.steps.len() {
+                self.step += 1;
+            }
+            self.started = now;
             return GazeTick::Fire;
         }
-        GazeTick::Progress(((elapsed - scan) / step) as f32)
+        GazeTick::Progress((elapsed / step_ms) as f32)
     }
 
     fn wants_frame(&self) -> bool {
-        !self.id.is_empty() && !self.fired
+        !self.id.is_empty()
     }
 }
 
@@ -322,6 +407,7 @@ fn gaze_aim(
     viewport: egui::Rect,
     targets: &[BoardTarget],
     gaze_offset: (f64, f64),
+    session: &Session,
 ) -> Option<Aimed> {
     let (x, y) = if tracker.using_eyes() {
         let (nx, ny) = tracker.normalized()?;
@@ -339,7 +425,7 @@ fn gaze_aim(
             f64::from(pointer.y - viewport.min.y),
         )
     };
-    hit_gaze(targets, x, y).map(Aimed::from_target)
+    hit_gaze(targets, x, y).map(|target| Aimed::from_target(target, session))
 }
 
 fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Rect {
@@ -421,5 +507,20 @@ fn parse_color(token: &str) -> Option<egui::Color32> {
             (value >> 24) as u8,
         )),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_second_dwell_step_is_shorter() {
+        let mut clock = GazeClock::default();
+        let aimed = Aimed { id: "a".to_string(), scan_ms: 0, steps: vec![800, 200] };
+        clock.poll(Some(&aimed), 0.0);
+        assert!(matches!(clock.poll(Some(&aimed), 0.8), GazeTick::Fire));
+        assert!(matches!(clock.poll(Some(&aimed), 0.8), GazeTick::Progress(_)));
+        assert!(matches!(clock.poll(Some(&aimed), 1.05), GazeTick::Fire));
     }
 }

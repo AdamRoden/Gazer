@@ -56,6 +56,10 @@ pub struct BoardTarget {
     /// Actions in authored order.
     pub effects: Vec<BoardEffect>,
     pub icon: String,
+    /// `bind` key. The window lights the chip when that prop is true.
+    pub bind: String,
+    /// `settingKey`. The window replaces the label with the live value.
+    pub setting_key: String,
 }
 
 /// One thing a dwell or click does, in authored order.
@@ -96,6 +100,10 @@ pub enum BoardEffect {
     CycleScroll,
     /// Toggle one modifier key. An empty name releases every held modifier.
     Mod(String),
+    /// A `settings.*` command. The window reads and patches `settings.json`.
+    Setting(String),
+    /// An assist toggle. The name is the `bind` key.
+    ToggleAssist(String),
     /// A mapping-profile command. An empty profile step is reported by name.
     Inject(String),
 }
@@ -280,6 +288,8 @@ fn target_from_leaf(
         page_id: page.id.clone(),
         effects,
         icon: leaf.icon.clone(),
+        bind: leaf.active_state.clone(),
+        setting_key: leaf.setting_key.clone(),
     }
 }
 
@@ -415,6 +425,14 @@ fn command_effect(page_id: &str, name: &str) -> BoardEffect {
         "leftWin" => BoardEffect::Mod("LWin".to_string()),
         "rightWin" => BoardEffect::Mod("RWin".to_string()),
         "releaseModifiers" => BoardEffect::Mod(String::new()),
+        "toggleLookToScroll" => BoardEffect::ToggleAssist("lookToScroll".to_string()),
+        "toggleMagnifier" => BoardEffect::ToggleAssist("magnifier".to_string()),
+        "toggleGazeReticle" => BoardEffect::ToggleAssist("gazeReticle".to_string()),
+        "toggleComboMouse" => BoardEffect::ToggleAssist("comboMouse".to_string()),
+        "toggleGazeMouseFollow" => BoardEffect::ToggleAssist("gazeMouseFollow".to_string()),
+        "toggleMouseMoveMagPick" => BoardEffect::ToggleAssist("mouseMoveMagPick".to_string()),
+        "toggleDwellSuspend" => BoardEffect::ToggleAssist("dwellSuspend".to_string()),
+        name if name.starts_with("settings.") => BoardEffect::Setting(name.to_string()),
         "cycleMouseMoveAmount" => BoardEffect::CycleMove,
         "cycleMouseScrollAmount" => BoardEffect::CycleScroll,
         "mouseScrollUp" => BoardEffect::Wheel { vertical: 1, horizontal: 0 },
@@ -851,7 +869,7 @@ mod tests {
         );
         assert_eq!(
             by_id(&mouse, "lts").effects,
-            vec![BoardEffect::Inject("toggleLookToScroll".into())]
+            vec![BoardEffect::ToggleAssist("lookToScroll".into())]
         );
         assert!(mouse.iter().any(|target| {
             target.effects.iter().any(|effect| {
