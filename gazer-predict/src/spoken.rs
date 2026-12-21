@@ -6,7 +6,7 @@
 use std::sync::{Mutex, OnceLock};
 
 use crate::phrase::PhraseBank;
-use crate::tokenize::query_at;
+use crate::tokenize::{normalize_word, prefix_matches, query_at};
 
 const STARTERS: &str = include_str!("../../resources/predict/starter-sentences.txt");
 const SPOKEN: &str = include_str!("../data/spoken.txt");
@@ -38,16 +38,55 @@ pub fn open_prefix(text: &str, caret: i32) -> String {
     query_at(text, caret).prefix
 }
 
-/// Word chips first. Spelling is appended only when there are fewer than [`SPELL_BELOW`]
-/// of them, skipping duplicates, and the list stops at `limit`.
-pub fn merge_spelling(mut words: Vec<String>, spelling: &[String], limit: usize) -> Vec<String> {
+/// Phrase hits stay in front. Completions fill up to `limit`. Corrections are added
+/// only while the row is shorter than [`SPELL_BELOW`].
+pub fn merge_fills(
+    mut words: Vec<String>,
+    completions: &[String],
+    corrections: &[String],
+    limit: usize,
+) -> Vec<String> {
     if limit < words.len() {
         words.truncate(limit);
     }
-    if words.len() >= SPELL_BELOW || words.len() >= limit {
-        return words;
+    push_unique(&mut words, completions, limit);
+    if words.len() < SPELL_BELOW {
+        push_unique(&mut words, corrections, SPELL_BELOW.min(limit));
     }
-    for word in spelling {
+    words
+}
+
+/// Split `extra` with [`prefix_matches`]. A word that continues `prefix` is a completion.
+/// Anything else is a correction. An empty prefix leaves `words` unchanged.
+pub fn merge_extra(
+    words: Vec<String>,
+    extra: &[String],
+    prefix: &str,
+    limit: usize,
+) -> Vec<String> {
+    let prefix = normalize_word(prefix);
+    if prefix.is_empty() {
+        return merge_fills(words, &[], &[], limit);
+    }
+    let mut completions = Vec::new();
+    let mut corrections = Vec::new();
+    for word in extra {
+        let trimmed = word.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let norm = normalize_word(trimmed);
+        if !norm.is_empty() && prefix_matches(&norm, &prefix) {
+            completions.push(trimmed.to_string());
+        } else {
+            corrections.push(trimmed.to_string());
+        }
+    }
+    merge_fills(words, &completions, &corrections, limit)
+}
+
+fn push_unique(words: &mut Vec<String>, extra: &[String], limit: usize) {
+    for word in extra {
         let word = word.trim();
         if word.is_empty() || words.iter().any(|seen| seen.eq_ignore_ascii_case(word)) {
             continue;
@@ -57,7 +96,34 @@ pub fn merge_spelling(mut words: Vec<String>, spelling: &[String], limit: usize)
             break;
         }
     }
-    words
+}
+
+/// Spelling corrections use the same cap as [`merge_fills`].
+pub fn merge_spelling(words: Vec<String>, spelling: &[String], limit: usize) -> Vec<String> {
+    merge_fills(words, &[], spelling, limit)
+}
+
+/// How many saved lines a process teaches itself. Older lines stay in the file.
+pub const MAX_USER_LINES: usize = 4000;
+
+/// Add the newest saved lines in `text` to the shared bank.
+///
+/// Blank lines and `#` comments are skipped. Only the last [`MAX_USER_LINES`] count.
+pub fn load_user_lines(text: &str) {
+    let lines = newest_saved_lines(text, MAX_USER_LINES);
+    for line in lines {
+        note_line(line);
+    }
+}
+
+fn newest_saved_lines(text: &str, max: usize) -> Vec<&str> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    let start = lines.len().saturating_sub(max);
+    lines[start..].to_vec()
 }
 
 /// Next words for the phrase to the left of `caret`. Casing is already applied.
@@ -89,6 +155,53 @@ mod tests {
         let hits = suggest("I want ", end("I want "), 64);
         assert_eq!(hits.first().map(String::as_str), Some("to"));
         assert!(hits.iter().any(|hit| hit == "water"));
+    }
+
+    #[test]
+    fn fills_keep_phrase_hits_and_hold_corrections_at_five() {
+        let merged = merge_fills(
+            vec!["to".to_string(), "water".to_string()],
+            &["keyboard".to_string(), "to".to_string()],
+            &[
+                "teh".to_string(),
+                "the".to_string(),
+                "too".to_string(),
+                "ten".to_string(),
+            ],
+            8,
+        );
+        assert_eq!(merged, ["to", "water", "keyboard", "teh", "the"]);
+        let full = merge_fills(
+            ["a", "b", "c", "d", "e"]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            &["keyboard".to_string()],
+            &["zzz".to_string()],
+            8,
+        );
+        assert_eq!(full, ["a", "b", "c", "d", "e", "keyboard"]);
+    }
+
+    #[test]
+    fn spelling_stops_at_five_chips() {
+        let capped = merge_spelling(
+            vec!["to".to_string(), "water".to_string()],
+            &[
+                "a".to_string(),
+                "b".to_string(),
+                "c".to_string(),
+                "d".to_string(),
+            ],
+            8,
+        );
+        assert_eq!(capped, ["to", "water", "a", "b", "c"]);
+    }
+
+    #[test]
+    fn saved_lines_keep_the_newest() {
+        let text = "# note\n\none\ntwo\nthree\n";
+        assert_eq!(newest_saved_lines(text, 2), ["two", "three"]);
     }
 
     #[test]

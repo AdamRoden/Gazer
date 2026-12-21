@@ -153,3 +153,41 @@ fn phrase_casing_is_kept() {
 fn backoff_constant_matches_the_spec() {
     assert!((BACKOFF_ALPHA - 0.4).abs() < f64::EPSILON);
 }
+
+#[test]
+fn sentence_case_does_not_stick_to_the_next_use() {
+    let bank = PhraseBank::from_lines(&["Water is good."]);
+    let mid = bank.suggestions(&["i".to_string(), "need".to_string()], "w", false, 8);
+    assert_eq!(mid.first().map(String::as_str), Some("water"));
+    let start = bank.suggestions(&[], "", true, 4);
+    assert_eq!(start.first().map(String::as_str), Some("Water"));
+}
+
+#[test]
+fn a_proper_name_keeps_its_capital_mid_sentence() {
+    let bank = PhraseBank::from_lines(&["John is here.", "Tell John now."]);
+    let hits = bank.suggestions(&["tell".to_string()], "", false, 4);
+    assert_eq!(hits.first().map(String::as_str), Some("John"));
+}
+
+#[test]
+fn an_internal_capital_is_kept() {
+    let bank = PhraseBank::from_lines(&["I want my iPhone."]);
+    let hits = bank.suggestions(
+        &["i".to_string(), "want".to_string(), "my".to_string()],
+        "",
+        false,
+        4,
+    );
+    assert_eq!(hits, vec!["iPhone".to_string()]);
+}
+
+#[test]
+fn an_empty_prefix_without_a_matching_line_adds_no_common_words() {
+    let bank = PhraseBank::from_lines(&["How are you?"]);
+    assert!(bank
+        .suggestions(&["purple".to_string()], "", false, 8)
+        .is_empty());
+    let how = bank.suggestions(&["tell".to_string()], "h", false, 4);
+    assert_eq!(how.first().map(String::as_str), Some("how"));
+}

@@ -132,7 +132,14 @@ mod ffi {
         fn predict_words(text: &str, caret: i32, limit: i32) -> Vec<String>;
         fn open_prefix(text: &str, caret: i32) -> String;
         fn merge_spelling(words: Vec<String>, spelling: Vec<String>, limit: i32) -> Vec<String>;
+        fn merge_extra(
+            words: Vec<String>,
+            extra: Vec<String>,
+            prefix: &str,
+            limit: i32,
+        ) -> Vec<String>;
         fn note_spoken(text: &str);
+        fn load_user_lines(text: &str);
         fn normalize_button_json(raw: &str) -> String;
         fn plan_button_json(raw: &str) -> String;
         fn apply_speak_settings(current: SpeakSettings, document: &str) -> SpeakSettings;
@@ -415,8 +422,17 @@ fn merge_spelling(words: Vec<String>, spelling: Vec<String>, limit: i32) -> Vec<
     gazer_predict::merge_spelling(words, &spelling, limit)
 }
 
+fn merge_extra(words: Vec<String>, extra: Vec<String>, prefix: &str, limit: i32) -> Vec<String> {
+    let limit = usize::try_from(limit).unwrap_or(0);
+    gazer_predict::merge_extra(words, &extra, prefix, limit)
+}
+
 fn note_spoken(text: &str) {
     gazer_predict::note_line(text);
+}
+
+fn load_user_lines(text: &str) {
+    gazer_predict::load_user_lines(text);
 }
 
 fn normalize_button_json(raw: &str) -> String {

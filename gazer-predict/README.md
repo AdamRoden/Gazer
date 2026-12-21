@@ -2,9 +2,9 @@
 
 Next-word suggestions and prefix completion for the desktop Speak page and `gazer-web`, in one Rust crate. MIT, no Qt, no `wasm-bindgen`.
 
-Desktop chips call `suggest` through `gazer-core-ffi`. The web keyboard calls `predictWords` when the wasm module is loaded, and otherwise keeps its JavaScript ranker. `note_line` / `noteSpoken` remember a line the person just said. Likely keys stay on the C++ character prior.
+Desktop chips call `suggest` through `gazer-core-ffi`. The web keyboard calls `predictWords` when the wasm module is loaded, and otherwise keeps its JavaScript ranker. `note_line` / `noteSpoken` remember a line the person just said. The desktop also appends that line to `%AppData%\Gazer\spoken-lines.txt` and loads it at startup. The web page does the same with `voice_predict_personal_text_v1`. Likely keys stay on the C++ character prior.
 
-`suggest` reads the phrase bank only. A matching line's next word comes first. Leftover slots are other words from the bank that match the prefix. The 4-gram `Model` is not on this path.
+`suggest` reads the phrase bank only. A matching line's next word comes first. When a prefix is open, leftover slots are other words from the bank that match it. An empty prefix does not fill the row with the most common bank words. Hosts add lexicon completions and spelling through `merge_fills`: completions fill to the limit, and corrections are added only while the row has fewer than five chips. The 4-gram `Model` is not on this path. Sentence-initial capitals are stored lowercase unless the word is a proper name, `I`, or has another capital in it.
 
 The shipped lines are `resources/predict/starter-sentences.txt` plus `data/spoken.txt`.
 
@@ -28,7 +28,7 @@ Case A (nothing typed): candidates from the 4-, 3-, and 2-gram rows, then top un
 
 Carets are UTF-16 code units. A word is letters, numbers, apostrophes (`'` `‘` `’`), or hyphens (`-` `‐` `‑`). A dot between ASCII digits stays in the token (`3.14`). Any other `.` `?` `!` ends the sentence. Emoji splits tokens and does not end the sentence. The lookup key is lowercased, with curly apostrophes and alternate hyphens folded to ASCII.
 
-The first word of a sentence is capitalized on the way out. The word `i` is always `I`. Any other casing is the most common surface in the training text, so a name that is usually capitalized stays that way.
+The first word of a sentence is capitalized on the way out when the stored form is lowercase. A capital that exists only because the word started a sentence is stored lowercase. A proper name, `I`, and any other capital are kept. The word `i` is always `I`.
 
 ## Phrase bank
 

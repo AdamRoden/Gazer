@@ -79,6 +79,9 @@ struct HarperChip {
 /// The unfinished token at `caret`, if the caret is inside it or at its end with no closer after it.
 [[nodiscard]] bool harperOpenToken(const QString& phrase, int caret, int* start, int* end);
 
+/// Spelling or grammar. Capitalization, punctuation, and style do not count.
+[[nodiscard]] bool harperBlocksPhraseMemory(const HarperLint& lint);
+
 /// Drop the open token, disabled groups, and spelling hits already in `dictionary`.
 [[nodiscard]] QVector<HarperLint> visibleHarperLints(const QVector<HarperLint>& raw,
                                                     const QString& phrase, int caret,

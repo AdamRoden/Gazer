@@ -39,6 +39,15 @@
 #include <cstdint>
 
 namespace gazer {
+namespace {
+
+rust::String rustString(const QString& text)
+{
+    const QByteArray bytes = text.toUtf8();
+    return rust::String(bytes.constData(), static_cast<std::size_t>(bytes.size()));
+}
+
+} // namespace
 
 ComposeUi::ComposeUi(PageSession& pages, SpeechEngine& speech, AppSettings& settings,
                      SpeechSecrets& secrets, ElevenClient& eleven, TtsService& tts,
@@ -890,6 +899,7 @@ void ComposeUi::loadPredictor()
         m_predictWarned = true;
         GAZER_WARN << "Word predictions unavailable:" << err;
     }
+    loadSpokenLines();
 }
 
 void ComposeUi::updatePredictions()
@@ -943,23 +953,48 @@ void ComposeUi::appendWordPredictions()
         core_text::qFromRust(core_ffi::open_prefix(core_text::viewUtf8(utf8), static_cast<int32_t>(caret)));
     rust::Vec<rust::String> hits = core_ffi::predict_words(
         core_text::viewUtf8(utf8), static_cast<int32_t>(caret), WordPredictor::kMaxSuggestions);
-    if (prefix.isEmpty() || hits.size() >= 5) {
+    const auto rankedWords = [&](rust::Vec<rust::String>& into) {
+        if (!m_predictor.isLoaded()) {
+            return;
+        }
+        const WordPredictor::Query query = WordPredictor::fromPhrase(text, caret);
+        const QVector<WordPredictor::Hit> ranked =
+            m_predictor.suggest(query, WordPredictor::kMaxSuggestions);
+        for (const WordPredictor::Hit& hit : ranked) {
+            if (hit.replacesPrevious || hit.word.isEmpty()) {
+                continue;
+            }
+            into.push_back(rustString(hit.word));
+        }
+    };
+    if (prefix.isEmpty()) {
         m_spellWord.clear();
         m_spellHits.clear();
-    } else if (prefix != m_spellWord) {
-        m_spellWord = prefix;
-        m_spellHits.clear();
-        m_harper->spell(prefix);
-    }
-    if (!m_spellHits.isEmpty() && prefix == m_spellWord) {
-        rust::Vec<rust::String> spelling;
-        spelling.reserve(static_cast<std::size_t>(m_spellHits.size()));
-        for (const QString& word : m_spellHits) {
-            const QByteArray bytes = word.toUtf8();
-            spelling.push_back(rust::String(bytes.constData(), static_cast<std::size_t>(bytes.size())));
+        if (hits.empty()) {
+            rankedWords(hits);
         }
-        hits = core_ffi::merge_spelling(std::move(hits), std::move(spelling),
-                                        WordPredictor::kMaxSuggestions);
+    } else if (hits.size() < static_cast<std::size_t>(WordPredictor::kMaxSuggestions)) {
+        rust::Vec<rust::String> extra;
+        rankedWords(extra);
+        if (hits.size() >= 5) {
+            m_spellWord.clear();
+            m_spellHits.clear();
+        } else if (prefix != m_spellWord) {
+            m_spellWord = prefix;
+            m_spellHits.clear();
+            m_harper->spell(prefix);
+        }
+        if (!m_spellHits.isEmpty() && prefix == m_spellWord) {
+            for (const QString& word : m_spellHits) {
+                extra.push_back(rustString(word));
+            }
+        }
+        if (!extra.empty()) {
+            const QByteArray prefixUtf8 = prefix.toUtf8();
+            hits = core_ffi::merge_extra(std::move(hits), std::move(extra),
+                                          core_text::viewUtf8(prefixUtf8),
+                                          WordPredictor::kMaxSuggestions);
+        }
     }
     for (const rust::String& hit : hits) {
         m_shown.push_back(predictionChip(core_text::qFromRust(hit)));
@@ -983,8 +1018,7 @@ void ComposeUi::acceptPrediction(int slot)
     const ShownPrediction shown = m_shown[slot];
     dismissPhraseChooser();
     m_buffer.replaceRange(shown.start, shown.end, shown.insertText);
-    const QByteArray spoken = m_buffer.text().toUtf8();
-    core_ffi::note_spoken(core_text::viewUtf8(spoken));
+    rememberPhrase(m_buffer.text());
     commitEdit();
 }
 

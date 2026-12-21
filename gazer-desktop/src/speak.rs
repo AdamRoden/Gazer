@@ -21,10 +21,12 @@ pub struct SpeakPane {
     settings_status: String,
     speak_draft: settings::SpeakDraft,
     speak_notice: String,
+    remembered: String,
 }
 
 impl SpeakPane {
     pub fn open() -> Self {
+        settings::load_spoken_lines();
         let load = settings::load_speak_settings();
         let lint_config =
             crate::harper::lint_job_config(&load.settings.dialect, &load.settings.dictionary);
@@ -37,6 +39,7 @@ impl SpeakPane {
             settings: load.settings,
             lint_config,
             speak_notice: String::new(),
+            remembered: String::new(),
             settings_status,
         }
     }
@@ -70,7 +73,8 @@ impl SpeakPane {
         if let Some(range) = output.cursor_range {
             self.phrase.caret_utf16 = utf16_index_at_char(&self.phrase.text, range.primary.index.0);
         } else if output.response.changed() {
-            self.phrase.caret_utf16 = utf16_index_at_char(&self.phrase.text, self.phrase.text.chars().count());
+            self.phrase.caret_utf16 =
+                utf16_index_at_char(&self.phrase.text, self.phrase.text.chars().count());
         }
         if self.phrase.punct_undo && !punct_mark_holds(&self.phrase.text, self.phrase.caret_utf16) {
             self.phrase.punct_undo = false;
@@ -78,6 +82,7 @@ impl SpeakPane {
 
         let now = ui.input(|input| input.time);
         self.harper.poll();
+        self.remember_clean_phrase();
 
         ui.add_space(8.0);
         let predictions = self.settings.compose_predictions;
@@ -93,9 +98,11 @@ impl SpeakPane {
             }
             for chip in chips {
                 if ui.button(&chip).clicked() {
-                    let (next, caret) = apply_chip(&self.phrase.text, self.phrase.caret_utf16, &chip);
+                    let (next, caret) =
+                        apply_chip(&self.phrase.text, self.phrase.caret_utf16, &chip);
                     self.write_phrase(next, caret);
-                    gazer_predict::note_line(&self.phrase.text);
+                    let spoken = self.phrase.text.clone();
+                    self.remember_phrase(&spoken);
                     ui.memory_mut(|mem| mem.request_focus(id));
                 }
             }
@@ -228,6 +235,31 @@ impl SpeakPane {
         });
     }
 
+    fn remember_phrase(&mut self, text: &str) {
+        let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if line.is_empty() || line == self.remembered {
+            return;
+        }
+        self.remembered = line.clone();
+        gazer_predict::note_line(&line);
+        settings::append_spoken_line(&line);
+    }
+
+    /// A paused phrase with no spelling or grammar problem is saved without Speak.
+    fn remember_clean_phrase(&mut self) {
+        if !self.settings.harper_enabled {
+            return;
+        }
+        let Some(blocked) = self.harper.blocks_phrase_memory(&self.phrase.text) else {
+            return;
+        };
+        if blocked {
+            return;
+        }
+        let spoken = self.phrase.text.clone();
+        self.remember_phrase(&spoken);
+    }
+
     fn word_chips(&mut self) -> Vec<String> {
         const LIMIT: usize = 8;
         if !self.settings.compose_predictions {
@@ -241,7 +273,7 @@ impl SpeakPane {
             return words;
         }
         let hits = self.harper.spelling(&prefix, &self.lint_config).to_vec();
-        gazer_predict::merge_spelling(words, &hits, LIMIT)
+        gazer_predict::merge_fills(words, &[], &hits, LIMIT)
     }
 
     fn sync_harper(&mut self, now: f64) {

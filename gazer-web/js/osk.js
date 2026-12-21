@@ -624,12 +624,16 @@
     let chips = [];
     let prefix = "";
     let ctxWords = [];
-    const rust =
+    let prefixWord = "";
+    let wantSpell = false;
+    const built =
       global.VoicePredict &&
-      typeof VoicePredict.predictRust === "function" &&
-      VoicePredict.predictRust(text, pos);
-    if (rust) {
-      chips = rust;
+      typeof VoicePredict.assembleRustChips === "function" &&
+      VoicePredict.assembleRustChips(text, pos, spellHits);
+    if (built) {
+      chips = built.chips || [];
+      prefixWord = built.prefix || "";
+      wantSpell = !!built.wantSpell;
     } else if (global.VoicePredict && typeof VoicePredict.suggest === "function") {
       try {
         if (!VoicePredict.ready) VoicePredict.init();
@@ -637,8 +641,15 @@
         chips = res.chips || [];
         prefix = res.activePrefix || "";
         ctxWords = res.ctxWords || [];
+        prefixWord = prefix;
+        wantSpell = !!prefixWord && chips.length < 5;
       } catch (e) {
         console.warn("[VoiceOsk] predict failed", e);
+      }
+      if (global.VoicePredict && typeof VoicePredict.mergeSpelling === "function") {
+        const labels = chips.map((chip) => chipLabel(chip));
+        const merged = VoicePredict.mergeSpelling(labels, spellHits, 9);
+        chips = merged.map((word) => ({ text: word, action: "append" }));
       }
     }
     if (!chips.length && !String(text).trim()) {
@@ -646,11 +657,7 @@
         (t) => ({ text: t, action: "append" })
       );
     }
-    const prefixWord =
-      global.VoicePredict && typeof VoicePredict.openPrefix === "function"
-        ? VoicePredict.openPrefix(text, pos)
-        : "";
-    if (prefixWord && chips.length < 5 && prefixWord !== spellFor &&
+    if (wantSpell && prefixWord !== spellFor &&
         global.AacHarper && typeof AacHarper.spellWord === "function") {
       spellFor = prefixWord;
       spellHits = [];
@@ -659,14 +666,9 @@
         spellHits = Array.isArray(words) ? words : [];
         refresh();
       });
-    } else if (!prefixWord || prefixWord !== spellFor) {
+    } else if (!wantSpell || prefixWord !== spellFor) {
       spellFor = prefixWord;
       spellHits = [];
-    }
-    if (global.VoicePredict && typeof VoicePredict.mergeSpelling === "function") {
-      const labels = chips.map((chip) => chipLabel(chip));
-      const merged = VoicePredict.mergeSpelling(labels, spellHits, 9);
-      chips = merged.map((word) => ({ text: word, action: "append" }));
     }
     lastSnap = { chips, prefix: prefixWord || prefix, ctxWords };
     renderPredictions(chips);

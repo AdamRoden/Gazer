@@ -432,6 +432,8 @@ private:
     void layoutPredictRow(PageDocument& doc) const;
     void layoutPhraseBox(PageDocument& doc) const;
     void loadPredictor();
+    void loadSpokenLines();
+    void rememberPhrase(const QString& text);
     void closeItemEdit();
     /// Drop the icon board, the draft, the query, and the search keyboard.
     void endIconPick();
@@ -701,6 +703,8 @@ private:
     std::unique_ptr<HarperClient> m_harper;
     QVector<HarperLint> m_harperRaw;
     QString m_harperPhrase;
+    /// Last line taught to the phrase bank, so a clean check does not count it twice.
+    QString m_rememberedPhrase;
     QString m_harperSubmitKey;
     HarperBubbleCard m_harperCard;
     HarperBubbleOverlay* m_harperBubble = nullptr;

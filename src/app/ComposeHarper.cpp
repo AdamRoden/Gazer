@@ -1,5 +1,6 @@
 #include "app/ComposeUi.h"
 
+#include "assist/GazerCoreText.h"
 #include "assist/HarperClient.h"
 #include "assist/SoundboardStore.h"
 #include "layout/PageHit.h"
@@ -13,9 +14,12 @@
 
 #include <algorithm>
 
+#include <QDir>
+#include <QFile>
 #include <QFont>
 #include <QFontMetricsF>
 #include <QGuiApplication>
+#include <QStandardPaths>
 #include <QPainter>
 #include <QPen>
 #include <QScreen>
@@ -419,7 +423,65 @@ void ComposeUi::applyHarperResult(const QString& phrase, QVector<HarperLint> lin
     }
     m_harperRaw = std::move(lints);
     m_harperPhrase = phrase;
+    const bool blocked = std::any_of(m_harperRaw.cbegin(), m_harperRaw.cend(), harperBlocksPhraseMemory);
+    if (m_settings.harperEnabled && !blocked) {
+        rememberPhrase(phrase);
+    }
     refresh();
+}
+
+namespace {
+
+QString spokenLinesPath()
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    if (dir.isEmpty()) {
+        return {};
+    }
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(QStringLiteral("spoken-lines.txt"));
+}
+
+} // namespace
+
+void ComposeUi::loadSpokenLines()
+{
+    static bool loaded = false;
+    if (loaded) {
+        return;
+    }
+    loaded = true;
+    const QString path = spokenLinesPath();
+    if (path.isEmpty()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    const QByteArray bytes = file.readAll();
+    core_ffi::load_user_lines(core_text::viewUtf8(bytes));
+}
+
+void ComposeUi::rememberPhrase(const QString& text)
+{
+    const QString line = text.simplified();
+    if (line.isEmpty() || line == m_rememberedPhrase) {
+        return;
+    }
+    m_rememberedPhrase = line;
+    const QByteArray utf8 = line.toUtf8();
+    core_ffi::note_spoken(core_text::viewUtf8(utf8));
+    const QString path = spokenLinesPath();
+    if (path.isEmpty()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::Append | QIODevice::Text)) {
+        return;
+    }
+    file.write(line.toUtf8());
+    file.write("\n");
 }
 
 bool ComposeUi::tryHarperAutoReplace(QStringView chars)

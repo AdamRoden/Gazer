@@ -37,8 +37,36 @@ pub fn open_prefix(text: &str, caret: i32) -> String {
 pub fn merge_spelling(words: JsValue, spelling: JsValue, limit: i32) -> Array {
     let limit = usize::try_from(limit).unwrap_or(0);
     let merged = gazer_predict::merge_spelling(string_list(&words), &string_list(&spelling), limit);
+    string_array(merged)
+}
+
+/// Phrase hits, then completions up to `limit`, then corrections while fewer than five.
+#[wasm_bindgen(js_name = mergeFills)]
+pub fn merge_fills(
+    words: JsValue,
+    completions: JsValue,
+    corrections: JsValue,
+    limit: i32,
+) -> Array {
+    let limit = usize::try_from(limit).unwrap_or(0);
+    let merged = gazer_predict::merge_fills(
+        string_list(&words),
+        &string_list(&completions),
+        &string_list(&corrections),
+        limit,
+    );
+    string_array(merged)
+}
+
+/// Add saved utterances. One phrase per line. Blank lines and `#` comments are skipped.
+#[wasm_bindgen(js_name = loadSpokenLines)]
+pub fn load_spoken_lines(text: &str) {
+    gazer_predict::load_user_lines(text);
+}
+
+fn string_array(words: Vec<String>) -> Array {
     let out = Array::new();
-    for word in merged {
+    for word in words {
         out.push(&JsValue::from_str(&word));
     }
     out

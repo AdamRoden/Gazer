@@ -182,6 +182,46 @@ pub(crate) fn save_speak_settings(path: &Path, settings: &SpeakSettings) -> Resu
     fs::write(path, patched).map_err(|err| err.to_string())
 }
 
+/// `%AppData%\Gazer\spoken-lines.txt`. One utterance per line.
+pub(crate) fn spoken_lines_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(Path::new(&appdata).join("Gazer").join("spoken-lines.txt"))
+}
+
+/// Load the saved lines into the shared phrase bank. Once per process.
+pub(crate) fn load_spoken_lines() {
+    use std::sync::OnceLock;
+    static ONCE: OnceLock<()> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        let Some(path) = spoken_lines_path() else {
+            return;
+        };
+        let Ok(text) = fs::read_to_string(path) else {
+            return;
+        };
+        gazer_predict::load_user_lines(&text);
+    });
+}
+
+/// Append one utterance. The bank teaches itself only the newest lines on load.
+pub(crate) fn append_spoken_line(text: &str) {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.is_empty() {
+        return;
+    }
+    let Some(path) = spoken_lines_path() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    use std::io::Write;
+    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&path) else {
+        return;
+    };
+    let _ = writeln!(file, "{line}");
+}
+
 fn fallback(file: SpeakFile) -> SpeakLoad {
     SpeakLoad {
         settings: SpeakSettings::default(),

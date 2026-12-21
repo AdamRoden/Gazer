@@ -722,9 +722,48 @@
     }
   }
 
+  let rustLinesLoaded = false;
+
+  function ensureRustLines() {
+    if (rustLinesLoaded) return;
+    const api = rustApi();
+    if (!api) return;
+    rustLinesLoaded = true;
+    if (typeof api.noteSpoken !== "function") return;
+    try {
+      const text = localStorage.getItem(D.LS_PERSONAL_TEXT_KEY) || "";
+      if (!text.trim()) return;
+      if (typeof api.loadSpokenLines === "function") {
+        api.loadSpokenLines(text);
+        return;
+      }
+      text.split("\n").forEach((line) => {
+        const row = line.trim();
+        if (row && row.charAt(0) !== "#") api.noteSpoken(row);
+      });
+    } catch (_) {
+      /* the bank still has the shipped lines */
+    }
+  }
+
+  function rememberPhrase(text) {
+    const line = String(text || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!line) return;
+    try {
+      const prev = localStorage.getItem(D.LS_PERSONAL_TEXT_KEY) || "";
+      localStorage.setItem(D.LS_PERSONAL_TEXT_KEY, (prev + "\n" + line).slice(-12000));
+    } catch (_) {
+      /* private mode */
+    }
+  }
+
   function noteRust(text) {
     const api = rustApi();
     if (!api || typeof api.noteSpoken !== "function") return;
+    ensureRustLines();
+    rememberPhrase(text);
     try {
       api.noteSpoken(String(text || ""));
     } catch (_) {
@@ -733,7 +772,64 @@
   }
 
   function predictRust(text, caretPos) {
+    ensureRustLines();
     return rustChips(text, caretPos);
+  }
+
+  function prefixCompletions(prefix, limit) {
+    if (!ready) init();
+    const pfx = String(prefix || "").toLowerCase();
+    if (!pfx) return [];
+    const bare = T.stripApostrophes(pfx);
+    const lim = limit | 0 || 8;
+    const out = [];
+    const hits = frequencyPrefixMatches(pfx, bare, lim + 8);
+    for (let i = 0; i < hits.length && out.length < lim; i++) {
+      if (hits[i] && hits[i] !== pfx) out.push(hits[i]);
+    }
+    return out;
+  }
+
+  function mergeFillsLocal(words, completions, corrections, limit) {
+    const cap = limit | 0;
+    const out = (words || []).map((word) => String(word || "")).filter(Boolean);
+    if (cap >= 0 && out.length > cap) out.length = cap;
+    const seen = new Set(out.map((word) => word.toLowerCase()));
+    function push(list, stop) {
+      const extra = list || [];
+      for (let i = 0; i < extra.length && out.length < stop; i++) {
+        const word = String(extra[i] || "").trim();
+        const key = word.toLowerCase();
+        if (!word || seen.has(key)) continue;
+        seen.add(key);
+        out.push(word);
+      }
+    }
+    push(completions, cap);
+    if (out.length < SPELL_BELOW) push(corrections, Math.min(SPELL_BELOW, cap));
+    return out;
+  }
+
+  function hostStrings(values) {
+    const out = [];
+    const n = (values && values.length) || 0;
+    for (let i = 0; i < n; i++) {
+      const label = String(values[i] || "");
+      if (label) out.push(label);
+    }
+    return out;
+  }
+
+  function mergeFills(words, completions, corrections, limit) {
+    const api = rustApi();
+    if (api && typeof api.mergeFills === "function") {
+      try {
+        return hostStrings(api.mergeFills(words || [], completions || [], corrections || [], limit | 0));
+      } catch (_) {
+        /* local merge below */
+      }
+    }
+    return mergeFillsLocal(words, completions, corrections, limit);
   }
 
   const SPELL_BELOW = 5;
@@ -752,21 +848,28 @@
   }
 
   function mergeSpellingLocal(words, spelling, limit) {
-    const cap = limit | 0;
-    const out = (words || []).map((word) => String(word || "")).filter(Boolean);
-    if (cap >= 0 && out.length > cap) out.length = cap;
-    if (out.length >= SPELL_BELOW || out.length >= cap) return out;
-    const seen = new Set(out.map((word) => word.toLowerCase()));
-    const extra = spelling || [];
-    for (let i = 0; i < extra.length; i++) {
-      const word = String(extra[i] || "").trim();
-      const key = word.toLowerCase();
-      if (!word || seen.has(key)) continue;
-      seen.add(key);
-      out.push(word);
-      if (out.length >= cap) break;
+    return mergeFillsLocal(words, [], spelling, limit);
+  }
+
+  function assembleRustChips(text, caretPos, spellHits) {
+    const words = rustChips(text, caretPos);
+    if (!words) return null;
+    const labels = [];
+    for (let i = 0; i < words.length; i++) {
+      const label = String(words[i].text || words[i] || "");
+      if (label) labels.push(label);
     }
-    return out;
+    const prefix = openPrefix(text, caretPos);
+    const completions = prefix ? prefixCompletions(prefix, 8) : [];
+    const limit = D.CHIP_LIMIT || 9;
+    return {
+      chips: mergeFills(labels, completions, spellHits || [], limit).map((word) => ({
+        text: word,
+        action: "append"
+      })),
+      prefix: prefix,
+      wantSpell: !!prefix && labels.length + completions.length < SPELL_BELOW
+    };
   }
 
   function mergeSpelling(words, spelling, limit) {
@@ -817,8 +920,11 @@
     recordAccept,
     learnText,
     predictRust,
+    assembleRustChips,
     openPrefix,
+    prefixCompletions,
     mergeSpelling,
+    mergeFills,
     noteSpoken: noteRust,
     rustReady: function () {
       return !!rustApi();

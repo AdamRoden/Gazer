@@ -4,11 +4,10 @@
 //! Likely-key dwell still uses the C++ character prior. This crate does not
 //! link Qt or `wasm-bindgen`.
 //!
-//! Suggestions are a 4-gram stupid backoff (`α = 0.4`, added in log space).
-//! A `PhraseBank` of lines this person wants to say, including quotations they
-//! already know, outranks that model when the words so far start one of those
-//! lines. A word the user commits is also counted beside the shipped model and
-//! mixed in as `n / (n + 40)` on contexts this user has actually used.
+//! Live chips come from a [`PhraseBank`] of lines this person wants to say.
+//! The next word of a matching line comes first. An open prefix can then take
+//! other bank words, and the host may add lexicon completions and spelling.
+//! The 4-gram model is not on this path. Likely keys stay on the C++ character prior.
 
 #![forbid(unsafe_code)]
 
@@ -32,5 +31,8 @@ pub use quant::{
     backoff_penalty, backoff_step, log_from_score, pack_candidate, quantize_log, unpack_candidate,
     BACKOFF_ALPHA, LOG_MIN, SCORE_BITS, SCORE_MAX,
 };
-pub use spoken::{merge_spelling, note_line, open_prefix, suggest, SPELL_BELOW};
+pub use spoken::{
+    load_user_lines, merge_extra, merge_fills, merge_spelling, note_line, open_prefix, suggest,
+    SPELL_BELOW,
+};
 pub use tokenize::{normalize_word, query_at, sentences, Query, Token};

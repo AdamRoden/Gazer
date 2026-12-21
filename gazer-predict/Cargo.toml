@@ -8,5 +8,6 @@ publish = false
 readme = "README.md"
 
 [dependencies]
+gazer-core = { path = "../gazer-core" }
 
 [dev-dependencies]

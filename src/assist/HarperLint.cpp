@@ -149,6 +149,12 @@ bool harperOpenToken(const QString& phrase, int caret, int* start, int* end)
     return true;
 }
 
+bool harperBlocksPhraseMemory(const HarperLint& lint)
+{
+    const Group group = lintGroup(lint.kind);
+    return group == Group::Spelling || group == Group::Grammar;
+}
+
 QVector<HarperLint> visibleHarperLints(const QVector<HarperLint>& raw, const QString& phrase,
                                        int caret, const HarperLintFilter& filter,
                                        const QStringList& dictionary)

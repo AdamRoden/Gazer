@@ -284,6 +284,7 @@
     let failed = false;
     let seq = 0;
     let timer = 0;
+    let rememberedPhrase = "";
     let inflight = null;
     let last = null;
     let closedKey = "";
@@ -423,6 +424,23 @@
       }
     }
 
+    function rememberCleanPhrase(phrase, lints) {
+      const Predict = root.VoicePredict;
+      if (!Predict || typeof Predict.noteSpoken !== "function") return;
+      // The worker hides a misspelling on the word still being typed. A trailing
+      // space or sentence mark means every word was checked.
+      if (!/[\s.?!]$/.test(String(phrase || ""))) return;
+      const line = String(phrase).replace(/\s+/g, " ").trim();
+      if (!line || line === rememberedPhrase) return;
+      const list = Array.isArray(lints) ? lints : [];
+      for (let i = 0; i < list.length; i++) {
+        const group = String(list[i].group || "");
+        if (group === "Spelling" || group === "Grammar") return;
+      }
+      rememberedPhrase = line;
+      Predict.noteSpoken(line);
+    }
+
     function ignoreWord(word) {
       if (typeof options.ignoreWord === "function") {
         options.ignoreWord(word);
@@ -449,6 +467,7 @@
       }
       const result = snap.result || {};
       const lints = Array.isArray(result.lints) ? result.lints : [];
+      rememberCleanPhrase(snap.phrase, lints);
       const preview = result.preview || {};
       const segments = buildHighlightSegments(snap.phrase, lints);
       backdrop.replaceChildren();

@@ -52,6 +52,14 @@ assert.deepStrictEqual(
   hostList(local.mergeSpelling(["a", "b", "c", "d", "e"], ["zzz"], 8)),
   ["a", "b", "c", "d", "e"]
 );
+assert.deepStrictEqual(
+  hostList(local.mergeFills(["to", "water"], ["keyboard", "to"], ["teh", "the", "too"], 8)),
+  ["to", "water", "keyboard", "teh", "the"]
+);
+assert.deepStrictEqual(
+  hostList(local.mergeFills(["a", "b", "c", "d", "e"], ["keyboard"], ["zzz"], 8)),
+  ["a", "b", "c", "d", "e", "keyboard"]
+);
 
 console.log("ok  spelling uses wasm when it is loaded");
 console.log("all ok");

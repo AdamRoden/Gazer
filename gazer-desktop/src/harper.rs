@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use gazer_core::HarperOpenToken;
+use gazer_core::{HarperLintGroup, HarperOpenToken};
 use gazer_harper::{HarperEngine, Lint, LintConfig};
 
 /// Desktop `HarperClient` debounce.
@@ -277,6 +277,22 @@ impl HarperHost {
             return Vec::new();
         }
         hide_open_token(phrase, caret_utf16, &self.raw_lints)
+    }
+
+    /// `None` while a check for `phrase` is still running.
+    ///
+    /// `Some(true)` when that check found a spelling or grammar problem.
+    /// Capitalization, punctuation, and style do not block.
+    pub(crate) fn blocks_phrase_memory(&self, phrase: &str) -> Option<bool> {
+        if phrase != self.raw_phrase || self.checking(phrase) {
+            return None;
+        }
+        Some(self.raw_lints.iter().any(|lint| {
+            matches!(
+                lint.group,
+                HarperLintGroup::Spelling | HarperLintGroup::Grammar
+            )
+        }))
     }
 
     /// A phrase or config change is waiting, and this text is not the last reply.

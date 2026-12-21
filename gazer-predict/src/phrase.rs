@@ -56,18 +56,25 @@ impl PhraseBank {
     }
 
     /// Remember an utterance. Several sentences in one string are stored separately.
+    ///
+    /// A leading capital that only exists because the word started a sentence is
+    /// stored lowercase. Proper names, `I`, and any other capital stay.
     pub fn add_line(&mut self, text: &str) {
         for sentence in sentences(text) {
             if sentence.is_empty() {
                 continue;
             }
-            for token in &sentence {
+            let mut stored = Vec::with_capacity(sentence.len());
+            for (index, token) in sentence.iter().enumerate() {
+                let mut token = token.clone();
+                token.display = stored_display(&token.display, &token.norm, index == 0);
                 self.words
                     .entry(token.norm.clone())
                     .or_default()
                     .note(&token.display);
+                stored.push(token);
             }
-            self.lines.push(sentence);
+            self.lines.push(stored);
         }
     }
 
@@ -90,6 +97,9 @@ impl PhraseBank {
                 return out;
             }
         }
+        if prefix.is_empty() {
+            return out;
+        }
         let mut rest: Vec<(u32, &str, &str)> = self
             .words
             .iter()
@@ -110,8 +120,11 @@ impl PhraseBank {
     }
 
     /// Next words of lines that begin with `sentence`. Most common continuation first.
+    ///
+    /// Counts are by normalized word. The display is the casing stored most often
+    /// for that continuation.
     fn continuations(&self, sentence: &[String], prefix: &str) -> Vec<(String, String)> {
-        let mut counts: HashMap<(String, String), u32> = HashMap::new();
+        let mut counts: HashMap<String, Surfaces> = HashMap::new();
         for line in &self.lines {
             if line.len() <= sentence.len() {
                 continue;
@@ -127,14 +140,49 @@ impl PhraseBank {
             if !prefix_matches(&next.norm, prefix) {
                 continue;
             }
-            *counts
-                .entry((next.norm.clone(), next.display.clone()))
-                .or_insert(0) += 1;
+            counts
+                .entry(next.norm.clone())
+                .or_default()
+                .note(&next.display);
         }
-        let mut rows: Vec<_> = counts.into_iter().collect();
-        rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0 .1.cmp(&b.0 .1)));
-        rows.into_iter().map(|(word, _)| word).collect()
+        let mut rows: Vec<(String, String, u32)> = counts
+            .into_iter()
+            .filter_map(|(norm, surfaces)| {
+                let display = surfaces.best()?.to_string();
+                Some((norm, display, surfaces.total()))
+            })
+            .collect();
+        rows.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        rows.into_iter()
+            .map(|(norm, display, _)| (norm, display))
+            .collect()
     }
+}
+
+/// Casing saved for a word. Sentence-initial capitals of ordinary words are dropped.
+fn stored_display(display: &str, norm: &str, sentence_initial: bool) -> String {
+    if norm == "i" {
+        return "I".to_string();
+    }
+    if gazer_core::is_proper_name(norm) {
+        if is_simple_sentence_case(display) || !display.chars().any(|ch| ch.is_uppercase()) {
+            return capitalize_first(norm);
+        }
+        return display.to_string();
+    }
+    if sentence_initial && is_simple_sentence_case(display) {
+        return norm.to_string();
+    }
+    display.to_string()
+}
+
+/// First letter upper, and no later letter upper. `Water` matches. `NASA` and `McDonald` do not.
+fn is_simple_sentence_case(display: &str) -> bool {
+    let mut letters = display.chars().filter(|ch| ch.is_alphabetic());
+    let Some(first) = letters.next() else {
+        return false;
+    };
+    first.is_uppercase() && letters.all(|ch| !ch.is_uppercase())
 }
 
 fn push_hit(
@@ -150,7 +198,7 @@ fn push_hit(
     }
     let text = if norm == "i" {
         "I".to_string()
-    } else if sentence_start {
+    } else if sentence_start && !display.chars().any(|ch| ch.is_uppercase()) {
         capitalize_first(display)
     } else {
         display.to_string()
