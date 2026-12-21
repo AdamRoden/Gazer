@@ -112,6 +112,21 @@ bool WordPredictor::isLoaded() const
     return d && !d->words.isEmpty();
 }
 
+QStringList WordPredictor::lexiconWords() const
+{
+    QStringList out;
+    if (!d) {
+        return out;
+    }
+    out.reserve(d->words.size());
+    for (const LexWord& word : d->words) {
+        if (!word.text.isEmpty()) {
+            out.push_back(word.text);
+        }
+    }
+    return out;
+}
+
 bool WordPredictor::isLexiconWord(const QString& word) const
 {
     return d && predict_detail::lexiconId(*d, predict_detail::normWord(word)) >= 0;

@@ -117,6 +117,8 @@ public:
                             QString* error = nullptr);
 
     [[nodiscard]] bool isLoaded() const;
+    /// Every word in the shipped lexicon. Empty when no model is loaded.
+    [[nodiscard]] QStringList lexiconWords() const;
     [[nodiscard]] bool isLexiconWord(const QString& word) const;
     /// Lexicon proper flag. Ambiguous words and words that are not in the lexicon are false.
     [[nodiscard]] bool isProperName(const QString& word) const;

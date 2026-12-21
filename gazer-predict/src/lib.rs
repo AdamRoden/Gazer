@@ -32,7 +32,7 @@ pub use quant::{
     BACKOFF_ALPHA, LOG_MIN, SCORE_BITS, SCORE_MAX,
 };
 pub use spoken::{
-    load_user_lines, merge_extra, merge_fills, merge_spelling, note_line, open_prefix, suggest,
-    SPELL_BELOW,
+    allow_words, is_allowed_word, is_shipped_word, load_user_lines, merge_extra, merge_fills,
+    merge_spelling, note_line, open_prefix, suggest, SPELL_BELOW,
 };
 pub use tokenize::{normalize_word, query_at, sentences, Query, Token};

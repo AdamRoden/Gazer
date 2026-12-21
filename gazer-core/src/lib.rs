@@ -215,6 +215,11 @@ fn proper_names() -> &'static [&'static str] {
         .as_slice()
 }
 
+/// The shared proper-name list, ASCII lowercase, one word per entry.
+pub fn proper_name_list() -> &'static [&'static str] {
+    proper_names()
+}
+
 /// True when `word` is a proper name, place, weekday, or month in the shared list.
 ///
 /// Comparison is ASCII lowercase. An empty word or any non-ASCII byte is not a name.

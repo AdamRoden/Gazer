@@ -183,6 +183,20 @@ fn an_internal_capital_is_kept() {
 }
 
 #[test]
+fn a_typed_line_does_not_become_shipped_vocabulary() {
+    let mut bank = PhraseBank::from_lines(&["I want water."]);
+    assert!(bank.is_shipped_word("water"));
+    bank.add_line("I want watre");
+    assert!(!bank.is_shipped_word("watre"));
+    let hits = bank.suggestions(&["i".to_string(), "want".to_string()], "", false, 8);
+    assert!(hits.iter().any(|hit| hit == "water"));
+    assert!(hits.iter().all(|hit| hit != "watre"));
+    bank.allow_words(["watre"]);
+    let hits = bank.suggestions(&["i".to_string(), "want".to_string()], "", false, 8);
+    assert!(hits.iter().any(|hit| hit == "watre"));
+}
+
+#[test]
 fn an_empty_prefix_without_a_matching_line_adds_no_common_words() {
     let bank = PhraseBank::from_lines(&["How are you?"]);
     assert!(bank

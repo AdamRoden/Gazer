@@ -140,6 +140,9 @@ mod ffi {
         ) -> Vec<String>;
         fn note_spoken(text: &str);
         fn load_user_lines(text: &str);
+        fn is_shipped_word(word: &str) -> bool;
+        fn is_allowed_word(word: &str) -> bool;
+        fn allow_words(words: Vec<String>);
         fn normalize_button_json(raw: &str) -> String;
         fn plan_button_json(raw: &str) -> String;
         fn apply_speak_settings(current: SpeakSettings, document: &str) -> SpeakSettings;
@@ -433,6 +436,18 @@ fn note_spoken(text: &str) {
 
 fn load_user_lines(text: &str) {
     gazer_predict::load_user_lines(text);
+}
+
+fn is_shipped_word(word: &str) -> bool {
+    gazer_predict::is_shipped_word(word)
+}
+
+fn is_allowed_word(word: &str) -> bool {
+    gazer_predict::is_allowed_word(word)
+}
+
+fn allow_words(words: Vec<String>) {
+    gazer_predict::allow_words(&words);
 }
 
 fn normalize_button_json(raw: &str) -> String {

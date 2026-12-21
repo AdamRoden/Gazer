@@ -13,7 +13,11 @@ const SPOKEN: &str = include_str!("../data/spoken.txt");
 
 fn bank() -> &'static Mutex<PhraseBank> {
     static BANK: OnceLock<Mutex<PhraseBank>> = OnceLock::new();
-    BANK.get_or_init(|| Mutex::new(PhraseBank::from_lines(&corpus_lines())))
+    BANK.get_or_init(|| {
+        let mut phrases = PhraseBank::from_lines(&corpus_lines());
+        phrases.allow_words(gazer_core::proper_name_list().iter().copied());
+        Mutex::new(phrases)
+    })
 }
 
 fn corpus_lines() -> Vec<String> {
@@ -131,6 +135,24 @@ pub fn suggest(text: &str, caret: i32, limit: usize) -> Vec<String> {
     let query = query_at(text, caret);
     let phrases = bank().lock().unwrap_or_else(|err| err.into_inner());
     phrases.suggestions(&query.sentence, &query.prefix, query.sentence_start, limit)
+}
+
+/// True when `word` is in the starter sentences or `spoken.txt`, not a line added later.
+pub fn is_shipped_word(word: &str) -> bool {
+    let phrases = bank().lock().unwrap_or_else(|err| err.into_inner());
+    phrases.is_shipped_word(word)
+}
+
+/// Add real words the host already trusts: a lexicon, or the spelling dictionary.
+pub fn allow_words(words: &[String]) {
+    let mut phrases = bank().lock().unwrap_or_else(|err| err.into_inner());
+    phrases.allow_words(words);
+}
+
+/// True when a chip may show `word`. Shipped lines, proper names, and [`allow_words`].
+pub fn is_allowed_word(word: &str) -> bool {
+    let phrases = bank().lock().unwrap_or_else(|err| err.into_inner());
+    phrases.is_allowed_word(word)
 }
 
 /// Remember an utterance this person just said.

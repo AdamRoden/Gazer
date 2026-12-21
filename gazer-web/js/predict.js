@@ -820,6 +820,26 @@
     return out;
   }
 
+  let allowedFreqCount = -1;
+  let allowedDictKey = "";
+
+  function registerAllowedWords() {
+    const api = rustApi();
+    if (!api || typeof api.allowWords !== "function") return;
+    if (frequencyWords.length && allowedFreqCount !== frequencyWords.length) {
+      api.allowWords(frequencyWords);
+      allowedFreqCount = frequencyWords.length;
+    }
+    const Lang = global.AacLanguage;
+    const settings = Lang && typeof Lang.getSettings === "function" ? Lang.getSettings() : null;
+    const dictionary = settings && Array.isArray(settings.dictionary) ? settings.dictionary : [];
+    const key = dictionary.join("\n");
+    if (key !== allowedDictKey) {
+      if (dictionary.length) api.allowWords(dictionary);
+      allowedDictKey = key;
+    }
+  }
+
   function mergeFills(words, completions, corrections, limit) {
     const api = rustApi();
     if (api && typeof api.mergeFills === "function") {
@@ -852,6 +872,7 @@
   }
 
   function assembleRustChips(text, caretPos, spellHits) {
+    registerAllowedWords();
     const words = rustChips(text, caretPos);
     if (!words) return null;
     const labels = [];
@@ -860,15 +881,17 @@
       if (label) labels.push(label);
     }
     const prefix = openPrefix(text, caretPos);
+    const phrase = labels;
     const completions = prefix ? prefixCompletions(prefix, 8) : [];
+    const corrections = spellHits || [];
     const limit = D.CHIP_LIMIT || 9;
     return {
-      chips: mergeFills(labels, completions, spellHits || [], limit).map((word) => ({
+      chips: mergeFills(phrase, completions, corrections, limit).map((word) => ({
         text: word,
         action: "append"
       })),
       prefix: prefix,
-      wantSpell: !!prefix && labels.length + completions.length < SPELL_BELOW
+      wantSpell: !!prefix && phrase.length + completions.length < SPELL_BELOW
     };
   }
 

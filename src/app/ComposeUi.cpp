@@ -222,6 +222,7 @@ void ComposeUi::refreshLiveBoards()
 
 void ComposeUi::syncFromSettings()
 {
+    allowDictionaryWords();
     noteHarper();
     if (isOpen()) {
         refresh();
@@ -899,7 +900,36 @@ void ComposeUi::loadPredictor()
         m_predictWarned = true;
         GAZER_WARN << "Word predictions unavailable:" << err;
     }
+    allowLexiconWords();
+    allowDictionaryWords();
     loadSpokenLines();
+}
+
+void ComposeUi::allowLexiconWords()
+{
+    const QStringList lexicon = m_predictor.lexiconWords();
+    if (lexicon.isEmpty()) {
+        return;
+    }
+    rust::Vec<rust::String> words;
+    words.reserve(static_cast<std::size_t>(lexicon.size()));
+    for (const QString& word : lexicon) {
+        words.push_back(rustString(word));
+    }
+    core_ffi::allow_words(std::move(words));
+}
+
+void ComposeUi::allowDictionaryWords()
+{
+    if (m_settings.harperDictionary.isEmpty()) {
+        return;
+    }
+    rust::Vec<rust::String> words;
+    words.reserve(static_cast<std::size_t>(m_settings.harperDictionary.size()));
+    for (const QString& word : m_settings.harperDictionary) {
+        words.push_back(rustString(word));
+    }
+    core_ffi::allow_words(std::move(words));
 }
 
 void ComposeUi::updatePredictions()
@@ -964,6 +994,10 @@ void ComposeUi::appendWordPredictions()
             if (hit.replacesPrevious || hit.word.isEmpty()) {
                 continue;
             }
+            const QByteArray bytes = hit.word.toUtf8();
+            if (!core_ffi::is_allowed_word(core_text::viewUtf8(bytes))) {
+                continue;
+            }
             into.push_back(rustString(hit.word));
         }
     };
@@ -1018,7 +1052,6 @@ void ComposeUi::acceptPrediction(int slot)
     const ShownPrediction shown = m_shown[slot];
     dismissPhraseChooser();
     m_buffer.replaceRange(shown.start, shown.end, shown.insertText);
-    rememberPhrase(m_buffer.text());
     commitEdit();
 }
 

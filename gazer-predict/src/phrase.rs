@@ -39,6 +39,12 @@ impl Surfaces {
 pub struct PhraseBank {
     lines: Vec<Vec<Token>>,
     words: HashMap<String, Surfaces>,
+    /// Normalized words from the lines this bank was built with.
+    /// Words added later with [`Self::add_line`] are not included.
+    shipped: HashSet<String>,
+    /// Extra real words registered by the host: the wide lexicon and the
+    /// person's spelling dictionary. Suggestions never leave `shipped` ∪ `extra`.
+    extra: HashSet<String>,
 }
 
 impl PhraseBank {
@@ -50,7 +56,7 @@ impl PhraseBank {
     pub fn from_lines<S: AsRef<str>>(lines: &[S]) -> Self {
         let mut bank = Self::new();
         for line in lines {
-            bank.add_line(line.as_ref());
+            bank.add_line_inner(line.as_ref(), true);
         }
         bank
     }
@@ -59,7 +65,12 @@ impl PhraseBank {
     ///
     /// A leading capital that only exists because the word started a sentence is
     /// stored lowercase. Proper names, `I`, and any other capital stay.
+    /// These words are not marked as shipped vocabulary.
     pub fn add_line(&mut self, text: &str) {
+        self.add_line_inner(text, false);
+    }
+
+    fn add_line_inner(&mut self, text: &str, shipped: bool) {
         for sentence in sentences(text) {
             if sentence.is_empty() {
                 continue;
@@ -68,6 +79,9 @@ impl PhraseBank {
             for (index, token) in sentence.iter().enumerate() {
                 let mut token = token.clone();
                 token.display = stored_display(&token.display, &token.norm, index == 0);
+                if shipped && !token.norm.is_empty() {
+                    self.shipped.insert(token.norm.clone());
+                }
                 self.words
                     .entry(token.norm.clone())
                     .or_default()
@@ -76,6 +90,36 @@ impl PhraseBank {
             }
             self.lines.push(stored);
         }
+    }
+
+    /// True when `word` occurred in the lines passed to [`Self::from_lines`].
+    pub fn is_shipped_word(&self, word: &str) -> bool {
+        let norm = crate::tokenize::normalize_word(word);
+        !norm.is_empty() && self.shipped.contains(&norm)
+    }
+
+    /// Remember more real words. A later call adds to the set. It does not remove.
+    pub fn allow_words<I, S>(&mut self, words: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        for word in words {
+            let norm = crate::tokenize::normalize_word(word.as_ref());
+            if !norm.is_empty() {
+                self.extra.insert(norm);
+            }
+        }
+    }
+
+    fn allows(&self, norm: &str) -> bool {
+        self.shipped.contains(norm) || self.extra.contains(norm)
+    }
+
+    /// True when a chip may show `word`.
+    pub fn is_allowed_word(&self, word: &str) -> bool {
+        let norm = crate::tokenize::normalize_word(word);
+        !norm.is_empty() && self.allows(&norm)
     }
 
     /// Next words for `sentence`, then other bank words that match `prefix`.
@@ -92,6 +136,9 @@ impl PhraseBank {
         let mut out = Vec::new();
         let mut seen = HashSet::new();
         for (norm, display) in self.continuations(sentence, prefix) {
+            if !self.allows(&norm) {
+                continue;
+            }
             push_hit(&mut out, &mut seen, &norm, &display, sentence_start, limit);
             if out.len() == limit {
                 return out;
@@ -103,7 +150,7 @@ impl PhraseBank {
         let mut rest: Vec<(u32, &str, &str)> = self
             .words
             .iter()
-            .filter(|(norm, _)| prefix_matches(norm, prefix))
+            .filter(|(norm, _)| self.allows(norm) && prefix_matches(norm, prefix))
             .filter_map(|(norm, surfaces)| {
                 let display = surfaces.best()?;
                 Some((surfaces.total(), norm.as_str(), display))

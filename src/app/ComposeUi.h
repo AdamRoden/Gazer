@@ -432,6 +432,8 @@ private:
     void layoutPredictRow(PageDocument& doc) const;
     void layoutPhraseBox(PageDocument& doc) const;
     void loadPredictor();
+    void allowLexiconWords();
+    void allowDictionaryWords();
     void loadSpokenLines();
     void rememberPhrase(const QString& text);
     void closeItemEdit();

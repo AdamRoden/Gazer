@@ -466,15 +466,6 @@
     if (typeof opts.setText === "function") {
       opts.setText(text.slice(0, start) + piece + text.slice(end), start + piece.length);
     }
-    if (global.VoicePredict && typeof VoicePredict.rustReady === "function" && VoicePredict.rustReady()) {
-      const spoken = opts.getText ? opts.getText() : "";
-      if (typeof VoicePredict.noteSpoken === "function") VoicePredict.noteSpoken(spoken);
-    } else if (global.VoicePredict && typeof VoicePredict.recordAccept === "function") {
-      const ctx = replacePrev
-        ? (lastSnap.ctxWords || []).slice(0, -1)
-        : lastSnap.ctxWords || [];
-      VoicePredict.recordAccept(ctx, label);
-    }
     if (opts.onChange) opts.onChange();
   }
 

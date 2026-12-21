@@ -28,6 +28,7 @@ impl SpeakPane {
     pub fn open() -> Self {
         settings::load_spoken_lines();
         let load = settings::load_speak_settings();
+        gazer_predict::allow_words(&load.settings.dictionary);
         let lint_config =
             crate::harper::lint_job_config(&load.settings.dialect, &load.settings.dictionary);
         let settings_status = settings_line(&load);
@@ -101,8 +102,6 @@ impl SpeakPane {
                     let (next, caret) =
                         apply_chip(&self.phrase.text, self.phrase.caret_utf16, &chip);
                     self.write_phrase(next, caret);
-                    let spoken = self.phrase.text.clone();
-                    self.remember_phrase(&spoken);
                     ui.memory_mut(|mem| mem.request_focus(id));
                 }
             }
@@ -158,6 +157,7 @@ impl SpeakPane {
         if settings::speak_form(ui, &mut self.settings, &mut self.speak_draft) {
             self.lint_config =
                 crate::harper::lint_job_config(&self.settings.dialect, &self.settings.dictionary);
+            gazer_predict::allow_words(&self.settings.dictionary);
         }
         if ui.button("Save speak keys").clicked() {
             self.speak_notice = match settings::settings_file() {

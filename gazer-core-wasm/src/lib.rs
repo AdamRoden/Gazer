@@ -58,6 +58,18 @@ pub fn merge_fills(
     string_array(merged)
 }
 
+/// True when `word` is in the shipped phrase lines, not a line this person added.
+#[wasm_bindgen(js_name = isShippedWord)]
+pub fn is_shipped_word(word: &str) -> bool {
+    gazer_predict::is_shipped_word(word)
+}
+
+/// Remember real words from the page lexicon or the spelling dictionary.
+#[wasm_bindgen(js_name = allowWords)]
+pub fn allow_words(words: JsValue) {
+    gazer_predict::allow_words(&string_list(&words));
+}
+
 /// Add saved utterances. One phrase per line. Blank lines and `#` comments are skipped.
 #[wasm_bindgen(js_name = loadSpokenLines)]
 pub fn load_spoken_lines(text: &str) {
