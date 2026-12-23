@@ -224,15 +224,15 @@ impl Theme {
         }
         let darker = stepped_weight(tone.weight, HOVER_TONE_STEPS);
         if tone.family == "accent" {
-            return mix_tone(self.accent, darker);
+            return mix_tone_inner(self.accent, darker);
         }
         if tone.family == "bg" {
-            return mix_tone(canvas, darker);
+            return mix_tone_inner(canvas, darker);
         }
         if let Some(family) = picker_family_index(&tone.family) {
             return picker_color(family, darker).unwrap_or(rest);
         }
-        mix_tone(rest, darker)
+        mix_tone_inner(rest, darker)
     }
 
     pub fn readable_foreground(&self, fill: Rgba, authored: &str, canvas: Rgba) -> Rgba {
@@ -276,10 +276,10 @@ impl Theme {
         }
         let tone = parse_tone_token(&token)?;
         if tone.family == "accent" {
-            return Some(mix_tone(self.accent, tone.weight));
+            return Some(mix_tone_inner(self.accent, tone.weight));
         }
         if tone.family == "bg" || tone.family == "surface" {
-            return Some(mix_tone(canvas, tone.weight));
+            return Some(mix_tone_inner(canvas, tone.weight));
         }
         picker_color(picker_family_index(&tone.family)?, tone.weight)
     }
@@ -403,6 +403,124 @@ pub fn contrast_on(fill: Rgba) -> Rgba {
     }
 }
 
+/// Mix `seed` toward white or black by tone weight, matching Qt `mixTone`.
+pub fn mix_tone(seed: Rgba, weight: i32) -> Rgba {
+    mix_tone_inner(seed, weight)
+}
+
+const PROGRESS_HSL_DISTANCE: f64 = 0.60;
+const PROGRESS_LUMINANCE_SHIFT: f64 = 0.8;
+
+/// Shift progress toward the foreground when it sits too close to the fill.
+pub fn progress_on_fill(fill: Rgba, progress: Rgba, foreground: Rgba, canvas: Rgba) -> Rgba {
+    if progress.a == 0 {
+        return progress;
+    }
+    let surface = composite_over(fill, canvas);
+    let distance = hsl_distance(progress, surface);
+    if distance >= PROGRESS_HSL_DISTANCE {
+        return progress;
+    }
+    let ink = if foreground.a > 0 {
+        composite_over(foreground, surface)
+    } else {
+        contrast_on(surface)
+    };
+    let from = relative_luminance(progress);
+    let toward = relative_luminance(ink);
+    if (toward - from).abs() < 1e-4 {
+        return progress;
+    }
+    let closeness = 1.0 - distance / PROGRESS_HSL_DISTANCE;
+    let target = from + PROGRESS_LUMINANCE_SHIFT * closeness * (toward - from);
+    recolor_to_luminance(progress, target)
+}
+
+fn hsl_distance(a: Rgba, b: Rgba) -> f64 {
+    let (h1, s1, l1) = rgb_to_hsl(a);
+    let (h2, s2, l2) = rgb_to_hsl(b);
+    let ds = (s1 - s2).abs() as f64 / 255.0;
+    let dl = (l1 - l2).abs() as f64 / 255.0;
+    let mut dh = 0.0;
+    if s1 > 0 && s2 > 0 {
+        let mut arc = (h1 - h2).abs();
+        if arc > 180 {
+            arc = 360 - arc;
+        }
+        dh = (arc as f64 / 180.0) * (s1.min(s2) as f64 / 255.0);
+    }
+    dh + ds + dl
+}
+
+fn recolor_to_luminance(color: Rgba, target: f64) -> Rgba {
+    let (h, s, _) = rgb_to_hsl(color);
+    let at = |lightness: i32| hsl_to_rgb(h, s, lightness.clamp(0, 255), color.a);
+    let mut lo = 0;
+    let mut hi = 255;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if relative_luminance(at(mid)) < target {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let mut best = lo;
+    if lo > 0 {
+        let at_lo = (relative_luminance(at(lo)) - target).abs();
+        let at_prev = (relative_luminance(at(lo - 1)) - target).abs();
+        if at_prev < at_lo {
+            best = lo - 1;
+        }
+    }
+    at(best)
+}
+
+fn hsl_to_rgb(h: i32, s: i32, l: i32, a: u8) -> Rgba {
+    let hf = f64::from(h).rem_euclid(360.0) / 360.0;
+    let sf = f64::from(s) / 255.0;
+    let lf = f64::from(l) / 255.0;
+    if sf <= 1e-9 {
+        let v = (lf * 255.0).round() as u8;
+        return Rgba {
+            r: v,
+            g: v,
+            b: v,
+            a,
+        };
+    }
+    let q = if lf < 0.5 {
+        lf * (1.0 + sf)
+    } else {
+        lf + sf - lf * sf
+    };
+    let p = 2.0 * lf - q;
+    let hue = |mut t: f64| {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        let c = if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        };
+        (c * 255.0).round().clamp(0.0, 255.0) as u8
+    };
+    Rgba {
+        r: hue(hf + 1.0 / 3.0),
+        g: hue(hf),
+        b: hue(hf - 1.0 / 3.0),
+        a,
+    }
+}
+
 pub fn contrast_ratio(a: Rgba, b: Rgba) -> f64 {
     let l1 = relative_luminance(a);
     let l2 = relative_luminance(b);
@@ -506,7 +624,7 @@ fn tone_ref(token: &str) -> ToneRef {
     })
 }
 
-fn mix_tone(seed: Rgba, weight: i32) -> Rgba {
+fn mix_tone_inner(seed: Rgba, weight: i32) -> Rgba {
     let weight = if tone_index(weight).is_some() {
         weight
     } else {

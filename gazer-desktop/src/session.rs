@@ -465,7 +465,34 @@ impl Session {
     }
 
     pub fn hover_custom(&self) -> bool {
-        self.bool("hoverCustom")
+        if self
+            .doc
+            .get("hoverCustom")
+            .and_then(Value::as_bool)
+            .is_some()
+        {
+            return self.bool("hoverCustom");
+        }
+        if let Some(use_progress) = self
+            .doc
+            .get("hoverUseProgressColor")
+            .and_then(Value::as_bool)
+        {
+            return !use_progress;
+        }
+        false
+    }
+
+    pub fn progress_style(&self) -> gazer_core::page::ProgressStyle {
+        style_from_flags(gazer_core::progress_style_flags(&self.doc, false))
+    }
+
+    pub fn mouse_progress_style(&self) -> gazer_core::page::ProgressStyle {
+        style_from_flags(gazer_core::progress_style_flags(&self.doc, true))
+    }
+
+    pub fn mouse_pick_style(&self) -> i32 {
+        gazer_core::mouse_pick_flags(&self.doc)
     }
 
     pub fn flash_custom(&self) -> bool {
@@ -910,6 +937,15 @@ impl Session {
             return Err("AppData is not set".to_string());
         };
         write_settings_file(&path, &self.raw)
+    }
+}
+
+fn style_from_flags(flags: (bool, bool, bool)) -> gazer_core::page::ProgressStyle {
+    gazer_core::page::ProgressStyle {
+        radial: flags.0,
+        pie: flags.1,
+        fill: flags.2,
+        fill_dir: gazer_core::page::FillDir::Center,
     }
 }
 

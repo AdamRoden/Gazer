@@ -31,6 +31,8 @@ pub struct AssistRuntime {
     pending_left_drag: bool,
     pending_click: Option<String>,
     pending_move: bool,
+    pick_flash_until_ms: i64,
+    pick_flash_at: Option<(f64, f64)>,
     scroll_rem_v: f64,
     scroll_rem_h: f64,
     last_ms: i64,
@@ -66,6 +68,8 @@ impl AssistRuntime {
             pending_left_drag: false,
             pending_click: None,
             pending_move: false,
+            pick_flash_until_ms: 0,
+            pick_flash_at: None,
             scroll_rem_v: 0.0,
             scroll_rem_h: 0.0,
             last_ms: -1,
@@ -239,6 +243,8 @@ impl AssistRuntime {
                     let _ = self.mag.begin_zoom(rx, ry, pixel_screen);
                 }
                 MagPickEvent::Placed { x: px, y: py } => {
+                    self.pick_flash_at = Some((f64::from(px), f64::from(py)));
+                    self.pick_flash_until_ms = now_ms + 60;
                     self.finish_place(px, py, screen);
                 }
                 MagPickEvent::None => {}
@@ -394,6 +400,14 @@ impl AssistRuntime {
     pub fn arm_gaze_move(&mut self) {
         self.pending_move = true;
         self.mag.arm(self.mag.mag_enabled);
+    }
+
+    pub fn pick_flashing(&self, now_ms: i64) -> bool {
+        self.pick_flash_at.is_some() && now_ms < self.pick_flash_until_ms
+    }
+
+    pub fn pick_flash_at(&self) -> Option<(f64, f64)> {
+        self.pick_flash_at
     }
 
     pub fn stop_loops(&mut self) {

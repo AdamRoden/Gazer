@@ -13,14 +13,16 @@ use gazer_core::mapping::{load_mapping_file, MappingProfile};
 use crate::actions::{self, Mods, Phrase, Pointer};
 use crate::assist::AssistRuntime;
 use crate::commands::{self, CommandOut};
+use crate::fonts;
 use crate::gaze::{self, Tracker};
 use crate::head::Drive;
 use crate::icons::{self, Icons};
 use crate::inject;
-use crate::overlay::PaintedRegion;
+use crate::key_glyphs;
+use crate::overlay::{self, PaintedRegion};
 use crate::pages::PageStack;
 use crate::session::Session;
-use crate::theme::{contrast_on, mix, Rgba, Theme};
+use crate::theme::{contrast_on, mix, mix_tone, progress_on_fill, Rgba, Theme};
 
 use gazer_core::page::{
     activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
@@ -30,7 +32,8 @@ use gazer_core::page::{
     uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, ArmKind,
     ArmedPointer, AutoClosePhase, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface,
     BoardTarget, DispatchDecision, DragPhase, DrawerPhase, DwellPhaseBank, DwellStateMachine,
-    KeyGravityCell, KeyGravityQuery, MoveMode, PageAction, PageDocument, HOVER_DELAY_MS,
+    KeyGravityCell, KeyGravityQuery, MoveMode, PageAction, PageDocument, ProgressStyle,
+    HOVER_DELAY_MS,
 };
 
 enum ActionRun {
@@ -164,6 +167,10 @@ impl BoardView {
         self.flash_id.clear();
         self.dismiss_shown = None;
         self.drawer_phase = DrawerPhase::Idle;
+    }
+
+    pub fn theme(&self) -> Theme {
+        Theme::from_settings(self.session.settings_doc())
     }
 
     pub fn apply_desktop(&mut self, desktop: &gazer_core::DesktopSettings) {
@@ -539,11 +546,12 @@ impl BoardView {
                 String::new()
             },
             fade_ids,
+            shift_held: self.session.prop("mod.shift"),
         };
         paint_layout(
             ui.ctx(),
             &painter,
-            viewport.min,
+            viewport,
             &layout,
             &look,
             &self.session,
@@ -1220,6 +1228,7 @@ impl BoardView {
             self.now_ms,
             self.last_aim,
             dwell_progress,
+            crate::overlays::PickPaint::from_session(&self.session, &theme),
         );
         self.painted
             .extend(assist_painted.into_iter().map(PaintedRegion::rect));
@@ -1392,6 +1401,7 @@ struct PaintLook {
     hover_on: bool,
     flash_id: String,
     fade_ids: Vec<String>,
+    shift_held: bool,
 }
 
 impl PaintLook {
@@ -1597,7 +1607,7 @@ fn phrase_display(target: &BoardTarget) -> bool {
 fn paint_layout(
     ctx: &egui::Context,
     painter: &egui::Painter,
-    origin: egui::Pos2,
+    viewport: egui::Rect,
     layout: &BoardLayout,
     look: &PaintLook,
     session: &Session,
@@ -1605,12 +1615,21 @@ fn paint_layout(
     icons: &mut Icons,
     painted: &mut Vec<PaintedRegion>,
 ) {
+    let origin = viewport.min;
+    let screen = BoardRect {
+        x: 0.0,
+        y: 0.0,
+        w: f64::from(viewport.width()),
+        h: f64::from(viewport.height()),
+    };
     for page_id in page_paint_order(layout) {
         paint_page_layer(
-            ctx, painter, origin, layout, &page_id, false, look, session, theme, icons, painted,
+            ctx, painter, origin, screen, layout, &page_id, false, look, session, theme, icons,
+            painted,
         );
         paint_page_layer(
-            ctx, painter, origin, layout, &page_id, true, look, session, theme, icons, painted,
+            ctx, painter, origin, screen, layout, &page_id, true, look, session, theme, icons,
+            painted,
         );
     }
 }
@@ -1639,6 +1658,7 @@ fn paint_page_layer(
     ctx: &egui::Context,
     painter: &egui::Painter,
     origin: egui::Pos2,
+    screen: BoardRect,
     layout: &BoardLayout,
     page_id: &str,
     shell: bool,
@@ -1656,55 +1676,98 @@ fn paint_page_layer(
             paint_surface(painter, origin, surface, theme, canvas, 1.0, opacity);
         }
     }
-    for target in &layout.targets {
-        if target.page_id != page_id || target.shell != shell {
-            continue;
+    for pass_zones in [false, true] {
+        for target in &layout.targets {
+            if target.page_id != page_id || target.shell != shell {
+                continue;
+            }
+            let is_zone = target.grid_id.is_empty();
+            if is_zone != pass_zones {
+                continue;
+            }
+            paint_live_target(
+                ctx, painter, origin, screen, target, look, session, theme, canvas, opacity, icons,
+                painted,
+            );
         }
-        let key = aim_key(target);
-        let on_hover = look.gaze_id == key;
-        let flashing = look.flash_id == key;
-        let progress = if on_hover { look.progress } else { 0.0 };
-        let show_progress = flashing || (on_hover && (progress > 0.0 || look.scan_complete));
-        if hides_until_progress(target.rect, target.dwell) && !show_progress {
-            continue;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_live_target(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    screen: BoardRect,
+    target: &BoardTarget,
+    look: &PaintLook,
+    session: &Session,
+    theme: &Theme,
+    canvas: Rgba,
+    opacity: f32,
+    icons: &mut Icons,
+    painted: &mut Vec<PaintedRegion>,
+) {
+    let key = aim_key(target);
+    let on_hover = look.gaze_id == key;
+    let flashing = look.flash_id == key;
+    let progress = if on_hover { look.progress } else { 0.0 };
+    let show_progress = flashing || (on_hover && (progress > 0.0 || look.scan_complete));
+    if hides_until_progress(target.rect, target.dwell) && !show_progress {
+        return;
+    }
+    let content = target.rect.intersect(screen);
+    let progress_zone = if content.is_empty() {
+        target.dwell.intersect(screen)
+    } else {
+        content
+    };
+    let mut live = target.clone();
+    if content.is_empty() {
+        if !show_progress || progress_zone.is_empty() {
+            return;
         }
-        painted.push(painted_chip(origin, target));
-        let mut live = target.clone();
-        let role = target.role.trim().to_ascii_lowercase();
-        if role == "swatch" || role == "swatchrect" {
-            let color = session.swatch_color(&target.setting_key, &target.bind);
-            if !color.is_empty() {
-                live.background = color;
+        live.rect = progress_zone;
+    }
+    painted.push(painted_chip(origin, &live));
+    let role = target.role.trim().to_ascii_lowercase();
+    if role == "swatch" || role == "swatchrect" {
+        let color = session.swatch_color(&target.setting_key, &target.bind);
+        if !color.is_empty() {
+            live.background = color.clone();
+            if live.id == "p_swatch" || live.id == "s_swatch" {
+                live.caption = color.to_ascii_uppercase();
             }
         }
-        let label = if role == "slider" && !target.setting_key.is_empty() {
-            ((session.slider_ratio(&target.setting_key) * 100.0).round() as i32).to_string()
-        } else if target.setting_key.is_empty() {
-            target.label.clone()
-        } else {
-            session.label(&target.setting_key)
-        };
-        let active = !target.bind.is_empty() && session.prop(&target.bind);
-        let locked = session.locked(&target.bind);
-        paint_target(
-            ctx,
-            painter,
-            origin,
-            &live,
-            1.0,
-            progress,
-            look.hover_on && on_hover,
-            flashing,
-            opacity,
-            &label,
-            theme,
-            canvas,
-            active,
-            locked,
-            &ProgressChrome::from_session(session),
-            icons,
-        );
     }
+    let mut label = if role == "slider" && !target.setting_key.is_empty() {
+        ((session.slider_ratio(&target.setting_key) * 100.0).round() as i32).to_string()
+    } else if target.setting_key.is_empty() {
+        target.label.clone()
+    } else {
+        session.label(&target.setting_key)
+    };
+    label = key_glyphs::display_label(&label, &target.icon, &target.actions, look.shift_held);
+    let active = !target.bind.is_empty() && session.prop(&target.bind);
+    let locked = session.locked(&target.bind);
+    paint_target(
+        ctx,
+        painter,
+        origin,
+        &live,
+        1.0,
+        progress,
+        look.hover_on && on_hover,
+        flashing,
+        opacity,
+        &label,
+        theme,
+        canvas,
+        active,
+        locked,
+        &ProgressChrome::from_session(session),
+        icons,
+    );
 }
 
 fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Rect {
@@ -1825,7 +1888,7 @@ fn paint_target(
     let rect = chip_rect_scaled(origin, target, scale);
     let role = target.role.trim().to_ascii_lowercase();
     let on = active && !target.bind.is_empty();
-    let fill = theme.resolve_fill(&target.background, canvas, false, on || locked);
+    let fill = theme.resolve_fill(&target.background, canvas, hovered, on || locked);
     let mut fg = theme.readable_foreground(fill, &target.foreground, canvas);
     if on || locked {
         fg = if crate::theme::contrast_ratio(theme.accent, fill) >= 4.5 {
@@ -1854,7 +1917,9 @@ fn paint_target(
                 scale,
                 opacity,
             );
-            paint_slider(&painter, rect, theme, caption, scale);
+            paint_slider(
+                &painter, rect, theme, caption, progress, chrome, target, canvas, scale,
+            );
         }
         "scrollbar" => {
             paint_chrome(
@@ -1878,7 +1943,8 @@ fn paint_target(
             paint_scrollbar(&painter, rect, theme, &target.caption, scale);
         }
         "tab" => paint_tab(
-            &painter, rect, target, caption, theme, canvas, on, progress, scale,
+            ctx, &painter, icons, rect, target, caption, theme, canvas, hovered, on, progress,
+            scale,
         ),
         "swatch" | "swatchrect" => {
             paint_swatch(
@@ -1887,9 +1953,12 @@ fn paint_target(
                 target,
                 theme,
                 canvas,
+                hovered,
                 on,
+                progress,
                 role == "swatchrect",
                 scale,
+                chrome,
             );
         }
         "label" | "value" | "display" | "face" => {
@@ -1944,8 +2013,11 @@ fn paint_target(
                 opacity,
             );
             paint_toggle(
+                ctx,
                 &painter,
+                icons,
                 rect,
+                target,
                 caption,
                 fg,
                 theme,
@@ -2012,7 +2084,11 @@ fn paint_target(
             );
         }
     }
-    if progress > 0.0 && target.interactive {
+    let owns_progress = matches!(
+        role.as_str(),
+        "slider" | "scrollbar" | "tab" | "swatch" | "swatchrect"
+    );
+    if progress > 0.0 && target.interactive && !owns_progress {
         paint_progress(
             &painter,
             rect,
@@ -2020,6 +2096,8 @@ fn paint_target(
             target,
             theme,
             canvas,
+            fill,
+            fg,
             chrome,
             scale,
             opacity,
@@ -2147,19 +2225,81 @@ fn paint_edges(
         );
         return;
     }
-    let stroke = |width: f32| egui::Stroke::new(width, color32(color));
-    if top > 0.0 {
-        painter.line_segment([rect.left_top(), rect.right_top()], stroke(top));
+    paint_rounded_edge_ring(painter, rect, corners, [top, right, bottom, left], color);
+}
+
+fn paint_rounded_edge_ring(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    corners: egui::CornerRadius,
+    edges: [f32; 4],
+    color: Rgba,
+) {
+    let [top, right, bottom, left] = edges;
+    let inner = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + left, rect.top() + top),
+        egui::pos2(rect.right() - right, rect.bottom() - bottom),
+    );
+    if inner.width() <= 0.5 || inner.height() <= 0.5 {
+        painter.rect_filled(rect, corners, color32(color));
+        return;
     }
-    if right > 0.0 {
-        painter.line_segment([rect.right_top(), rect.right_bottom()], stroke(right));
+    let inner_corners = egui::CornerRadius {
+        nw: corners.nw.saturating_sub(top.max(left).round() as u8),
+        ne: corners.ne.saturating_sub(top.max(right).round() as u8),
+        se: corners.se.saturating_sub(bottom.max(right).round() as u8),
+        sw: corners.sw.saturating_sub(bottom.max(left).round() as u8),
+    };
+    let mut mesh = egui::Mesh::default();
+    let outer = rounded_rect_points(rect, corners);
+    let hole = rounded_rect_points(inner, inner_corners);
+    let color = color32(color);
+    let base = mesh.vertices.len() as u32;
+    for point in outer.iter().chain(hole.iter()) {
+        mesh.colored_vertex(*point, color);
     }
-    if bottom > 0.0 {
-        painter.line_segment([rect.left_bottom(), rect.right_bottom()], stroke(bottom));
+    let n = outer.len() as u32;
+    for i in 0..n {
+        let next = (i + 1) % n;
+        mesh.add_triangle(base + i, base + next, base + n + next);
+        mesh.add_triangle(base + i, base + n + next, base + n + i);
     }
-    if left > 0.0 {
-        painter.line_segment([rect.left_top(), rect.left_bottom()], stroke(left));
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn rounded_rect_points(rect: egui::Rect, corners: egui::CornerRadius) -> Vec<egui::Pos2> {
+    let radii = [
+        f32::from(corners.nw),
+        f32::from(corners.ne),
+        f32::from(corners.se),
+        f32::from(corners.sw),
+    ];
+    let centers = [
+        egui::pos2(rect.left() + radii[0], rect.top() + radii[0]),
+        egui::pos2(rect.right() - radii[1], rect.top() + radii[1]),
+        egui::pos2(rect.right() - radii[2], rect.bottom() - radii[2]),
+        egui::pos2(rect.left() + radii[3], rect.bottom() - radii[3]),
+    ];
+    let starts = [180.0_f32, 270.0, 0.0, 90.0];
+    let mut points = Vec::new();
+    for corner in 0..4 {
+        let radius = radii[corner];
+        if radius <= 0.5 {
+            points.push(match corner {
+                0 => rect.left_top(),
+                1 => rect.right_top(),
+                2 => rect.right_bottom(),
+                _ => rect.left_bottom(),
+            });
+            continue;
+        }
+        for step in 0..=6 {
+            let t = starts[corner] + 90.0 * (step as f32) / 6.0;
+            let rad = t.to_radians();
+            points.push(centers[corner] + egui::vec2(rad.cos(), rad.sin()) * radius);
+        }
     }
+    points
 }
 
 fn corner_radius(
@@ -2182,9 +2322,16 @@ fn corner_points(
     scale: f32,
 ) -> [f32; 4] {
     let raw = resolved_corners(radius, 8.0);
-    let max = (rect.width().min(rect.height()) * 0.5).max(0.0);
-    let fit = |value: f64| ((value as f32) * scale).clamp(0.0, max);
-    [fit(raw[0]), fit(raw[1]), fit(raw[2]), fit(raw[3])]
+    overlay::fit_corner_radii(
+        rect.width(),
+        rect.height(),
+        [
+            raw[0] as f32 * scale,
+            raw[1] as f32 * scale,
+            raw[2] as f32 * scale,
+            raw[3] as f32 * scale,
+        ],
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2201,100 +2348,271 @@ fn paint_chip_content(
     _row: bool,
 ) {
     let style = target.text_style.trim().to_ascii_lowercase();
+    if style == "row" {
+        paint_row_style(ctx, painter, icons, target, rect, caption, fg, theme, scale);
+        return;
+    }
     if style == "section" {
         let bar = egui::Rect::from_center_size(
             egui::pos2(rect.left() + 10.0 * scale, rect.center().y),
             egui::vec2(4.0 * scale, 14.0 * scale),
         );
         painter.rect_filled(bar, 2.0, color32(theme.accent));
-        paint_fitted_text(
+        paint_fitted_text_aligned(
             painter,
             rect.with_min_x(rect.left() + 16.0 * scale),
             caption,
-            13.0 * scale,
-            10.0 * scale,
+            fonts::pt_to_px(13.0) * scale,
+            fonts::pt_to_px(10.0) * scale,
             color32(theme.text),
             true,
             false,
+            TextAlign::Left,
         );
         return;
     }
     let placement = live_placement(target, rect);
-    let has_icon = !target.icon.is_empty();
+    let mut has_icon = !target.icon.is_empty();
     let has_label = !caption.is_empty();
+    let mut align = text_align_for(target);
+    if has_icon && placement == "left" {
+        align = TextAlign::Left;
+    }
+    let pad = phrase_pad(rect, scale);
     if has_icon {
-        let tint = if target.icon_tint.trim().is_empty() {
-            fg
-        } else {
-            theme
-                .resolve_token(&target.icon_tint, theme.bg_main)
-                .unwrap_or(fg)
-        };
         let icon = icons::icon_rect(rect, &placement, has_label, scale);
-        icons.paint(ctx, painter, &target.icon, icon, tint);
+        has_icon = icons.paint(ctx, painter, &target.icon, icon, fg);
+    }
+    if !has_label && !target.icon.is_empty() && !has_icon {
+        paint_fitted_text_aligned(
+            painter,
+            pad,
+            &target.icon,
+            fonts::pt_to_px(14.0) * scale,
+            fonts::pt_to_px(10.0) * scale,
+            color32(fg),
+            true,
+            false,
+            TextAlign::Center,
+        );
+        return;
     }
     if has_label {
-        let text_box = icons::label_rect(rect, &placement, has_icon, scale);
+        let text_box = if has_icon {
+            icons::label_rect(rect, &placement, true, scale)
+        } else {
+            pad
+        };
         let (start, min, bold, mono) = type_metrics(&style, scale);
-        paint_fitted_text(
-            painter,
-            text_box,
-            caption,
-            start,
-            min,
-            color32(
-                if style == "caption" && target.foreground.trim().is_empty() {
-                    theme.text_secondary
-                } else {
-                    fg
-                },
-            ),
-            bold,
-            mono,
-        );
+        let key_fill = style == "key" && !has_icon;
+        if key_fill {
+            paint_key_glyph(painter, text_box, caption, color32(fg), scale);
+        } else {
+            paint_fitted_text_aligned(
+                painter,
+                text_box,
+                caption,
+                start,
+                min,
+                color32(
+                    if style == "caption" && target.foreground.trim().is_empty() {
+                        theme.text_secondary
+                    } else {
+                        fg
+                    },
+                ),
+                bold,
+                mono,
+                align,
+            );
+        }
         if !target.caption.is_empty() && target.caption != caption {
             let cap = egui::Rect::from_min_max(
                 egui::pos2(text_box.left(), text_box.center().y + 2.0 * scale),
                 text_box.max,
             );
-            paint_fitted_text(
+            paint_fitted_text_aligned(
                 painter,
                 cap,
                 &target.caption,
-                12.0 * scale,
-                9.0 * scale,
+                fonts::pt_to_px(12.0) * scale,
+                fonts::pt_to_px(9.0) * scale,
                 color32(theme.text_secondary),
                 false,
                 false,
+                align,
             );
         } else if !target.caption.is_empty() && caption == target.label {
             let cap = egui::Rect::from_min_max(
                 egui::pos2(rect.left() + 6.0 * scale, rect.bottom() - 18.0 * scale),
                 egui::pos2(rect.right() - 6.0 * scale, rect.bottom() - 4.0 * scale),
             );
-            paint_fitted_text(
+            paint_fitted_text_aligned(
                 painter,
                 cap,
                 &target.caption,
-                12.0 * scale,
-                9.0 * scale,
+                fonts::pt_to_px(12.0) * scale,
+                fonts::pt_to_px(9.0) * scale,
                 color32(theme.text_secondary),
                 false,
                 false,
+                TextAlign::Center,
             );
         }
     } else if !target.caption.is_empty() {
-        paint_fitted_text(
+        paint_fitted_text_aligned(
             painter,
             rect.shrink(6.0 * scale),
             &target.caption,
-            12.0 * scale,
-            9.0 * scale,
+            fonts::pt_to_px(12.0) * scale,
+            fonts::pt_to_px(9.0) * scale,
             color32(theme.text_secondary),
             false,
             false,
+            TextAlign::Center,
         );
     }
+}
+
+fn phrase_pad(rect: egui::Rect, scale: f32) -> egui::Rect {
+    rect.shrink2(egui::vec2(12.0 * scale, 6.0 * scale))
+}
+
+fn text_align_for(target: &BoardTarget) -> TextAlign {
+    let role = target.role.trim().to_ascii_lowercase();
+    if role == "label" || role == "display" {
+        TextAlign::Left
+    } else {
+        TextAlign::Center
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TextAlign {
+    Left,
+    Center,
+    Right,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_row_style(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    icons: &mut Icons,
+    target: &BoardTarget,
+    rect: egui::Rect,
+    caption: &str,
+    fg: Rgba,
+    theme: &Theme,
+    scale: f32,
+) {
+    let pad_x = (rect.width() * 0.02).clamp(8.0 * scale, 14.0 * scale);
+    let box_ = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + pad_x, rect.top() + 4.0 * scale),
+        egui::pos2(rect.right() - pad_x, rect.bottom() - 4.0 * scale),
+    );
+    if box_.width() < 2.0 || box_.height() < 2.0 {
+        return;
+    }
+    let has_icon = !target.icon.is_empty();
+    let has_text = !caption.is_empty();
+    if has_icon && !has_text {
+        let side = (box_.width().min(box_.height()) * 0.55).clamp(16.0 * scale, 28.0 * scale);
+        let icon = egui::Rect::from_center_size(box_.center(), egui::vec2(side, side));
+        if !icons.paint(ctx, painter, &target.icon, icon, fg) {
+            paint_fitted_text_aligned(
+                painter,
+                box_,
+                &target.icon,
+                fonts::pt_to_px(14.0) * scale,
+                fonts::pt_to_px(10.0) * scale,
+                color32(fg),
+                true,
+                false,
+                TextAlign::Center,
+            );
+        }
+        return;
+    }
+    let mut text_left = box_.left();
+    if has_icon {
+        let side = (box_.height() * 0.62).clamp(16.0 * scale, 28.0 * scale);
+        let icon = egui::Rect::from_min_size(
+            egui::pos2(box_.left(), box_.center().y - side * 0.5),
+            egui::vec2(side, side),
+        );
+        if icons.paint(ctx, painter, &target.icon, icon, fg) {
+            text_left = icon.right() + 10.0 * scale;
+        }
+    }
+    let name_width = (box_.right() - text_left).max(0.0);
+    let caption_meta = target.caption.trim();
+    let gap = 10.0 * scale;
+    let mut name_limit = name_width;
+    let mut meta_w = 0.0;
+    if !caption_meta.is_empty() && name_width > gap + 48.0 * scale {
+        meta_w = (name_width * 0.40)
+            .max(48.0 * scale)
+            .min(name_width - 24.0 * scale - gap);
+        name_limit = (name_width - meta_w - gap).max(24.0 * scale);
+    }
+    paint_fitted_text_aligned(
+        painter,
+        egui::Rect::from_min_size(
+            egui::pos2(text_left, box_.top()),
+            egui::vec2(name_limit.max(1.0), box_.height()),
+        ),
+        caption,
+        fonts::pt_to_px(16.0) * scale,
+        fonts::pt_to_px(10.0) * scale,
+        color32(fg),
+        true,
+        false,
+        TextAlign::Left,
+    );
+    if meta_w > 1.0 {
+        paint_fitted_text_aligned(
+            painter,
+            egui::Rect::from_min_size(
+                egui::pos2(text_left + name_limit + gap, box_.top()),
+                egui::vec2(meta_w, box_.height()),
+            ),
+            caption_meta,
+            fonts::pt_to_px(13.0) * scale,
+            fonts::pt_to_px(9.0) * scale,
+            color32(theme.text_secondary),
+            false,
+            false,
+            TextAlign::Left,
+        );
+    }
+}
+
+fn paint_key_glyph(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    text: &str,
+    color: egui::Color32,
+    _scale: f32,
+) {
+    if text.is_empty() || rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let mut px = (rect.width().min(rect.height()) * 0.72).max(10.0);
+    let font = |size: f32| fonts::font_id(size, false, false);
+    while px > 10.0 {
+        let galley = painter.layout(text.to_owned(), font(px), color, rect.width());
+        if galley.size().x <= rect.width() + 0.5 && galley.size().y <= rect.height() + 0.5 {
+            break;
+        }
+        px -= 1.0;
+    }
+    let galley = painter.layout(text.to_owned(), font(px.max(10.0)), color, rect.width());
+    let pos = egui::pos2(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    painter.galley(pos, galley, color);
 }
 
 fn live_placement(target: &BoardTarget, rect: egui::Rect) -> String {
@@ -2316,15 +2634,16 @@ fn live_placement(target: &BoardTarget, rect: egui::Rect) -> String {
 }
 
 fn type_metrics(style: &str, scale: f32) -> (f32, f32, bool, bool) {
+    let px = |pt: f32| fonts::pt_to_px(pt) * scale;
     match style {
-        "caption" => (12.0 * scale, 9.0 * scale, false, false),
-        "body" => (18.0 * scale, 11.0 * scale, false, false),
-        "subtitle" => (20.0 * scale, 11.0 * scale, true, false),
-        "title" | "heading" => (24.0 * scale, 12.0 * scale, true, false),
-        "key" => (22.0 * scale, 10.0 * scale, false, false),
-        "mono" => (16.0 * scale, 10.0 * scale, false, true),
-        "section" => (13.0 * scale, 10.0 * scale, true, false),
-        _ => (14.0 * scale, 10.0 * scale, true, false),
+        "caption" => (px(12.0), px(9.0), false, false),
+        "body" => (px(18.0), px(11.0), false, false),
+        "subtitle" => (px(20.0), px(11.0), true, false),
+        "title" | "heading" => (px(24.0), px(12.0), true, false),
+        "key" => (px(22.0), px(10.0), false, false),
+        "mono" => (px(16.0), px(10.0), false, true),
+        "section" => (px(13.0), px(10.0), true, false),
+        _ => (px(14.0), px(10.0), true, false),
     }
 }
 
@@ -2336,28 +2655,49 @@ fn paint_fitted_text(
     start: f32,
     min: f32,
     color: egui::Color32,
-    _bold: bool,
+    bold: bool,
     mono: bool,
+) {
+    paint_fitted_text_aligned(
+        painter,
+        rect,
+        text,
+        start,
+        min,
+        color,
+        bold,
+        mono,
+        TextAlign::Center,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_fitted_text_aligned(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    text: &str,
+    start: f32,
+    min: f32,
+    color: egui::Color32,
+    bold: bool,
+    mono: bool,
+    align: TextAlign,
 ) {
     if text.is_empty() || rect.width() < 2.0 || rect.height() < 2.0 {
         return;
     }
-    let font_id = |size: f32| {
-        if mono {
-            egui::FontId::monospace(size)
-        } else {
-            egui::FontId::proportional(size)
-        }
-    };
+    let font_id = |size: f32| fonts::font_id(size, bold, mono);
     let px = fit_font_px(start, min, text, rect.width(), rect.height(), |size| {
         let galley = painter.layout(text.to_owned(), font_id(size), color, rect.width());
         (galley.size().x, galley.size().y)
     });
     let galley = painter.layout(text.to_owned(), font_id(px), color, rect.width());
-    let pos = egui::pos2(
-        rect.center().x - galley.size().x * 0.5,
-        rect.center().y - galley.size().y * 0.5,
-    );
+    let x = match align {
+        TextAlign::Left => rect.left(),
+        TextAlign::Center => rect.center().x - galley.size().x * 0.5,
+        TextAlign::Right => rect.right() - galley.size().x,
+    };
+    let pos = egui::pos2(x, rect.center().y - galley.size().y * 0.5);
     painter.galley(pos, galley, color);
 }
 
@@ -2393,8 +2733,11 @@ pub(crate) fn fit_font_px(
 
 #[allow(clippy::too_many_arguments)]
 fn paint_toggle(
+    ctx: &egui::Context,
     painter: &egui::Painter,
+    icons: &mut Icons,
     rect: egui::Rect,
+    target: &BoardTarget,
     label: &str,
     fg: Rgba,
     theme: &Theme,
@@ -2403,12 +2746,13 @@ fn paint_toggle(
     scale: f32,
 ) {
     let pad = 10.0 * scale;
+    let gap = 8.0 * scale;
     let mut h = (rect.height() * 0.42).clamp(14.0 * scale, 22.0 * scale);
     if rect.height() < h + 8.0 * scale {
         h = (rect.height() - 8.0 * scale).max(8.0 * scale);
     }
     let mut w = h * 1.8;
-    let max_track = (rect.width() - pad * 2.0 - 8.0 * scale).max(0.0);
+    let max_track = (rect.width() - pad * 2.0 - gap).max(0.0);
     if w > max_track {
         w = max_track;
         h = w / 1.8;
@@ -2417,11 +2761,11 @@ fn paint_toggle(
         egui::pos2(rect.right() - pad - w, rect.center().y - h * 0.5),
         egui::vec2(w, h),
     );
-    let fill = if on {
-        theme.accent
-    } else {
-        mix(canvas, Rgba::rgb(255, 255, 255), 0.2)
-    };
+    let seed = if canvas.a == 0 { theme.bg_main } else { canvas };
+    let mut fill = if on { theme.accent } else { mix_tone(seed, 80) };
+    if fill.a == 0 {
+        fill = mix_tone(seed, 80);
+    }
     painter.rect_filled(track, h * 0.5, color32(fill));
     let d = (h - 6.0 * scale).max(8.0 * scale);
     let x = if on {
@@ -2434,19 +2778,28 @@ fn paint_toggle(
         d * 0.5,
         color32(contrast_on(fill)),
     );
-    if !label.is_empty() {
-        let text = rect
-            .with_max_x(track.left() - 8.0 * scale)
-            .shrink(4.0 * scale);
-        paint_fitted_text(
+    let text = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + pad, rect.top()),
+        egui::pos2((track.left() - gap).max(rect.left() + pad), rect.bottom()),
+    );
+    if text.width() <= 2.0 {
+        return;
+    }
+    if !target.icon.is_empty() {
+        paint_chip_content(
+            ctx, painter, icons, target, text, label, fg, theme, scale, false,
+        );
+    } else if !label.is_empty() {
+        paint_fitted_text_aligned(
             painter,
             text,
             label,
-            13.0 * scale,
-            10.0 * scale,
+            fonts::pt_to_px(13.0) * scale,
+            fonts::pt_to_px(10.0) * scale,
             color32(fg),
             true,
             false,
+            TextAlign::Right,
         );
     }
 }
@@ -2502,55 +2855,109 @@ fn paint_swatch(
     target: &BoardTarget,
     theme: &Theme,
     canvas: Rgba,
+    hovered: bool,
     on: bool,
+    progress: f32,
     rounded: bool,
     scale: f32,
+    chrome: &ProgressChrome,
 ) {
     let fill = theme
         .resolve_token(&target.background, canvas)
         .unwrap_or(theme.accent);
+    if fill.a == 0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
     let ink = contrast_on(fill);
-    if rounded {
+    let (well, rad) = if rounded {
         let pad = (rect.width().min(rect.height()) * 0.06).clamp(1.5 * scale, 5.0 * scale);
         let well = rect.shrink(pad);
         let rad = (well.width().min(well.height()) * 0.28).clamp(3.0 * scale, 10.0 * scale);
-        painter.rect_filled(well, rad, color32(fill));
-        painter.rect_stroke(
-            well,
-            rad,
-            egui::Stroke::new(if on { 2.4 * scale } else { 1.0 * scale }, color32(ink)),
-            egui::StrokeKind::Inside,
-        );
+        (well, rad)
     } else {
         let pad = (rect.width().min(rect.height()) * 0.14).clamp(4.0 * scale, 16.0 * scale);
         let d = (rect.width().min(rect.height()) - 2.0 * pad).max(8.0 * scale);
-        painter.circle_filled(rect.center(), d * 0.5, color32(fill));
-        painter.circle_stroke(
-            rect.center(),
+        (
+            egui::Rect::from_center_size(rect.center(), egui::vec2(d, d)),
             d * 0.5,
-            egui::Stroke::new(if on { 2.4 * scale } else { 1.0 * scale }, color32(ink)),
+        )
+    };
+    if well.width() <= 0.0 || well.height() <= 0.0 {
+        return;
+    }
+    let ring_w = if on {
+        (rad * 0.35).clamp(2.0 * scale, 3.2 * scale)
+    } else if hovered {
+        1.5 * scale
+    } else {
+        1.0 * scale
+    };
+    let ring = if on { ink } else { mix(fill, ink, 0.22) };
+    painter.rect_filled(well, rad, color32(fill));
+    painter.rect_stroke(
+        well,
+        rad,
+        egui::Stroke::new(ring_w, color32(ring)),
+        egui::StrokeKind::Inside,
+    );
+    if progress > 0.0 && target.interactive {
+        paint_progress(
+            painter,
+            well.expand(3.0 * scale),
+            f64::from(progress),
+            target,
+            theme,
+            canvas,
+            fill,
+            ink,
+            chrome,
+            scale,
+            1.0,
+        );
+    }
+    if !target.caption.is_empty() {
+        paint_fitted_text(
+            painter,
+            well.shrink(4.0 * scale),
+            &target.caption,
+            fonts::pt_to_px(11.0) * scale,
+            fonts::pt_to_px(8.0) * scale,
+            color32(ink),
+            true,
+            false,
         );
     }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn paint_tab(
+    ctx: &egui::Context,
     painter: &egui::Painter,
+    icons: &mut Icons,
     rect: egui::Rect,
     target: &BoardTarget,
     caption: &str,
     theme: &Theme,
     canvas: Rgba,
+    hovered: bool,
     selected: bool,
     progress: f32,
     scale: f32,
 ) {
-    let fill = theme.resolve_fill(&target.background, canvas, false, selected);
-    if selected {
+    let fill = theme.resolve_fill(&target.background, canvas, hovered && !selected, selected);
+    if selected || hovered {
+        let mut painted = fill;
+        if !selected {
+            painted.a = painted.a.clamp(24, 80);
+        }
+        let pill = egui::Rect::from_min_max(
+            egui::pos2(rect.left() + 4.0 * scale, rect.top() + 4.0 * scale),
+            egui::pos2(rect.right() - 4.0 * scale, rect.bottom() - 6.0 * scale),
+        );
         painter.rect_filled(
-            rect.shrink(4.0 * scale),
+            pill,
             corner_radius(target.radius.as_ref(), rect, scale),
-            color32(fill),
+            color32(painted),
         );
     }
     let fg = if selected {
@@ -2558,16 +2965,26 @@ fn paint_tab(
     } else {
         theme.text_secondary
     };
-    paint_fitted_text(
-        painter,
-        rect.shrink(8.0 * scale),
-        caption,
-        14.0 * scale,
-        11.0 * scale,
-        color32(fg),
-        selected,
-        false,
+    let content = egui::Rect::from_min_max(
+        egui::pos2(rect.left() + 8.0 * scale, rect.top() + 4.0 * scale),
+        egui::pos2(rect.right() - 8.0 * scale, rect.bottom() - 12.0 * scale),
     );
+    if !target.icon.is_empty() {
+        paint_chip_content(
+            ctx, painter, icons, target, content, caption, fg, theme, scale, false,
+        );
+    } else {
+        paint_fitted_text(
+            painter,
+            content,
+            caption,
+            fonts::pt_to_px(14.0) * scale,
+            fonts::pt_to_px(11.0) * scale,
+            color32(fg),
+            selected,
+            false,
+        );
+    }
     let bar_t = if selected { 1.0 } else { progress };
     if bar_t > 0.01 {
         let max_w = (rect.width() - 36.0 * scale).max(24.0 * scale);
@@ -2580,7 +2997,18 @@ fn paint_tab(
     }
 }
 
-fn paint_slider(painter: &egui::Painter, rect: egui::Rect, theme: &Theme, label: &str, scale: f32) {
+#[allow(clippy::too_many_arguments)]
+fn paint_slider(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    theme: &Theme,
+    label: &str,
+    progress: f32,
+    chrome: &ProgressChrome,
+    target: &BoardTarget,
+    canvas: Rgba,
+    scale: f32,
+) {
     let t = label
         .trim()
         .trim_end_matches('%')
@@ -2594,20 +3022,55 @@ fn paint_slider(painter: &egui::Painter, rect: egui::Rect, theme: &Theme, label:
         egui::vec2(rect.width() - 12.0 * scale, track_h),
     );
     painter.rect_filled(track, track_h * 0.5, color32(theme.bg_main));
+    let inset = track_h * 0.5;
+    let value_left = track.left() + inset;
+    let value_right = track.right() - inset;
+    let fill_right = value_left + (value_right - value_left) * t + track_h * 0.075;
     let mut filled = track;
-    filled.set_right(track.left() + track.width() * t);
+    filled.set_right(fill_right.clamp(track.left() + track_h * 0.5, track.right()));
     painter.rect_filled(filled, track_h * 0.5, color32(theme.accent));
-    let thumb_x = track.left() + track.width() * t;
-    painter.circle_filled(
-        egui::pos2(thumb_x, track.center().y),
-        track_h * 0.55,
-        color32(theme.bg_main),
+    painter.rect_stroke(
+        track.shrink(0.5 * scale),
+        track_h * 0.5,
+        egui::Stroke::new(
+            1.1 * scale,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+        ),
+        egui::StrokeKind::Inside,
     );
+    let thumb_x = value_left + (value_right - value_left) * t;
+    let thumb = egui::pos2(thumb_x, track.center().y);
+    painter.circle_filled(thumb, track_h * 0.5, color32(theme.bg_main));
     painter.circle_stroke(
-        egui::pos2(thumb_x, track.center().y),
-        track_h * 0.55,
+        thumb,
+        track_h * 0.5,
         egui::Stroke::new(2.0 * scale, egui::Color32::WHITE),
     );
+    painter.circle_stroke(
+        thumb,
+        (track_h * 0.5 - 1.5 * scale).max(1.0),
+        egui::Stroke::new(
+            1.0 * scale,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+        ),
+    );
+    if progress > 0.01 {
+        let ring =
+            egui::Rect::from_center_size(thumb, egui::vec2(track_h, track_h)).expand(3.0 * scale);
+        paint_progress(
+            painter,
+            ring,
+            f64::from(progress),
+            target,
+            theme,
+            canvas,
+            theme.bg_main,
+            theme.text,
+            chrome,
+            scale,
+            1.0,
+        );
+    }
 }
 
 fn paint_scrollbar(
@@ -2647,8 +3110,22 @@ fn paint_scrollbar(
         egui::pos2(track.left(), track.top() + (track.height() - thumb_h) * t),
         egui::vec2(track.width(), thumb_h),
     );
-    painter.rect_filled(track, w * 0.5, color32(theme.bg_main));
-    painter.rect_filled(thumb, w * 0.5, color32(theme.accent));
+    let well = theme.bg_main;
+    let mut fill = theme.accent;
+    if total <= visible {
+        fill = mix(well, fill, 0.35);
+    }
+    painter.rect_filled(track, w * 0.5, color32(well));
+    painter.rect_filled(thumb, w * 0.5, color32(fill));
+    painter.rect_stroke(
+        track.shrink(0.5 * scale),
+        w * 0.5,
+        egui::Stroke::new(
+            1.1 * scale,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+        ),
+        egui::StrokeKind::Inside,
+    );
 }
 
 fn control_mark(rect: egui::Rect) -> f32 {
@@ -2670,6 +3147,7 @@ pub(crate) fn paint_preview(
     page: &PageDocument,
     shown: &[i32],
     screen: BoardScreen,
+    theme: &Theme,
     icons: &mut Icons,
 ) {
     if viewport.width() <= 0.0
@@ -2692,23 +3170,22 @@ pub(crate) fn paint_preview(
         0.0,
         egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
     );
-    let theme = Theme::default();
     for page_id in page_paint_order(&layout) {
-        let canvas = page_canvas(&layout, &page_id, &theme);
+        let canvas = page_canvas(&layout, &page_id, theme);
         for shell in [false, true] {
             for surface in layout
                 .surfaces
                 .iter()
                 .filter(|s| s.page_id == page_id && s.shell == shell)
             {
-                paint_surface(painter, origin, surface, &theme, canvas, scale, 1.0);
+                paint_surface(painter, origin, surface, theme, canvas, scale, 1.0);
             }
-            for target in layout
-                .targets
-                .iter()
-                .filter(|t| t.page_id == page_id && t.shell == shell)
-            {
-                paint_preview_target(ctx, painter, origin, target, scale, &theme, canvas, icons);
+            for pass_zones in [false, true] {
+                for target in layout.targets.iter().filter(|t| {
+                    t.page_id == page_id && t.shell == shell && t.grid_id.is_empty() == pass_zones
+                }) {
+                    paint_preview_target(ctx, painter, origin, target, scale, theme, canvas, icons);
+                }
             }
         }
     }
@@ -2754,6 +3231,7 @@ struct ProgressChrome {
     fill_color: String,
     hover_color: String,
     flash_color: String,
+    default_style: ProgressStyle,
 }
 
 impl ProgressChrome {
@@ -2767,6 +3245,7 @@ impl ProgressChrome {
             fill_color: session.color_token("progressFillColor", "#99FF473D"),
             hover_color: session.color_token("hoverColor", "#99FF473D"),
             flash_color: session.color_token("flashColor", "#FFFFFF"),
+            default_style: session.progress_style(),
         }
     }
 
@@ -2780,6 +3259,7 @@ impl ProgressChrome {
             fill_color: "#99FF473D".to_string(),
             hover_color: "#99FF473D".to_string(),
             flash_color: "#FFFFFF".to_string(),
+            default_style: ProgressStyle::default(),
         }
     }
 }
@@ -2807,7 +3287,9 @@ fn flash_color(chrome: &ProgressChrome, theme: &Theme, canvas: Rgba, foreground:
             .resolve_token(&chrome.flash_color, canvas)
             .unwrap_or(Rgba::rgb(255, 255, 255));
     }
-    let alpha = ((255 * chrome.flash_opacity) / 100).clamp(0, 255) as u8;
+    let alpha = ((255.0 * chrome.flash_opacity as f32) / 100.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     foreground.with_alpha(alpha)
 }
 
@@ -2819,6 +3301,8 @@ fn paint_progress(
     target: &BoardTarget,
     theme: &Theme,
     canvas: Rgba,
+    fill: Rgba,
+    fg: Rgba,
     chrome: &ProgressChrome,
     scale: f32,
     opacity: f32,
@@ -2826,15 +3310,17 @@ fn paint_progress(
     if progress <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
-    let style = target.progress_style.unwrap_or_default();
+    let style = target.progress_style.unwrap_or(chrome.default_style);
     let mut progress_color = theme
         .resolve_token(&target.progress_color, canvas)
         .or_else(|| theme.resolve_token(&chrome.progress_color, canvas))
         .unwrap_or(theme.progress);
+    progress_color = progress_on_fill(fill, progress_color, fg, canvas);
     progress_color = fade_color(progress_color, opacity);
     let mut fill_color = theme
         .resolve_token(&chrome.fill_color, canvas)
         .unwrap_or(progress_color);
+    fill_color = progress_on_fill(fill, fill_color, fg, canvas);
     let fill_alpha = (f32::from(fill_color.a) * progress as f32 + 20.0 * progress as f32)
         .round()
         .clamp(0.0, 255.0) as u8;
@@ -3215,8 +3701,8 @@ mod tests {
         };
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
         let corners = corner_radius(Some(&radius), rect, 1.0);
-        assert_eq!(corners.nw, 50);
-        assert_eq!(corners.ne, 50);
+        assert_eq!(corners.nw, 100);
+        assert_eq!(corners.ne, 100);
         assert_eq!(corners.se, 0);
         assert_eq!(corners.sw, 0);
         let frost = frost_fill(Rgba::rgba(0, 0, 0, 0x99), Rgba::rgb(10, 10, 11), 15.0);

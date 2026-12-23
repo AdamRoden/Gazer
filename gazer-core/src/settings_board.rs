@@ -374,10 +374,10 @@ pub fn setting_prop(doc: &Value, key: &str) -> Option<bool> {
             Some(tint_family(doc) == want)
         }
         name if name.starts_with("settings.progress.") && name.ends_with(".toggle") => {
-            Some(progress_bit(doc, "progressStyle", name))
+            Some(progress_bit(doc, false, name))
         }
         name if name.starts_with("settings.mouseProgress.") && name.ends_with(".toggle") => {
-            Some(progress_bit(doc, "mouseProgressStyle", name))
+            Some(progress_bit(doc, true, name))
         }
         name if name.starts_with("settings.mousePickStyle.") && name.ends_with(".toggle") => {
             Some(pick_style_bit(doc, name))
@@ -590,10 +590,10 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
         return Some(ApplyOutcome::changed(format!("Zoom center {center}")));
     }
     if command.starts_with("settings.progress.") && command.ends_with(".toggle") {
-        return Some(toggle_progress(doc, "progressStyle", command));
+        return Some(toggle_progress(doc, false, command));
     }
     if command.starts_with("settings.mouseProgress.") && command.ends_with(".toggle") {
-        return Some(toggle_progress(doc, "mouseProgressStyle", command));
+        return Some(toggle_progress(doc, true, command));
     }
     if command.starts_with("settings.mousePickStyle.") && command.ends_with(".toggle") {
         return Some(toggle_pick_style(doc, command));
@@ -869,80 +869,125 @@ fn flip(doc: &mut Value, key: &str, default: bool) -> ApplyOutcome {
     ApplyOutcome::changed(format!("{key} {}", if next { "on" } else { "off" }))
 }
 
-fn toggle_progress(doc: &mut Value, key: &str, command: &str) -> ApplyOutcome {
-    let bit = if command.contains(".radial.") {
+fn progress_json_key(mouse: bool, bit: &str) -> &'static str {
+    match (mouse, bit) {
+        (false, "pie") => "progressPie",
+        (false, "fill") => "progressFill",
+        (false, _) => "progressRadial",
+        (true, "pie") => "mouseProgressPie",
+        (true, "fill") => "mouseProgressFill",
+        (true, _) => "mouseProgressRadial",
+    }
+}
+
+fn nested_progress_key(mouse: bool) -> &'static str {
+    if mouse {
+        "mouseProgressStyle"
+    } else {
+        "progressStyle"
+    }
+}
+
+fn progress_command_bit(command: &str) -> &'static str {
+    if command.contains(".radial.") {
         "radial"
     } else if command.contains(".pie.") {
         "pie"
     } else {
         "fill"
-    };
-    let mut style = doc
-        .get(key)
-        .cloned()
-        .unwrap_or_else(|| json!({"radial": true, "pie": false, "fill": false}));
-    if !style.is_object() {
-        style = json!({"radial": true, "pie": false, "fill": false});
     }
-    let next = !style
-        .get(bit)
-        .and_then(Value::as_bool)
-        .unwrap_or(bit == "radial");
-    style[bit] = json!(next);
-    doc[key] = style;
-    ApplyOutcome::changed(format!("{key}.{bit} {}", if next { "on" } else { "off" }))
 }
 
-fn toggle_pick_style(doc: &mut Value, command: &str) -> ApplyOutcome {
-    let bit = if command.contains(".cursor.") {
-        "cursor"
-    } else if command.contains(".dot.") {
-        "dot"
-    } else {
-        "crosshair"
-    };
-    let mut style = doc
-        .get("mousePickStyle")
-        .cloned()
-        .unwrap_or_else(|| json!({"cursor": true, "dot": false, "crosshair": false}));
-    if !style.is_object() {
-        style = json!({"cursor": true, "dot": false, "crosshair": false});
-    }
-    let next = !style
-        .get(bit)
-        .and_then(Value::as_bool)
-        .unwrap_or(bit == "cursor");
-    style[bit] = json!(next);
-    doc["mousePickStyle"] = style;
-    ApplyOutcome::changed(format!("pick {bit} {}", if next { "on" } else { "off" }))
+/// Board dwell progress bits from Qt keys, with the nested object as a fallback.
+#[must_use]
+pub fn progress_style_flags(doc: &Value, mouse: bool) -> (bool, bool, bool) {
+    let radial = progress_flag(doc, mouse, "radial");
+    let pie = progress_flag(doc, mouse, "pie");
+    let fill = progress_flag(doc, mouse, "fill");
+    (radial, pie, fill)
 }
 
-fn progress_bit(doc: &Value, key: &str, command: &str) -> bool {
-    let bit = if command.contains(".radial.") {
-        "radial"
-    } else if command.contains(".pie.") {
-        "pie"
-    } else {
-        "fill"
-    };
-    doc.get(key)
+fn progress_flag(doc: &Value, mouse: bool, bit: &str) -> bool {
+    let key = progress_json_key(mouse, bit);
+    if let Some(value) = doc.get(key).and_then(Value::as_bool) {
+        return value;
+    }
+    doc.get(nested_progress_key(mouse))
         .and_then(|style| style.get(bit))
         .and_then(Value::as_bool)
         .unwrap_or(bit == "radial")
 }
 
-fn pick_style_bit(doc: &Value, command: &str) -> bool {
-    let bit = if command.contains(".cursor.") {
-        "cursor"
+fn toggle_progress(doc: &mut Value, mouse: bool, command: &str) -> ApplyOutcome {
+    let bit = progress_command_bit(command);
+    let key = progress_json_key(mouse, bit);
+    let next = !progress_flag(doc, mouse, bit);
+    set_bool(doc, key, next);
+    ApplyOutcome::changed(format!("{key} {}", if next { "on" } else { "off" }))
+}
+
+/// Qt `mousePickStyle` flags: cursor=1, dot=2, crosshair=4. Nested objects still read.
+#[must_use]
+pub fn mouse_pick_flags(doc: &Value) -> i32 {
+    if let Some(flags) = doc.get("mousePickStyle").and_then(Value::as_i64) {
+        return (flags as i32) & 0b111;
+    }
+    let object = doc.get("mousePickStyle");
+    let bit = |name: &str, default: bool| {
+        object
+            .and_then(|style| style.get(name))
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    };
+    let mut flags = 0;
+    if bit("cursor", true) {
+        flags |= 1;
+    }
+    if bit("dot", false) {
+        flags |= 2;
+    }
+    if bit("crosshair", false) {
+        flags |= 4;
+    }
+    flags
+}
+
+fn toggle_pick_style(doc: &mut Value, command: &str) -> ApplyOutcome {
+    let mask = if command.contains(".cursor.") {
+        1
     } else if command.contains(".dot.") {
+        2
+    } else {
+        4
+    };
+    let bit = if mask == 1 {
+        "cursor"
+    } else if mask == 2 {
         "dot"
     } else {
         "crosshair"
     };
-    doc.get("mousePickStyle")
-        .and_then(|style| style.get(bit))
-        .and_then(Value::as_bool)
-        .unwrap_or(bit == "cursor")
+    let next = mouse_pick_flags(doc) ^ mask;
+    doc["mousePickStyle"] = json!(next);
+    ApplyOutcome::changed(format!(
+        "pick {bit} {}",
+        if next & mask != 0 { "on" } else { "off" }
+    ))
+}
+
+fn progress_bit(doc: &Value, mouse: bool, command: &str) -> bool {
+    progress_flag(doc, mouse, progress_command_bit(command))
+}
+
+fn pick_style_bit(doc: &Value, command: &str) -> bool {
+    let mask = if command.contains(".cursor.") {
+        1
+    } else if command.contains(".dot.") {
+        2
+    } else {
+        4
+    };
+    mouse_pick_flags(doc) & mask != 0
 }
 
 fn int_spec(key: &str) -> Option<&'static IntSpec> {
@@ -1149,5 +1194,48 @@ mod tests {
         assert_eq!(doc["scanGraceMs"], json!(2000));
         set_color(&mut doc, "hoverColor", "aabbcc").unwrap();
         assert_eq!(swatch_color(&doc, "hoverColor", ""), "#AABBCC");
+    }
+
+    #[test]
+    fn progress_toggles_write_qt_boolean_keys() {
+        let mut doc = json!({});
+        assert_eq!(
+            setting_prop(&doc, "settings.progress.radial.toggle"),
+            Some(true)
+        );
+        assert_eq!(
+            setting_prop(&doc, "settings.progress.pie.toggle"),
+            Some(false)
+        );
+        apply_board_command(&mut doc, "settings.progress.radial.toggle").unwrap();
+        apply_board_command(&mut doc, "settings.progress.pie.toggle").unwrap();
+        apply_board_command(&mut doc, "settings.mouseProgress.fill.toggle").unwrap();
+        assert_eq!(doc["progressRadial"], json!(false));
+        assert_eq!(doc["progressPie"], json!(true));
+        assert_eq!(doc["mouseProgressFill"], json!(true));
+        assert!(doc.get("progressStyle").is_none());
+        assert_eq!(
+            setting_prop(&doc, "settings.progress.radial.toggle"),
+            Some(false)
+        );
+        assert_eq!(progress_style_flags(&doc, false), (false, true, false));
+        let legacy = json!({"progressStyle": {"radial": false, "pie": true, "fill": true}});
+        assert_eq!(progress_style_flags(&legacy, false), (false, true, true));
+    }
+
+    #[test]
+    fn mouse_pick_style_writes_qt_int_flags() {
+        let mut doc = json!({});
+        assert_eq!(mouse_pick_flags(&doc), 1);
+        assert_eq!(
+            setting_prop(&doc, "settings.mousePickStyle.cursor.toggle"),
+            Some(true)
+        );
+        apply_board_command(&mut doc, "settings.mousePickStyle.dot.toggle").unwrap();
+        assert_eq!(doc["mousePickStyle"], json!(3));
+        apply_board_command(&mut doc, "settings.mousePickStyle.cursor.toggle").unwrap();
+        assert_eq!(doc["mousePickStyle"], json!(2));
+        let nested = json!({"mousePickStyle": {"cursor": false, "dot": true, "crosshair": true}});
+        assert_eq!(mouse_pick_flags(&nested), 6);
     }
 }
