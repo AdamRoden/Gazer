@@ -279,6 +279,31 @@ impl HeadConfig {
     }
 }
 
+/// Caption `PoseChart::parseCaption` reads: `in,out;in,out`.
+#[must_use]
+pub fn curve_caption(points: &[(f64, f64)]) -> String {
+    points
+        .iter()
+        .map(|(input, output)| format!("{input},{output}"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Parse a curve-field caption back into points.
+#[must_use]
+pub fn parse_curve_caption(caption: &str) -> Vec<(f64, f64)> {
+    caption
+        .split(';')
+        .filter(|pair| !pair.trim().is_empty())
+        .filter_map(|pair| {
+            let mut parts = pair.split(',');
+            let input = parts.next()?.trim().parse().ok()?;
+            let output = parts.next()?.trim().parse().ok()?;
+            Some((input, output))
+        })
+        .collect()
+}
+
 pub fn eval_curve(points: &[(f64, f64)], input: f64) -> f64 {
     let points: Vec<Point> = points
         .iter()

@@ -3,7 +3,11 @@
 //! A change splices that key into the existing file. Other lines stay as they were.
 //! A missing file is created on the first write.
 
-use gazer_core::{apply_desktop_settings, write_settings_file, DesktopSettings};
+use gazer_core::{
+    apply_board_command, apply_desktop_settings, set_color, set_numeric, setting_label,
+    setting_prop, slider_ratio, swatch_color, write_settings_file, BoardSideEffect,
+    DesktopSettings,
+};
 use serde_json::{json, Value};
 
 use crate::settings;
@@ -64,6 +68,12 @@ const FAST: Pack = Pack {
     blink: 150,
 };
 
+struct Editor {
+    key: String,
+    buffer: String,
+    color: bool,
+}
+
 pub struct Session {
     assist: Assist,
     frame: Frame,
@@ -71,6 +81,18 @@ pub struct Session {
     raw: String,
     desktop: DesktopSettings,
     expanded: bool,
+    editor: Option<Editor>,
+    pending_recenter: bool,
+    pending_editor: bool,
+    pending_scroll: Option<i32>,
+    compose_topic: String,
+    board_actions: bool,
+    history_open: bool,
+    spoken: Vec<String>,
+    predictions: Vec<String>,
+    undo: Vec<(String, i32)>,
+    redo: Vec<(String, i32)>,
+    editor_dirty: bool,
 }
 
 impl Session {
@@ -109,6 +131,63 @@ impl Session {
             raw,
             desktop,
             expanded: false,
+            editor: None,
+            pending_recenter: false,
+            pending_editor: false,
+            pending_scroll: None,
+            compose_topic: "starter-everyday".to_string(),
+            board_actions: false,
+            history_open: false,
+            spoken: Vec::new(),
+            predictions: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            editor_dirty: false,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn blank() -> Self {
+        Self {
+            assist: Assist {
+                look_to_scroll: false,
+                magnifier: false,
+                mag_pick: false,
+                reticle: false,
+                combo_mouse: false,
+                gaze_follow: false,
+                dwell_suspend: false,
+            },
+            frame: Frame {
+                shift: false,
+                shift_locked: false,
+                ctrl: false,
+                ctrl_locked: false,
+                alt: false,
+                alt_locked: false,
+                win: false,
+                win_locked: false,
+                left: false,
+                middle: false,
+                right: false,
+                any_mod: false,
+            },
+            doc: Value::Object(serde_json::Map::new()),
+            raw: String::new(),
+            desktop: DesktopSettings::default(),
+            expanded: false,
+            editor: None,
+            pending_recenter: false,
+            pending_editor: false,
+            pending_scroll: None,
+            compose_topic: "starter-everyday".to_string(),
+            board_actions: false,
+            history_open: false,
+            spoken: Vec::new(),
+            predictions: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            editor_dirty: false,
         }
     }
 
@@ -207,7 +286,13 @@ impl Session {
             "gazeMouseFollow" => self.assist.gaze_follow,
             "dwellSuspend" => self.assist.dwell_suspend,
             "expanded" => self.expanded,
-            _ => false,
+            "headPose.enabled" => self.desktop.head.enabled,
+            name if name.starts_with("soundboard.topic.") => {
+                name.trim_start_matches("soundboard.topic.") == self.compose_topic
+            }
+            "compose.boardActions" => self.board_actions,
+            "compose.history" => self.history_open,
+            other => setting_prop(&self.doc, other).unwrap_or(false),
         }
     }
 
@@ -321,21 +406,136 @@ impl Session {
     }
 
     pub fn label(&self, key: &str) -> String {
-        match self.doc.get(key) {
-            Some(Value::Bool(on)) => if *on { "On" } else { "Off" }.to_string(),
-            Some(Value::Number(number)) => number.to_string(),
-            Some(Value::String(text)) => text.clone(),
-            Some(Value::Array(items)) => items
-                .iter()
-                .filter_map(|item| {
-                    item.as_i64()
-                        .map(|n| n.to_string())
-                        .or_else(|| item.as_str().map(str::to_string))
-                })
-                .collect::<Vec<_>>()
-                .join(", "),
-            _ => "—".to_string(),
+        setting_label(&self.doc, key)
+    }
+
+    pub fn slider_ratio(&self, key: &str) -> f32 {
+        slider_ratio(&self.doc, key)
+    }
+
+    pub fn swatch_color(&self, setting_key: &str, bind: &str) -> String {
+        swatch_color(&self.doc, setting_key, bind)
+    }
+
+    pub fn set_dwell_suspend(&mut self, on: bool) {
+        self.assist.dwell_suspend = on;
+    }
+
+    pub fn compose_topic(&self) -> &str {
+        &self.compose_topic
+    }
+
+    pub fn set_compose_topic(&mut self, id: &str) {
+        if !id.is_empty() {
+            self.compose_topic = id.to_string();
+            self.history_open = false;
         }
+    }
+
+    pub fn history_open(&self) -> bool {
+        self.history_open
+    }
+
+    pub fn set_history_open(&mut self, open: bool) {
+        self.history_open = open;
+        if open {
+            self.board_actions = false;
+        }
+    }
+
+    pub fn spoken(&self) -> &[String] {
+        &self.spoken
+    }
+
+    pub fn remember_spoken(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.spoken.retain(|line| line != text);
+        self.spoken.insert(0, text.to_string());
+        self.spoken.truncate(24);
+    }
+
+    pub fn spoken_line(&self, index: usize) -> Option<String> {
+        self.spoken.get(index).cloned()
+    }
+
+    pub fn board_actions(&self) -> bool {
+        self.board_actions
+    }
+
+    pub fn toggle_board_actions(&mut self) {
+        self.board_actions = !self.board_actions;
+        if self.board_actions {
+            self.history_open = false;
+        }
+    }
+
+    pub fn set_predictions(&mut self, words: Vec<String>) {
+        self.predictions = words;
+    }
+
+    pub fn prediction(&self, index: usize) -> Option<String> {
+        self.predictions.get(index).cloned()
+    }
+
+    pub fn remember_phrase(&mut self, text: &str) {
+        self.undo.push((text.to_string(), 0));
+        self.redo.clear();
+    }
+
+    pub fn compose_history(&mut self, command: &str) -> String {
+        if command == "compose.undo" {
+            if let Some((text, caret)) = self.undo.pop() {
+                self.redo.push((text.clone(), caret));
+                return format!("undo:{caret}:{text}");
+            }
+        } else if let Some((text, caret)) = self.redo.pop() {
+            self.undo.push((text.clone(), caret));
+            return format!("redo:{caret}:{text}");
+        }
+        command.to_string()
+    }
+
+    pub fn take_recenter(&mut self) -> bool {
+        let pending = self.pending_recenter;
+        self.pending_recenter = false;
+        pending
+    }
+
+    pub fn take_open_editor(&mut self) -> bool {
+        let pending = self.pending_editor;
+        self.pending_editor = false;
+        pending
+    }
+
+    pub fn take_scroll(&mut self) -> Option<i32> {
+        self.pending_scroll.take()
+    }
+
+    pub fn take_editor_dirty(&mut self) -> bool {
+        let dirty = self.editor_dirty;
+        self.editor_dirty = false;
+        dirty
+    }
+
+    pub fn editor_page(&self) -> Option<gazer_core::page::PageDocument> {
+        let editor = self.editor.as_ref()?;
+        if editor.color {
+            Some(crate::commands::color_page(&editor.key, &editor.buffer))
+        } else {
+            Some(crate::commands::numpad_page(&editor.key, &editor.buffer))
+        }
+    }
+
+    pub fn persist_head(&mut self, head: &gazer_core::HeadConfig) -> Result<(), String> {
+        self.desktop.head = head.clone();
+        if let Some(object) = self.doc.as_object_mut() {
+            head.write_into(object);
+        }
+        self.raw = serde_json::to_string_pretty(&self.doc).unwrap_or_else(|_| self.raw.clone());
+        self.write_raw()
     }
 
     pub fn toggle(&mut self, key: &str) -> String {
@@ -354,22 +554,184 @@ impl Session {
     }
 
     pub fn setting(&mut self, command: &str) -> Result<String, String> {
-        if command.starts_with("settings.edit.") {
-            return Ok("That editor stays on the Qt settings form".to_string());
+        if let Some(note) = self.editor_command(command)? {
+            return Ok(note);
         }
-        if let Some(name) = command.strip_prefix("settings.dwell.") {
-            return self.dwell_preset_command(name);
+        let Some(outcome) = apply_board_command(&mut self.doc, command) else {
+            return Ok(command.to_string());
+        };
+        match outcome.side {
+            BoardSideEffect::OpenNumpad(key) => {
+                self.editor_dirty = true;
+                let buffer = match self.doc.get(&key) {
+                    Some(Value::Number(number)) => number.to_string(),
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_i64().map(|n| n.to_string()))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    Some(Value::String(text)) => text.clone(),
+                    _ => String::new(),
+                };
+                self.editor = Some(Editor {
+                    key,
+                    buffer,
+                    color: false,
+                });
+            }
+            BoardSideEffect::OpenColor(key) => {
+                self.editor_dirty = true;
+                let buffer = swatch_color(&self.doc, &key, "");
+                self.editor = Some(Editor {
+                    key,
+                    buffer,
+                    color: true,
+                });
+            }
+            BoardSideEffect::OpenEditor => self.pending_editor = true,
+            BoardSideEffect::RecenterHead => self.pending_recenter = true,
+            BoardSideEffect::ResetAll => {}
+            BoardSideEffect::Scroll(delta) => self.pending_scroll = Some(delta),
+            BoardSideEffect::None => {}
         }
-        if command == "settings.hover.custom.toggle" {
-            return self.flip_bool("hoverCustom");
+        if outcome.changed {
+            self.refresh_from_doc()?;
         }
-        if command == "settings.flash.custom.toggle" {
-            return self.flip_bool("flashCustom");
+        Ok(outcome.note)
+    }
+
+    fn editor_command(&mut self, command: &str) -> Result<Option<String>, String> {
+        if command.starts_with("settings.numpad.") {
+            return self.numpad_command(command).map(Some);
         }
-        if let Some(rest) = command.strip_prefix("settings.nudge.") {
-            return self.nudge(rest);
+        if command.starts_with("settings.color.") || command.starts_with("settings.hex.") {
+            return self.color_command(command).map(Some);
         }
-        Ok(command.to_string())
+        Ok(None)
+    }
+
+    fn numpad_command(&mut self, command: &str) -> Result<String, String> {
+        let Some(editor) = self.editor.as_mut() else {
+            return Ok(command.to_string());
+        };
+        if editor.color {
+            return Ok(command.to_string());
+        }
+        if let Some(digit) = command.strip_prefix("settings.numpad.digit.") {
+            editor.buffer.push_str(digit);
+            let note = editor.buffer.clone();
+            self.editor_dirty = true;
+            return Ok(note);
+        }
+        match command {
+            "settings.numpad.period" => {
+                if !editor.buffer.contains('.') {
+                    editor.buffer.push('.');
+                }
+            }
+            "settings.numpad.minus" => {
+                if editor.buffer.starts_with('-') {
+                    editor.buffer.remove(0);
+                } else {
+                    editor.buffer.insert(0, '-');
+                }
+            }
+            "settings.numpad.backspace" => {
+                editor.buffer.pop();
+            }
+            "settings.numpad.clear" => editor.buffer.clear(),
+            "settings.numpad.reset" => {
+                editor.buffer = setting_label(&self.doc, &editor.key);
+            }
+            "settings.numpad.cancel" => {
+                self.editor = None;
+                self.editor_dirty = true;
+                return Ok("Cancel".to_string());
+            }
+            "settings.numpad.save" => {
+                let key = editor.key.clone();
+                let buffer = editor.buffer.clone();
+                let label = set_numeric(&mut self.doc, &key, &buffer)?;
+                self.editor = None;
+                self.editor_dirty = true;
+                self.refresh_from_doc()?;
+                return Ok(label);
+            }
+            _ => {}
+        }
+        self.editor_dirty = true;
+        Ok(self
+            .editor
+            .as_ref()
+            .map(|editor| editor.buffer.clone())
+            .unwrap_or_default())
+    }
+
+    fn color_command(&mut self, command: &str) -> Result<String, String> {
+        if let Some(index) = command.strip_prefix("settings.color.palette.") {
+            let swatches = [
+                "#1E97F3",
+                "#0B57D0",
+                "#81C995",
+                "#FDD663",
+                "#F28B82",
+                "#FFFFFF",
+                "#202124",
+                "#99FF473D",
+            ];
+            if let (Some(editor), Ok(index)) = (self.editor.as_mut(), index.parse::<usize>()) {
+                if let Some(hex) = swatches.get(index) {
+                    editor.buffer = (*hex).to_string();
+                    let note = editor.buffer.clone();
+                    self.editor_dirty = true;
+                    return Ok(note);
+                }
+            }
+        }
+        match command {
+            "settings.color.cancel" | "settings.hex.cancel" => {
+                self.editor = None;
+                self.editor_dirty = true;
+                Ok("Cancel".to_string())
+            }
+            "settings.color.save" | "settings.hex.save" => {
+                let Some(editor) = self.editor.as_ref() else {
+                    return Ok(command.to_string());
+                };
+                let key = editor.key.clone();
+                let buffer = editor.buffer.clone();
+                let hex = set_color(&mut self.doc, &key, &buffer)?;
+                self.editor = None;
+                self.editor_dirty = true;
+                self.refresh_from_doc()?;
+                Ok(hex)
+            }
+            "settings.color.editHex" => Ok(self
+                .editor
+                .as_ref()
+                .map(|editor| editor.buffer.clone())
+                .unwrap_or_default()),
+            _ => Ok(command.to_string()),
+        }
+    }
+
+    fn refresh_from_doc(&mut self) -> Result<(), String> {
+        self.raw = serde_json::to_string_pretty(&self.doc).unwrap_or_else(|_| "{}".to_string());
+        self.desktop = apply_desktop_settings(&DesktopSettings::default(), &self.raw);
+        self.write_raw()
+    }
+
+    #[cfg(test)]
+    fn write_raw(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    #[cfg(not(test))]
+    fn write_raw(&self) -> Result<(), String> {
+        let Some(path) = settings::settings_file() else {
+            return Ok(());
+        };
+        write_settings_file(&path, &self.raw)
     }
 
     fn bool(&self, key: &str) -> bool {
@@ -383,6 +745,7 @@ impl Session {
             .find(|pack| pack.sequence == sequence.as_slice())
     }
 
+    #[allow(dead_code)]
     fn dwell_preset_command(&mut self, name: &str) -> Result<String, String> {
         let pack = match name {
             "slow" => SLOW,
@@ -408,12 +771,14 @@ impl Session {
         Ok(format!("Dwell: {name}"))
     }
 
+    #[allow(dead_code)]
     fn flip_bool(&mut self, key: &str) -> Result<String, String> {
         let next = !self.bool(key);
         self.put(key, json!(next))?;
         Ok(format!("{key} {}", if next { "on" } else { "off" }))
     }
 
+    #[allow(dead_code)]
     fn nudge(&mut self, rest: &str) -> Result<String, String> {
         let (key, dir) = if let Some(key) = rest.strip_suffix(".inc") {
             (key, 1.0)
@@ -433,10 +798,12 @@ impl Session {
         Ok(format!("{key} {}", self.label(key)))
     }
 
+    #[allow(dead_code)]
     fn put(&mut self, key: &str, value: Value) -> Result<(), String> {
         self.put_all(&[(key, value)])
     }
 
+    #[allow(dead_code)]
     fn put_all(&mut self, pairs: &[(&str, Value)]) -> Result<(), String> {
         for (key, value) in pairs {
             self.doc[*key] = value.clone();
@@ -598,6 +965,18 @@ mod tests {
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
             expanded: false,
+            editor: None,
+            pending_recenter: false,
+            pending_editor: false,
+            pending_scroll: None,
+            compose_topic: "starter-everyday".to_string(),
+            board_actions: false,
+            history_open: false,
+            spoken: Vec::new(),
+            predictions: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            editor_dirty: false,
         };
         let desktop = gazer_core::DesktopSettings {
             scan_grace_ms: 180,
@@ -639,6 +1018,18 @@ mod tests {
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
             expanded: false,
+            editor: None,
+            pending_recenter: false,
+            pending_editor: false,
+            pending_scroll: None,
+            compose_topic: "starter-everyday".to_string(),
+            board_actions: false,
+            history_open: false,
+            spoken: Vec::new(),
+            predictions: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            editor_dirty: false,
         };
         assert!(!session.prop("expanded"));
         assert!(!session.prop("dwellSuspend"));
@@ -647,5 +1038,27 @@ mod tests {
         assert!(session.prop("expanded"));
         assert!(session.prop("dwellSuspend"));
         assert!(!session.prop("missing"));
+    }
+
+    #[test]
+    fn settings_toggle_step_theme_and_reset() {
+        let mut session = Session::blank();
+        session.setting("settings.hover.custom.toggle").unwrap();
+        assert!(session.prop("settings.hover.custom.toggle"));
+        session.setting("settings.nudge.scanGraceMs.inc").unwrap();
+        assert_eq!(session.label("scanGraceMs"), "120 ms");
+        session.setting("theme.dark").unwrap();
+        session.setting("theme.light").unwrap();
+        assert!(session.prop("theme.light"));
+        session.setting("settings.reset").unwrap();
+        assert!(session.prop("theme.dark"));
+        session.setting("settings.edit.scanGraceMs").unwrap();
+        assert!(session.editor_page().is_some());
+        session.setting("settings.numpad.clear").unwrap();
+        session.setting("settings.numpad.digit.2").unwrap();
+        session.setting("settings.numpad.digit.0").unwrap();
+        session.setting("settings.numpad.digit.0").unwrap();
+        session.setting("settings.numpad.save").unwrap();
+        assert_eq!(session.label("scanGraceMs"), "200 ms");
     }
 }
