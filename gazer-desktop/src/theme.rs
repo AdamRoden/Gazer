@@ -19,6 +19,7 @@ impl Rgba {
         Self { r, g, b, a: 255 }
     }
 
+    #[allow(clippy::self_named_constructors)]
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
@@ -539,7 +540,7 @@ fn composite_over(color: Rgba, behind: Rgba) -> Rgba {
     if color.a == 0 {
         return base;
     }
-    if color.a >= 255 {
+    if color.a == 255 {
         return color;
     }
     mix(base, color.with_alpha(255), f64::from(color.a) / 255.0)
@@ -630,7 +631,7 @@ fn fluent(
     } else {
         primary
     };
-    let progress = if progress_seed.a >= 255 {
+    let progress = if progress_seed.a == 255 {
         progress_seed.with_alpha(PROGRESS_FILL_ALPHA)
     } else {
         progress_seed
@@ -724,7 +725,7 @@ fn rgb_to_hsv(color: Rgba) -> (i32, u8, u8, u8) {
 }
 
 fn hsv_to_rgb(h: i32, s: u8, v: u8, a: u8) -> Rgba {
-    let h = ((h % 360) + 360) % 360;
+    let h = h.rem_euclid(360);
     let s = f64::from(s) / 255.0;
     let v = f64::from(v) / 255.0;
     let c = v * s;

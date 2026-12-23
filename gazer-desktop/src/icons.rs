@@ -185,7 +185,7 @@ fn raster(path: &Path, size: u32, tint: Rgba) -> Option<egui::ColorImage> {
 }
 
 fn tint_pixels(pixels: &mut [u8], tint: Rgba) {
-    for chunk in pixels.chunks_exact_mut(4) {
+    for chunk in pixels.as_chunks_mut::<4>().0 {
         let alpha = chunk[3];
         if alpha == 0 {
             continue;
