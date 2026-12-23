@@ -130,6 +130,16 @@ pub struct BoardTarget {
     /// `center`, `left`, or `above`. Empty when the cell has no icon.
     pub icon_placement: String,
     pub progress_color: String,
+    /// Grid that owns this cell. Empty for a zone.
+    pub grid_id: String,
+    /// Authored progress shape. Absent uses the default ring.
+    pub progress_style: Option<super::types::ProgressStyle>,
+    /// Authored blink grace. Absent means the app default.
+    pub dwell_grace: Option<i32>,
+    /// Drawer grids scale from the bottom edge while opening or closing.
+    pub drawer_motion: bool,
+    /// Idle auto-close hides this grid or closes this page.
+    pub auto_close: bool,
 }
 
 /// Painted grid or page background, in the same paint order as [`BoardTarget`].
@@ -148,6 +158,10 @@ pub struct BoardSurface {
     /// Front covering grids block hits on pages behind them.
     pub occludes: bool,
     pub blur: Option<f64>,
+    /// Drawer grids scale from the bottom edge while opening or closing.
+    pub drawer_motion: bool,
+    /// Idle auto-close hides this grid.
+    pub auto_close: bool,
 }
 
 /// Surfaces and targets for one page, already split non-shell then shell.
@@ -288,9 +302,14 @@ pub fn layout_scene(
                 rect,
                 dwell,
                 page,
-                zone.shell,
-                None,
-                dwell_suspended,
+                TargetPlace {
+                    shell: zone.shell,
+                    clip: None,
+                    dwell_suspended,
+                    grid_id: "",
+                    drawer_motion: false,
+                    auto_close: page.auto_close,
+                },
             ),
         );
     }
@@ -311,6 +330,8 @@ pub fn layout_scene(
                     clip: None,
                     occludes: false,
                     blur: page.style.blur,
+                    drawer_motion: false,
+                    auto_close: page.auto_close,
                 },
             );
         }
@@ -544,6 +565,8 @@ fn walk_grid(
                 clip,
                 occludes: true,
                 blur: chrome.blur,
+                drawer_motion: grid.drawer_motion,
+                auto_close: grid.auto_close || page.auto_close,
             },
         );
     }
@@ -574,9 +597,14 @@ fn walk_grid(
                 rect,
                 rect,
                 page,
-                shell,
-                slice,
-                place.dwell_suspended,
+                TargetPlace {
+                    shell,
+                    clip: slice,
+                    dwell_suspended: place.dwell_suspended,
+                    grid_id: &grid.id,
+                    drawer_motion: grid.drawer_motion,
+                    auto_close: grid.auto_close || page.auto_close,
+                },
             ),
         );
     }
@@ -615,15 +643,25 @@ fn sliced_by_clip(full: BoardRect, shown: BoardRect) -> bool {
         || (shown.w - full.w).abs() > 0.5
 }
 
+struct TargetPlace<'a> {
+    shell: bool,
+    clip: Option<BoardRect>,
+    dwell_suspended: bool,
+    grid_id: &'a str,
+    drawer_motion: bool,
+    auto_close: bool,
+}
+
 fn target_from_leaf(
     leaf: &super::types::PageLeaf,
     rect: BoardRect,
     dwell: BoardRect,
     page: &PageDocument,
-    shell: bool,
-    clip: Option<BoardRect>,
-    dwell_suspended: bool,
+    place: TargetPlace<'_>,
 ) -> BoardTarget {
+    let shell = place.shell;
+    let clip = place.clip;
+    let dwell_suspended = place.dwell_suspended;
     let chrome = resolved_chrome(page, &leaf.style_id, &leaf.style);
     let timing = resolved_dwell(page, leaf);
     let effects = effects_of(&page.id, &leaf.actions);
@@ -668,6 +706,11 @@ fn target_from_leaf(
         icon_tint: chrome.foreground.clone(),
         icon_placement: icon_placement(leaf),
         progress_color: chrome.progress_color,
+        grid_id: place.grid_id.to_string(),
+        progress_style: chrome.progress_style,
+        dwell_grace: timing.dwell_grace,
+        drawer_motion: place.drawer_motion,
+        auto_close: place.auto_close,
     }
 }
 
@@ -1528,6 +1571,11 @@ mod tests {
             icon_tint: String::new(),
             icon_placement: String::new(),
             progress_color: String::new(),
+            grid_id: String::new(),
+            progress_style: None,
+            dwell_grace: None,
+            drawer_motion: false,
+            auto_close: false,
         };
         let front = BoardSurface {
             page_id: "front".into(),
@@ -1546,6 +1594,8 @@ mod tests {
             clip: None,
             occludes: true,
             blur: None,
+            drawer_motion: false,
+            auto_close: false,
         };
         let targets = [back];
         let surfaces = [front];

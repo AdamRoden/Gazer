@@ -197,6 +197,83 @@ impl Session {
         self.desktop.scan_grace_ms
     }
 
+    pub fn rapid_steps(&self) -> Vec<i32> {
+        if self.desktop.rapid_dwell_sequence.is_empty() {
+            NORMAL.rapid.to_vec()
+        } else {
+            self.desktop.rapid_dwell_sequence.clone()
+        }
+    }
+
+    pub fn dwell_grace_ms(&self) -> i32 {
+        self.desktop.dwell_grace_ms
+    }
+
+    pub fn key_gravity_size(&self) -> i32 {
+        self.desktop.key_gravity_size
+    }
+
+    pub fn key_gravity_duration(&self) -> i32 {
+        self.desktop.key_gravity_duration
+    }
+
+    pub fn layout_auto_close(&self) -> bool {
+        self.desktop.layout_auto_close
+    }
+
+    pub fn auto_close_idle_ms(&self) -> i32 {
+        self.desktop.layout_auto_close_idle_ms
+    }
+
+    pub fn auto_close_fade_ms(&self) -> i32 {
+        self.desktop.layout_auto_close_fade_ms
+    }
+
+    pub fn flash_ms(&self) -> i32 {
+        self.doc
+            .get("flashMs")
+            .and_then(Value::as_i64)
+            .map(|ms| ms as i32)
+            .unwrap_or(60)
+            .max(40)
+    }
+
+    pub fn hover_border_weight(&self) -> f32 {
+        self.doc
+            .get("hoverBorderWeight")
+            .and_then(Value::as_i64)
+            .map(|weight| weight as f32)
+            .unwrap_or(4.0)
+            .clamp(0.0, 16.0)
+    }
+
+    pub fn hover_custom(&self) -> bool {
+        self.bool("hoverCustom")
+    }
+
+    pub fn flash_custom(&self) -> bool {
+        self.bool("flashCustom")
+    }
+
+    pub fn flash_foreground_opacity(&self) -> i32 {
+        self.doc
+            .get("flashForegroundOpacity")
+            .and_then(Value::as_i64)
+            .map(|value| value as i32)
+            .unwrap_or(60)
+            .clamp(0, 100)
+    }
+
+    pub fn color_token(&self, key: &str, fallback: &str) -> String {
+        self.doc
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or(fallback)
+            .to_string()
+    }
+
     pub fn label(&self, key: &str) -> String {
         match self.doc.get(key) {
             Some(Value::Bool(on)) => if *on { "On" } else { "Off" }.to_string(),
