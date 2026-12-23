@@ -587,8 +587,8 @@ fn play_pcm(pcm: &[u8], config: &SpeechConfig, gen: u64) -> Result<(), String> {
 
 fn shape_pcm(pcm: &[u8], speed: f64, pitch: f64, volume: f64) -> Vec<u8> {
     let mut samples = Vec::with_capacity(pcm.len() / 2);
-    for chunk in pcm.as_chunks::<2>().0 {
-        samples.push(i16::from_le_bytes(*chunk));
+    for chunk in pcm.chunks_exact(2) {
+        samples.push(i16::from_le_bytes([chunk[0], chunk[1]]));
     }
     let gain = if volume.is_finite() {
         volume.clamp(1.0, 5.0)
@@ -627,7 +627,7 @@ fn resample(samples: &[i16], rate: f64) -> Vec<i16> {
     let mut out = Vec::with_capacity(out_len);
     for i in 0..out_len {
         let src = i as f64 * rate;
-        let left = src.floor() as usize;
+        let left = (src.floor() as usize).min(samples.len() - 1);
         let right = (left + 1).min(samples.len() - 1);
         let frac = src - left as f64;
         let mixed = samples[left] as f64 * (1.0 - frac) + samples[right] as f64 * frac;
@@ -721,9 +721,11 @@ mod windows_tts {
             "Add-Type -AssemblyName System.Speech; [Console]::InputEncoding = [Text.UTF8Encoding]::new(); $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {rate}; $s.Volume = {volume};"
         );
         if !voice.is_empty() {
-            script.push_str(&format!("try {{ $s.SelectVoice('{voice}') }} catch {{}}"));
+            script.push_str(&format!(
+                " try {{ $s.SelectVoice('{voice}') }} catch {{}};"
+            ));
         }
-        script.push_str("$s.Speak([Console]::In.ReadToEnd())");
+        script.push_str(" $s.Speak([Console]::In.ReadToEnd())");
         let spawned = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", &script])
             .stdin(std::process::Stdio::piped())
@@ -759,6 +761,9 @@ mod windows_tts {
 
     pub fn play_wav(wav: &[u8], gen: u64) -> Result<(), String> {
         let mut hold = WAV_HOLD.lock().map_err(|err| err.to_string())?;
+        unsafe {
+            PlaySoundW(std::ptr::null(), std::ptr::null_mut(), SND_PURGE);
+        }
         *hold = wav.to_vec();
         let ok = unsafe {
             PlaySoundW(
@@ -776,8 +781,11 @@ mod windows_tts {
     }
 
     pub fn stop() {
-        unsafe {
-            PlaySoundW(std::ptr::null(), std::ptr::null_mut(), SND_PURGE);
+        if let Ok(mut hold) = WAV_HOLD.lock() {
+            unsafe {
+                PlaySoundW(std::ptr::null(), std::ptr::null_mut(), SND_PURGE);
+            }
+            hold.clear();
         }
         if let Ok(mut slot) = SYSTEM_CHILD.lock() {
             if let Some(child) = slot.as_mut() {
