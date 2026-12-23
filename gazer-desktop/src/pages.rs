@@ -6,19 +6,46 @@
 use std::path::PathBuf;
 
 use gazer_core::page::{
-    layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, PageCell, PageDocument,
-    PageGrid,
+    layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, NavHistory, PageCell,
+    PageDocument, PageGrid,
 };
 
+#[derive(Clone)]
 struct LivePage {
     doc: PageDocument,
     shown: Vec<i32>,
+}
+
+#[derive(Clone)]
+struct PageSnap {
+    root: Option<LivePage>,
+    open: Vec<LivePage>,
+}
+
+impl PartialEq for PageSnap {
+    fn eq(&self, other: &Self) -> bool {
+        fn same(a: &LivePage, b: &LivePage) -> bool {
+            a.doc.id == b.doc.id && a.shown == b.shown && a.doc.show_layers == b.doc.show_layers
+        }
+        match (&self.root, &other.root) {
+            (Some(a), Some(b)) if !same(a, b) => return false,
+            (None, None) | (Some(_), Some(_)) => {}
+            _ => return false,
+        }
+        self.open.len() == other.open.len()
+            && self
+                .open
+                .iter()
+                .zip(other.open.iter())
+                .all(|(a, b)| same(a, b))
+    }
 }
 
 pub struct PageStack {
     root: Option<LivePage>,
     open: Vec<LivePage>,
     error: Option<String>,
+    crumbs: NavHistory<PageSnap>,
 }
 
 impl PageStack {
@@ -31,6 +58,7 @@ impl PageStack {
         };
         self.root = Some(LivePage { doc, shown });
         self.open.clear();
+        self.crumbs.clear();
         self.error = None;
     }
 
@@ -39,6 +67,7 @@ impl PageStack {
             root: None,
             open: Vec::new(),
             error: None,
+            crumbs: NavHistory::default(),
         };
         match load_filled("main") {
             Ok(doc) => {
@@ -239,10 +268,7 @@ impl PageStack {
                 self.close_id(source);
                 Ok(())
             }
-            BoardEffect::GoBack => {
-                self.open.pop();
-                Ok(())
-            }
+            BoardEffect::GoBack => self.go_back(),
             BoardEffect::Host(fragment) => self.host(source, fragment),
             BoardEffect::Scroll(delta) => {
                 self.scroll(source, *delta);
@@ -302,6 +328,27 @@ impl PageStack {
         let mut stack = vec![host_id.to_string()];
         fill_grids(&mut page.doc.grids, &mut stack);
         Ok(())
+    }
+
+    pub fn push_breadcrumb(&mut self) {
+        self.crumbs.push(self.capture());
+    }
+
+    pub fn go_back(&mut self) -> Result<(), String> {
+        let snap = self
+            .crumbs
+            .pop()
+            .ok_or_else(|| "No page breadcrumb to go back to".to_string())?;
+        self.root = snap.root;
+        self.open = snap.open;
+        Ok(())
+    }
+
+    fn capture(&self) -> PageSnap {
+        PageSnap {
+            root: self.root.clone(),
+            open: self.open.clone(),
+        }
     }
 
     fn page_mut(&mut self, id: &str) -> Option<&mut LivePage> {
@@ -514,5 +561,29 @@ mod tests {
             .iter()
             .any(|target| target.page_id == "live" && target.label == "Go"));
         assert!(targets.iter().all(|target| target.page_id != "main"));
+    }
+
+    #[test]
+    fn go_back_restores_the_prior_layers_and_open_pages() {
+        let mut stack = PageStack::load_main();
+        stack
+            .effect(&BoardEffect::ShowLayers(vec![2]), "main")
+            .unwrap();
+        stack.push_breadcrumb();
+        stack.open_page("qwerty_main").unwrap();
+        stack
+            .effect(&BoardEffect::ShowLayers(vec![1]), "main")
+            .unwrap();
+        stack.go_back().unwrap();
+        assert_eq!(stack.root_shown(), vec![2]);
+        assert!(stack
+            .layout(screen(), "", &|_| false, false)
+            .targets
+            .iter()
+            .all(|target| target.page_id != "qwerty_main"));
+        assert_eq!(
+            stack.go_back().unwrap_err(),
+            "No page breadcrumb to go back to"
+        );
     }
 }

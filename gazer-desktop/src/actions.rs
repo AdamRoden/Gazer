@@ -3,7 +3,7 @@
 //! Speak-page keys change the compose phrase. Other pages type into the OS.
 //! Mouse clicks, nudges, and scrolls use `SendInput`.
 
-use gazer_core::page::{BoardEffect, ClickKind, TypedText};
+use gazer_core::page::{BoardEffect, ClickKind, ModEdge, ModifierState, TypedText};
 
 use crate::inject;
 use crate::phrase::{apply_live_key, LiveKey, PhraseState};
@@ -91,34 +91,72 @@ impl Phrase {
 }
 
 pub struct Mods {
-    held: Vec<String>,
+    state: ModifierState,
+    now_ms: i64,
 }
 
 impl Mods {
     pub fn new() -> Self {
-        Self { held: Vec::new() }
+        Self {
+            state: ModifierState::default(),
+            now_ms: 0,
+        }
+    }
+
+    pub fn set_now(&mut self, now_ms: i64) {
+        self.now_ms = now_ms;
     }
 
     pub fn down(&self, key: &str) -> bool {
-        self.held.iter().any(|held| held == key)
+        self.state.is_held(key)
+    }
+
+    pub fn locked(&self, key: &str) -> bool {
+        self.state.is_locked(key)
+    }
+
+    pub fn any_held(&self) -> bool {
+        self.state.any_held()
+    }
+
+    pub fn apply_edges(edges: Vec<ModEdge>) -> Result<(), String> {
+        for edge in edges {
+            if edge.down {
+                inject::key_down(&edge.key)?;
+            } else {
+                inject::key_up(&edge.key)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn release_all(&mut self) -> Result<(), String> {
+        Self::apply_edges(self.state.release_all(self.now_ms))
+    }
+
+    pub fn release_one_shot(&mut self) -> Result<(), String> {
+        Self::apply_edges(self.state.release_one_shot(self.now_ms))
+    }
+
+    pub fn tick_timeouts(&mut self) -> Result<(), String> {
+        Self::apply_edges(self.state.tick_timeouts(self.now_ms))
     }
 
     fn toggle(&mut self, key: &str) -> Result<Option<String>, String> {
         if key.is_empty() {
-            for name in self.held.drain(..) {
-                inject::key_up(&name)?;
-            }
+            self.release_all()?;
             return Ok(Some("Modifiers released".to_string()));
         }
-        if let Some(index) = self.held.iter().position(|held| held == key) {
-            self.held.remove(index);
-            inject::key_up(key)?;
-            Ok(Some(format!("{key} up")))
+        let edges = self.state.cycle(key, self.now_ms)?;
+        Self::apply_edges(edges)?;
+        let note = if self.state.is_locked(key) {
+            format!("{key} locked")
+        } else if self.state.is_held(key) {
+            format!("{key} down")
         } else {
-            inject::key_down(key)?;
-            self.held.push(key.to_string());
-            Ok(Some(format!("{key} down")))
-        }
+            format!("{key} up")
+        };
+        Ok(Some(note))
     }
 }
 
@@ -207,7 +245,7 @@ impl Pointer {
         }
     }
 
-    fn set_held(&mut self, button: &str, down: bool) -> Result<(), String> {
+    pub(crate) fn set_held(&mut self, button: &str, down: bool) -> Result<(), String> {
         let index = held_index(button)?;
         if self.held[index] == down {
             return Ok(());
@@ -254,8 +292,8 @@ pub fn apply(
             let note = if phrase.shift { "Shift" } else { "Shift off" };
             Ok(Some(note.to_string()))
         }
-        BoardEffect::Insert(text) => write(phrase, text, true),
-        BoardEffect::Type(text) => write(phrase, text, false),
+        BoardEffect::Insert(text) => write(phrase, mods, text, true),
+        BoardEffect::Type(text) => write(phrase, mods, text, false),
         BoardEffect::KeyEdge { key, down } => {
             if *down {
                 inject::key_down(key)?
@@ -299,10 +337,11 @@ pub fn at_gaze(
 
 fn write(
     phrase: &mut Phrase,
+    mods: &mut Mods,
     text: &TypedText,
     into_phrase: bool,
 ) -> Result<Option<String>, String> {
-    let shift = phrase.shift;
+    let shift = phrase.shift || mods.down("shift");
     phrase.shift = false;
     let text = glyph(&text.plain, &text.shifted, shift);
     if into_phrase {
@@ -318,16 +357,18 @@ fn write(
             .next()
             .is_some_and(|ch| ch.is_ascii_alphanumeric())
     {
-        if shift {
+        let extra = shift && !mods.down("shift");
+        if extra {
             inject::key_down("Shift")?;
         }
         inject::tap_key(&text)?;
-        if shift {
+        if extra {
             inject::key_up("Shift")?;
         }
     } else {
         inject::type_text(&text)?;
     }
+    mods.release_one_shot()?;
     Ok(Some(text))
 }
 

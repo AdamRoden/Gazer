@@ -327,6 +327,105 @@ pub(crate) fn type_text(value: &str) -> Result<(), String> {
     send_text(value)
 }
 
+/// Launch an AutoHotkey snippet. Empty source is a no-op success.
+pub fn run_ahk(source: &str) -> Result<String, String> {
+    let source = source.trim();
+    if source.is_empty() {
+        return Ok(String::new());
+    }
+    ahk_launch(source)
+}
+
+#[cfg(windows)]
+fn ahk_launch(source: &str) -> Result<String, String> {
+    let exe = find_ahk().ok_or_else(|| "AutoHotkey is not installed".to_string())?;
+    let dir = std::env::temp_dir().join("Gazer").join("ahk");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let path = dir.join(format!(
+        "gazer-ahk-{}-{}.ahk",
+        std::process::id(),
+        AHK_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let mut body = Vec::from([0xEF, 0xBB, 0xBF]);
+    body.extend_from_slice(source.as_bytes());
+    if !source.ends_with('\n') {
+        body.push(b'\n');
+    }
+    std::fs::write(&path, body).map_err(|error| error.to_string())?;
+    std::process::Command::new(&exe)
+        .arg(&path)
+        .current_dir(&dir)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok("AHK".to_string())
+}
+
+#[cfg(not(windows))]
+fn ahk_launch(_source: &str) -> Result<String, String> {
+    Err("AutoHotkey is not installed".to_string())
+}
+
+#[cfg(windows)]
+static AHK_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+#[cfg(windows)]
+fn find_ahk() -> Option<std::path::PathBuf> {
+    if let Ok(path) = std::env::var("GAZER_AHK") {
+        let path = std::path::PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let names = [
+        "AutoHotkey64.exe",
+        "AutoHotkey.exe",
+        "AutoHotkeyU64.exe",
+        "AutoHotkeyU32.exe",
+    ];
+    let roots = [
+        std::env::var_os("ProgramFiles"),
+        std::env::var_os("ProgramFiles(x86)"),
+        std::env::var_os("LocalAppData"),
+    ];
+    for root in roots.into_iter().flatten() {
+        let base = std::path::PathBuf::from(root).join("AutoHotkey");
+        for name in names {
+            let candidate = base.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+            let v2 = base.join("v2").join(name);
+            if v2.is_file() {
+                return Some(v2);
+            }
+        }
+    }
+    if let Ok(path) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path) {
+            for name in names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn apply_pointer_events(
+    events: &[gazer_core::page::PointerEvent],
+) -> Result<(), String> {
+    for event in events {
+        match event {
+            gazer_core::page::PointerEvent::MoveTo { x, y } => move_to(*x, *y)?,
+            gazer_core::page::PointerEvent::Button { button, down } => button(button, *down)?,
+            gazer_core::page::PointerEvent::Click { button, times } => click(button, *times)?,
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn cursor() -> Option<(i32, i32)> {
     let mut point = WinPoint { x: 0, y: 0 };
     if unsafe { GetCursorPos(&mut point) } == 0 {

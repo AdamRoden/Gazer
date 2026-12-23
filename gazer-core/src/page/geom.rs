@@ -7,7 +7,8 @@
 
 use super::types::{
     normalized_layers, ActionType, ClickKind, MoveMode, NavScope, PageAction, PageAnchor, PageBox,
-    PageChrome, PageDim, PageDimPair, PageDocument, PageGrid, PageTrackSize, TrackKind, Verb,
+    PageChrome, PageDim, PageDimPair, PageDocument, PageGrid, PagePhase, PageTrackSize, TrackKind,
+    Verb,
 };
 
 /// Screen the page is placed on. `work_area` is the desktop rect `desktopMode` uses.
@@ -140,6 +141,12 @@ pub struct BoardTarget {
     pub drawer_motion: bool,
     /// Idle auto-close hides this grid or closes this page.
     pub auto_close: bool,
+    /// Authored actions, including types `effects` drops (`LeftDrag`, `Ahk`).
+    pub actions: Vec<PageAction>,
+    /// Dwell phases. Empty when the cell uses `actions`.
+    pub phases: Vec<PagePhase>,
+    /// Sticky loop until the cell is activated again.
+    pub action_loop: bool,
 }
 
 /// Painted grid or page background, in the same paint order as [`BoardTarget`].
@@ -231,6 +238,13 @@ pub enum BoardEffect {
     ToggleAssist(String),
     /// A mapping-profile command. An empty profile step is reported by name.
     Inject(String),
+    /// Arm a two-point left drag. `gaze` picks the press from the next gaze point.
+    LeftDrag {
+        drag_to: bool,
+        gaze: bool,
+    },
+    /// Run an AutoHotkey snippet.
+    Ahk(String),
 }
 
 /// Characters for one key, with and without shift.
@@ -711,6 +725,9 @@ fn target_from_leaf(
         dwell_grace: timing.dwell_grace,
         drawer_motion: place.drawer_motion,
         auto_close: place.auto_close,
+        actions: leaf.actions.clone(),
+        phases: leaf.phases.clone(),
+        action_loop: leaf.action_loop,
     }
 }
 
@@ -729,7 +746,8 @@ fn icon_placement(leaf: &super::types::PageLeaf) -> String {
     }
 }
 
-fn effects_of(page_id: &str, actions: &[PageAction]) -> Vec<BoardEffect> {
+/// Effects the live board can run for these actions, in authored order.
+pub fn effects_of(page_id: &str, actions: &[PageAction]) -> Vec<BoardEffect> {
     let mut effects = Vec::new();
     for action in actions {
         match action.ty {
@@ -761,6 +779,11 @@ fn effects_of(page_id: &str, actions: &[PageAction]) -> Vec<BoardEffect> {
             ActionType::Command if !action.command.is_empty() => {
                 effects.push(command_effect(page_id, &action.command));
             }
+            ActionType::LeftDrag => effects.push(BoardEffect::LeftDrag {
+                drag_to: action.drag_to,
+                gaze: action.move_mode == MoveMode::Gaze,
+            }),
+            ActionType::Ahk => effects.push(BoardEffect::Ahk(action.ahk_source.clone())),
             _ => {}
         }
     }
@@ -1576,6 +1599,9 @@ mod tests {
             dwell_grace: None,
             drawer_motion: false,
             auto_close: false,
+            actions: Vec::new(),
+            phases: Vec::new(),
+            action_loop: false,
         };
         let front = BoardSurface {
             page_id: "front".into(),
