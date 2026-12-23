@@ -1697,12 +1697,16 @@ mod tests {
 
     #[test]
     fn fit_to_box_shrinks_until_the_label_fits() {
-        let px = fit_font_px(24.0, 10.0, "Settings", 40.0, 16.0, |size| {
+        let px = fit_font_px(24.0, 10.0, "Settings", 120.0, 24.0, |size| {
             (size * 8.0, size * 1.2)
         });
         assert!(px < 24.0);
         assert!(px >= 10.0);
-        assert!(px * 8.0 <= 40.5);
+        assert!(px * 8.0 <= 120.5);
+        let clamped = fit_font_px(24.0, 10.0, "Settings", 40.0, 16.0, |size| {
+            (size * 8.0, size * 1.2)
+        });
+        assert_eq!(clamped, 10.0);
         let roomy = fit_font_px(18.0, 10.0, "OK", 80.0, 40.0, |size| (size * 2.0, size));
         assert_eq!(roomy, 18.0);
     }
