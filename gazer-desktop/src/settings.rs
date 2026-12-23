@@ -511,6 +511,39 @@ fn parse_ms_list(text: &str, fallback: Vec<i32>) -> Vec<i32> {
     }
 }
 
+fn patch_speech_settings(document: &str, speech: &SpeechConfig) -> Result<String, String> {
+    let mut value: Value = serde_json::from_str(document).map_err(|err| err.to_string())?;
+    let Some(object) = value.as_object_mut() else {
+        return Err("Settings JSON root must be an object".to_owned());
+    };
+    object.insert(
+        "speechModel".to_owned(),
+        Value::String(tts::normalize_model_id(&speech.model).to_string()),
+    );
+    object.insert(
+        "elevenVoiceId".to_owned(),
+        Value::String(speech.eleven_voice_id.clone()),
+    );
+    object.insert(
+        "sapiVoiceToken".to_owned(),
+        Value::String(speech.sapi_voice_token.clone()),
+    );
+    object.insert("speechSpeed".to_owned(), json_number(speech.speed));
+    object.insert("speechPitch".to_owned(), json_number(speech.pitch));
+    object.insert("speechVolume".to_owned(), json_number(speech.volume));
+    object.insert(
+        "speechStyle".to_owned(),
+        Value::String(speech.style.clone()),
+    );
+    serde_json::to_string_pretty(&value).map_err(|err| err.to_string())
+}
+
+fn json_number(value: f64) -> Value {
+    serde_json::Number::from_f64(value)
+        .map(Value::Number)
+        .unwrap_or(Value::from(1))
+}
+
 /// `%AppData%\Gazer\spoken-lines.txt`. One utterance per line.
 pub(crate) fn spoken_lines_path() -> Option<PathBuf> {
     let appdata = std::env::var_os("APPDATA")?;
@@ -701,5 +734,21 @@ mod tests {
         assert_eq!(loaded.desktop.speech_output_name, "Headset");
         assert_eq!(loaded.desktop.eleven_favorite_voice_ids, ["fav"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn speech_keys_load_from_settings_json() {
+        let speech = speech_from_json(
+            r#"{"speechModel":"eleven_v3","elevenVoiceId":"v1","sapiVoiceToken":"tok","speechSpeed":0,"speechPitch":0,"speechVolume":9,"speechStyle":"[Happy]"}"#,
+            "secret".to_string(),
+        );
+        assert_eq!(speech.model, "eleven_v4_turbo");
+        assert_eq!(speech.eleven_voice_id, "v1");
+        assert_eq!(speech.sapi_voice_token, "tok");
+        assert!((speech.speed - 0.25).abs() < 1e-9);
+        assert!((speech.pitch - 1.0).abs() < 1e-9);
+        assert!((speech.volume - 5.0).abs() < 1e-9);
+        assert_eq!(speech.style, "Happy");
+        assert_eq!(speech.api_key, "secret");
     }
 }
