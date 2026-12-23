@@ -118,6 +118,18 @@ pub struct BoardTarget {
     pub suspend_exempt: bool,
     /// Shell chrome paints and hits in front of the rest of the page.
     pub shell: bool,
+    pub border_color: String,
+    pub radius: Option<PageBox>,
+    pub thickness: Option<PageBox>,
+    pub blur: Option<f64>,
+    pub caption: String,
+    pub role: String,
+    pub text_style: String,
+    /// Authored foreground token used to tint the icon. Empty uses readable ink.
+    pub icon_tint: String,
+    /// `center`, `left`, or `above`. Empty when the cell has no icon.
+    pub icon_placement: String,
+    pub progress_color: String,
 }
 
 /// Painted grid or page background, in the same paint order as [`BoardTarget`].
@@ -135,6 +147,7 @@ pub struct BoardSurface {
     pub clip: Option<BoardRect>,
     /// Front covering grids block hits on pages behind them.
     pub occludes: bool,
+    pub blur: Option<f64>,
 }
 
 /// Surfaces and targets for one page, already split non-shell then shell.
@@ -297,6 +310,7 @@ pub fn layout_scene(
                     shell: false,
                     clip: None,
                     occludes: false,
+                    blur: page.style.blur,
                 },
             );
         }
@@ -529,6 +543,7 @@ fn walk_grid(
                 shell,
                 clip,
                 occludes: true,
+                blur: chrome.blur,
             },
         );
     }
@@ -634,7 +649,7 @@ fn target_from_leaf(
         activation: timing.activation,
         interactive: leaf.is_interactive() && !(dwell_suspended && !leaf.suspend_exempt),
         background: chrome.background,
-        foreground: chrome.foreground,
+        foreground: chrome.foreground.clone(),
         page_id: page.id.clone(),
         effects,
         icon: leaf.icon.clone(),
@@ -643,6 +658,31 @@ fn target_from_leaf(
         clip,
         suspend_exempt: leaf.suspend_exempt,
         shell,
+        border_color: chrome.border,
+        radius: chrome.radius,
+        thickness: chrome.thickness,
+        blur: chrome.blur,
+        caption: leaf.caption.clone(),
+        role: leaf.role.clone(),
+        text_style: leaf.text_style.clone(),
+        icon_tint: chrome.foreground.clone(),
+        icon_placement: icon_placement(leaf),
+        progress_color: chrome.progress_color,
+    }
+}
+
+fn icon_placement(leaf: &super::types::PageLeaf) -> String {
+    if leaf.icon.is_empty() {
+        return String::new();
+    }
+    let style = leaf.text_style.trim().to_ascii_lowercase();
+    if style == "row" || style == "title" {
+        return "left".to_string();
+    }
+    if leaf.label.is_empty() {
+        "center".to_string()
+    } else {
+        "above".to_string()
     }
 }
 
@@ -1478,6 +1518,16 @@ mod tests {
             clip: None,
             suspend_exempt: false,
             shell: false,
+            border_color: String::new(),
+            radius: None,
+            thickness: None,
+            blur: None,
+            caption: String::new(),
+            role: String::new(),
+            text_style: String::new(),
+            icon_tint: String::new(),
+            icon_placement: String::new(),
+            progress_color: String::new(),
         };
         let front = BoardSurface {
             page_id: "front".into(),
@@ -1495,6 +1545,7 @@ mod tests {
             shell: false,
             clip: None,
             occludes: true,
+            blur: None,
         };
         let targets = [back];
         let surfaces = [front];
@@ -1528,5 +1579,133 @@ mod tests {
             .find(|surface| surface.grid_id == "board")
             .unwrap();
         assert!(board.rect.h > 0.0);
+    }
+
+    #[test]
+    fn page_box_expands_css_corners_and_edges() {
+        let one = PageBox { values: vec![12.0] };
+        assert_eq!(one.corners(), [12.0, 12.0, 12.0, 12.0]);
+        let two = PageBox {
+            values: vec![8.0, 2.0],
+        };
+        assert_eq!(two.corners(), [8.0, 2.0, 8.0, 2.0]);
+        let four = PageBox {
+            values: vec![900.0, 900.0, 0.0, 0.0],
+        };
+        assert_eq!(four.corners(), [900.0, 900.0, 0.0, 0.0]);
+        assert_eq!(
+            crate::page::resolved_corners(None, 8.0),
+            [8.0, 8.0, 8.0, 8.0]
+        );
+        assert_eq!(
+            crate::page::resolved_edges(Some(&two), 1.0),
+            [8.0, 2.0, 8.0, 2.0]
+        );
+    }
+
+    #[test]
+    fn shipped_layouts_propagate_style_role_and_chrome() {
+        let main = load_layout("main.xml");
+        let dock = layout_scene(&main, screen(), &[1], &|_| false, false);
+        let show = by_id(&dock.targets, "show");
+        assert_eq!(show.icon, "menu");
+        assert_eq!(show.icon_placement, "above");
+        assert_eq!(
+            show.radius.as_ref().map(|radius| radius.corners()),
+            Some([900.0, 900.0, 0.0, 0.0])
+        );
+        assert_eq!(show.blur, Some(15.0));
+        let page = dock
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id.is_empty() && surface.page_id == "main")
+            .unwrap();
+        assert_eq!(page.background, "#aa000000");
+        assert_eq!(page.blur, Some(15.0));
+        assert_eq!(
+            page.radius.as_ref().map(|radius| radius.values.as_slice()),
+            Some(&[16.0][..])
+        );
+
+        let compose = load_layout("compose.xml");
+        let speak = layout_scene(&compose, screen(), &compose.show_layers, &|_| false, false);
+        let key = speak
+            .targets
+            .iter()
+            .find(|target| target.text_style.eq_ignore_ascii_case("key") && target.label == "q")
+            .unwrap();
+        assert_eq!(key.text_style, "key");
+        let shift = by_id(&speak.targets, "shift");
+        assert_eq!(shift.bind, "mod.shift");
+        assert_eq!(shift.icon_placement, "center");
+        let phrase = by_id(&speak.targets, "phrase");
+        assert_eq!(phrase.role, "display");
+        assert_eq!(phrase.text_style, "body");
+        let group = speak
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id == "soundboard")
+            .unwrap();
+        assert_eq!(group.background, "bg95");
+        assert_eq!(
+            group.radius.as_ref().map(|radius| radius.first()),
+            Some(16.0)
+        );
+
+        let theme = load_layout("main_settings_theme.xml");
+        let board = layout_scene(&theme, screen(), &theme.show_layers, &|_| false, false);
+        let dark = by_id(&board.targets, "dark");
+        assert_eq!(dark.role, "choice");
+        assert_eq!(dark.bind, "theme.dark");
+        assert_eq!(
+            dark.radius.as_ref().map(|radius| radius.corners()),
+            Some([0.0, 10.0, 10.0, 0.0])
+        );
+        let swatch = by_id(&board.targets, "tint_primary");
+        assert_eq!(swatch.role, "swatch");
+        let toggle = by_id(&board.targets, "hv_custom");
+        assert_eq!(toggle.role, "toggle");
+        let scroll = board
+            .targets
+            .iter()
+            .find(|target| target.role == "scrollbar")
+            .unwrap();
+        assert_eq!(scroll.caption, "0,1,1");
+        let title = by_id(&board.targets, "page_title");
+        assert_eq!(title.role, "label");
+        assert_eq!(title.text_style, "title");
+        assert_eq!(title.caption, "Background, accent, and progress");
+
+        let dwell = load_layout("main_settings_dwell.xml");
+        let settings = layout_scene(&dwell, screen(), &dwell.show_layers, &|_| false, false);
+        assert!(settings.targets.iter().any(|target| target.role == "toggle"
+            || target.role == "choice"
+            || !target.caption.is_empty()));
+        for file in [
+            "main.xml",
+            "compose.xml",
+            "main_settings_theme.xml",
+            "example_gamepad.xml",
+            "qwerty_main.xml",
+        ] {
+            let page = load_layout(file);
+            let layout = layout_scene(&page, screen(), &page.show_layers, &|_| false, false);
+            for target in &layout.targets {
+                if !target.icon.is_empty() {
+                    assert!(
+                        matches!(target.icon_placement.as_str(), "center" | "left" | "above"),
+                        "{file} {} placement {}",
+                        target.id,
+                        target.icon_placement
+                    );
+                }
+            }
+        }
+        let pad = load_layout("example_gamepad.xml");
+        let gamepad = layout_scene(&pad, screen(), &pad.show_layers, &|_| false, false);
+        assert!(gamepad
+            .targets
+            .iter()
+            .any(|target| target.background == "teal70"));
     }
 }

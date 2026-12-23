@@ -128,8 +128,72 @@ pub struct PageBox {
 }
 
 impl PageBox {
-    pub(crate) fn is_set(&self) -> bool {
+    pub fn is_set(&self) -> bool {
         !self.values.is_empty()
+    }
+
+    /// First authored value, or 0 when unset.
+    pub fn first(&self) -> f64 {
+        self.values.first().copied().unwrap_or(0.0)
+    }
+
+    pub fn uniform(&self) -> bool {
+        if self.values.len() <= 1 {
+            return true;
+        }
+        let first = self.values[0];
+        self.values
+            .iter()
+            .all(|value| (*value - first).abs() < 1e-9)
+    }
+
+    /// `i` = 0 top / TL, 1 right / TR, 2 bottom / BR, 3 left / BL.
+    /// CSS expansion: one value is all; two are vert/horiz; three are T, H, B.
+    pub fn at(&self, i: usize) -> f64 {
+        if self.values.is_empty() {
+            return 0.0;
+        }
+        let i = i & 3;
+        match self.values.len() {
+            1 => self.values[0],
+            2 => {
+                if i == 0 || i == 2 {
+                    self.values[0]
+                } else {
+                    self.values[1]
+                }
+            }
+            3 => {
+                if i == 0 {
+                    self.values[0]
+                } else if i == 2 {
+                    self.values[2]
+                } else {
+                    self.values[1]
+                }
+            }
+            _ => self.values[i],
+        }
+    }
+
+    pub fn corners(&self) -> [f64; 4] {
+        [self.at(0), self.at(1), self.at(2), self.at(3)]
+    }
+}
+
+/// Authored corners, or `fallback` on every corner when unset.
+pub fn resolved_corners(radius: Option<&PageBox>, fallback: f64) -> [f64; 4] {
+    match radius {
+        Some(box_) if box_.is_set() => box_.corners(),
+        _ => [fallback, fallback, fallback, fallback],
+    }
+}
+
+/// Authored edges (top, right, bottom, left), or `fallback` when unset.
+pub fn resolved_edges(thickness: Option<&PageBox>, fallback: f64) -> [f64; 4] {
+    match thickness {
+        Some(box_) if box_.is_set() => box_.corners(),
+        _ => [fallback, fallback, fallback, fallback],
     }
 }
 

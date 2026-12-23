@@ -1,13 +1,25 @@
 //! Rasterize a cell icon from `resources/icons/svg`.
+//!
+//! Tinted rasters are cached by `(name, color, size)` so a chip can paint the
+//! same glyph every frame without re-rasterizing, matching `MaterialIcons.cpp`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
+use crate::theme::Rgba;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CacheKey {
+    name: String,
+    rgba: u32,
+    size: u32,
+}
+
 pub struct Icons {
     files: Option<HashMap<String, PathBuf>>,
-    cache: HashMap<String, Option<egui::TextureHandle>>,
+    cache: HashMap<CacheKey, Option<egui::TextureHandle>>,
 }
 
 impl Icons {
@@ -24,11 +36,13 @@ impl Icons {
         painter: &egui::Painter,
         name: &str,
         rect: egui::Rect,
+        tint: Rgba,
     ) {
-        let Some(texture) = self.texture(ctx, name) else {
+        let side = rect.width().min(rect.height()).max(1.0);
+        let px = side.round().clamp(8.0, 256.0) as u32;
+        let Some(texture) = self.texture(ctx, name, tint, px) else {
             return;
         };
-        let side = rect.width().min(rect.height());
         let fitted = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
         painter.image(
             texture.id(),
@@ -38,23 +52,95 @@ impl Icons {
         );
     }
 
-    fn texture(&mut self, ctx: &egui::Context, name: &str) -> Option<&egui::TextureHandle> {
-        if !self.cache.contains_key(name) {
+    fn texture(
+        &mut self,
+        ctx: &egui::Context,
+        name: &str,
+        tint: Rgba,
+        size: u32,
+    ) -> Option<&egui::TextureHandle> {
+        let key = CacheKey {
+            name: normalize(name),
+            rgba: pack(tint),
+            size,
+        };
+        if !self.cache.contains_key(&key) {
             let image = self
                 .files()
-                .get(&name.to_ascii_lowercase())
-                .and_then(|path| raster(path));
+                .get(&key.name)
+                .and_then(|path| raster(path, size, tint));
             let handle = image.map(|image| {
-                ctx.load_texture(format!("icon-{name}"), image, egui::TextureOptions::LINEAR)
+                ctx.load_texture(
+                    format!("icon-{}-{:08x}-{}", key.name, key.rgba, key.size),
+                    image,
+                    egui::TextureOptions::LINEAR,
+                )
             });
-            self.cache.insert(name.to_string(), handle);
+            self.cache.insert(key.clone(), handle);
         }
-        self.cache.get(name).and_then(Option::as_ref)
+        self.cache.get(&key).and_then(Option::as_ref)
     }
 
     fn files(&mut self) -> &HashMap<String, PathBuf> {
         self.files.get_or_insert_with(icon_files)
     }
+}
+
+/// Icon box inside a chip. `placement` is `center`, `left`, or `above`.
+pub fn icon_rect(chip: egui::Rect, placement: &str, has_label: bool, scale: f32) -> egui::Rect {
+    let pad = (10.0 * scale).min(chip.width().min(chip.height()) * 0.12);
+    let inner = chip.shrink(pad);
+    match placement {
+        "left" if has_label => {
+            let side = inner.height().min(inner.width() * 0.38).max(8.0 * scale);
+            egui::Rect::from_min_size(
+                egui::pos2(inner.left(), inner.center().y - side * 0.5),
+                egui::vec2(side, side),
+            )
+        }
+        "above" if has_label => {
+            let band = inner.height() * 0.58;
+            let area =
+                egui::Rect::from_min_max(inner.min, egui::pos2(inner.right(), inner.top() + band));
+            let side = area.width().min(area.height()).max(8.0 * scale);
+            egui::Rect::from_center_size(area.center(), egui::vec2(side, side))
+        }
+        _ => inner,
+    }
+}
+
+/// Label box that sits beside or under the icon.
+pub fn label_rect(chip: egui::Rect, placement: &str, has_icon: bool, scale: f32) -> egui::Rect {
+    if !has_icon {
+        return chip.shrink(6.0 * scale);
+    }
+    let icon = icon_rect(chip, placement, true, scale);
+    match placement {
+        "left" => egui::Rect::from_min_max(
+            egui::pos2(icon.right() + 8.0 * scale, chip.top() + 4.0 * scale),
+            egui::pos2(chip.right() - 6.0 * scale, chip.bottom() - 4.0 * scale),
+        ),
+        "above" => egui::Rect::from_min_max(
+            egui::pos2(chip.left() + 6.0 * scale, icon.bottom() + 2.0 * scale),
+            egui::pos2(chip.right() - 6.0 * scale, chip.bottom() - 4.0 * scale),
+        ),
+        _ => chip.shrink(6.0 * scale),
+    }
+}
+
+fn normalize(name: &str) -> String {
+    let mut stem = name.trim().to_ascii_lowercase();
+    if let Some(stripped) = stem.strip_suffix("icon") {
+        stem = stripped.to_string();
+    }
+    stem
+}
+
+fn pack(color: Rgba) -> u32 {
+    (u32::from(color.a) << 24)
+        | (u32::from(color.r) << 16)
+        | (u32::from(color.g) << 8)
+        | u32::from(color.b)
 }
 
 fn icon_files() -> HashMap<String, PathBuf> {
@@ -79,20 +165,53 @@ fn icon_files() -> HashMap<String, PathBuf> {
     files
 }
 
-fn raster(path: &Path) -> Option<egui::ColorImage> {
+fn raster(path: &Path, size: u32, tint: Rgba) -> Option<egui::ColorImage> {
     let bytes = std::fs::read(path).ok()?;
     let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).ok()?;
-    let size = tree.size();
-    let width = 64u32;
-    let height = 64u32;
+    let svg = tree.size();
+    let width = size.max(1);
+    let height = size.max(1);
     let transform = resvg::tiny_skia::Transform::from_scale(
-        width as f32 / size.width(),
-        height as f32 / size.height(),
+        width as f32 / svg.width(),
+        height as f32 / svg.height(),
     );
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
     resvg::render(&tree, transform, &mut pixmap.as_mut());
+    tint_pixels(pixmap.data_mut(), tint);
     Some(egui::ColorImage::from_rgba_unmultiplied(
         [width as usize, height as usize],
         pixmap.data(),
     ))
+}
+
+fn tint_pixels(pixels: &mut [u8], tint: Rgba) {
+    for chunk in pixels.as_chunks_mut::<4>().0 {
+        let alpha = chunk[3];
+        if alpha == 0 {
+            continue;
+        }
+        let out_a = ((u16::from(alpha) * u16::from(tint.a)) / 255) as u8;
+        chunk[0] = tint.r;
+        chunk[1] = tint.g;
+        chunk[2] = tint.b;
+        chunk[3] = out_a;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_splits_icon_and_label() {
+        let chip = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(120.0, 80.0));
+        let left = icon_rect(chip, "left", true, 1.0);
+        let label = label_rect(chip, "left", true, 1.0);
+        assert!(left.right() < label.left());
+        let above = icon_rect(chip, "above", true, 1.0);
+        let under = label_rect(chip, "above", true, 1.0);
+        assert!(above.bottom() <= under.top() + 0.5);
+        let only = icon_rect(chip, "center", false, 1.0);
+        assert!(only.width() > 40.0);
+    }
 }
