@@ -419,7 +419,7 @@ pub(crate) fn apply_pointer_events(
     for event in events {
         match event {
             gazer_core::page::PointerEvent::MoveTo { x, y } => move_to(*x, *y)?,
-            gazer_core::page::PointerEvent::Button { button, down } => button(button, *down)?,
+            gazer_core::page::PointerEvent::Button { button: name, down } => button(name, *down)?,
             gazer_core::page::PointerEvent::Click { button, times } => click(button, *times)?,
         }
     }
