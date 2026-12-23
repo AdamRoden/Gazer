@@ -33,17 +33,22 @@ pub fn font_id(size_px: f32, bold: bool, mono: bool) -> egui::FontId {
 
 pub fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    let default_fallbacks = fonts
+        .families
+        .get(&egui::FontFamily::Proportional)
+        .cloned()
+        .unwrap_or_default();
     let regular = read_windows_font("segoeui.ttf");
     let semibold = read_windows_font("seguisb.ttf");
     if let Some(bytes) = regular {
         fonts
             .font_data
             .insert(SEGOE.to_owned(), egui::FontData::from_owned(bytes).into());
+        let mut chain = vec![SEGOE.to_owned()];
+        chain.extend(default_fallbacks.iter().cloned());
         fonts
             .families
-            .entry(egui::FontFamily::Name(SEGOE.into()))
-            .or_default()
-            .insert(0, SEGOE.to_owned());
+            .insert(egui::FontFamily::Name(SEGOE.into()), chain);
         fonts
             .families
             .entry(egui::FontFamily::Proportional)
@@ -56,11 +61,14 @@ pub fn install(ctx: &egui::Context) {
             SEGOE_SEMIBOLD.to_owned(),
             egui::FontData::from_owned(bytes).into(),
         );
+        let mut chain = vec![SEGOE_SEMIBOLD.to_owned()];
+        if REGULAR_LOADED.load(std::sync::atomic::Ordering::Relaxed) {
+            chain.push(SEGOE.to_owned());
+        }
+        chain.extend(default_fallbacks);
         fonts
             .families
-            .entry(egui::FontFamily::Name(SEGOE_SEMIBOLD.into()))
-            .or_default()
-            .insert(0, SEGOE_SEMIBOLD.to_owned());
+            .insert(egui::FontFamily::Name(SEGOE_SEMIBOLD.into()), chain);
         SEMIBOLD_LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     ctx.set_fonts(fonts);
