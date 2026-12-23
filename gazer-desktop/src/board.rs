@@ -21,14 +21,18 @@ use crate::session::Session;
 use crate::theme::{contrast_on, mix, Rgba, Theme};
 
 use gazer_core::page::{
-    hit_board_scene, hit_gaze_scene, layout_scene, resolved_corners, resolved_edges, BoardLayout,
-    BoardRect, BoardScreen, BoardSurface, BoardTarget, PageDocument,
+    activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
+    drawer_finished, drawer_scale, hides_until_progress, hit_board_scene, hit_gaze_scene,
+    hover_shown, key_gravity_pick, layout_scene, map_drawer_rect, progress_fill_slice,
+    radial_ring_geom, resolved_corners, resolved_edges, uses_rapid_dwell, AutoClosePhase,
+    BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DrawerPhase, DwellStateMachine,
+    KeyGravityCell, KeyGravityQuery, PageDocument, HOVER_DELAY_MS,
 };
 
 pub struct BoardView {
     stack: PageStack,
     status: String,
-    gaze: GazeClock,
+    gaze: DwellStateMachine,
     tracker: Tracker,
     painted: Vec<egui::Rect>,
     profile: MappingProfile,
@@ -37,6 +41,16 @@ pub struct BoardView {
     mods: Mods,
     head: Drive,
     session: Session,
+    hover_started_ms: i64,
+    flash_id: String,
+    flash_started_ms: i64,
+    drawer_phase: DrawerPhase,
+    drawer_started_ms: i64,
+    dismiss_shown: Option<Vec<i32>>,
+    last_drawer_shown: bool,
+    last_root_shown: Vec<i32>,
+    idle_started_ms: i64,
+    idle_running: bool,
 }
 
 impl BoardView {
@@ -47,7 +61,7 @@ impl BoardView {
         Self {
             stack: PageStack::load_main(),
             status: "Dock".to_string(),
-            gaze: GazeClock::default(),
+            gaze: DwellStateMachine::default(),
             tracker,
             painted: Vec::new(),
             profile: shipped_profile(),
@@ -56,6 +70,16 @@ impl BoardView {
             mods: Mods::new(),
             head: Drive::load(),
             session,
+            hover_started_ms: 0,
+            flash_id: String::new(),
+            flash_started_ms: 0,
+            drawer_phase: DrawerPhase::Idle,
+            drawer_started_ms: 0,
+            dismiss_shown: None,
+            last_drawer_shown: false,
+            last_root_shown: Vec::new(),
+            idle_started_ms: 0,
+            idle_running: false,
         }
     }
 
@@ -71,7 +95,10 @@ impl BoardView {
         } else {
             name
         };
-        self.gaze = GazeClock::default();
+        self.gaze.reset();
+        self.flash_id.clear();
+        self.dismiss_shown = None;
+        self.drawer_phase = DrawerPhase::Idle;
     }
 
     pub fn apply_desktop(&mut self, desktop: &gazer_core::DesktopSettings) {
@@ -105,56 +132,123 @@ impl BoardView {
             self.pointer.holding("right"),
         );
         self.session.set_expanded(self.stack.expanded());
-        let session = &self.session;
-        let layout = self.stack.layout(
-            screen,
-            &phrase_text,
-            &|key| session.prop(key),
-            session.dwell_suspended(),
-        );
-        let targets = &layout.targets;
-        self.drive_assist();
         let now = ui.input(|input| input.time);
+        let now_ms = (now * 1000.0) as i64;
+        self.tick_drawer(now_ms);
+        self.tick_auto_close(now_ms);
+        let session = &self.session;
+        let mut layout = if let Some(shown) = &self.dismiss_shown {
+            self.stack.layout_with_root_shown(
+                screen,
+                &phrase_text,
+                &|key| session.prop(key),
+                session.dwell_suspended(),
+                shown,
+            )
+        } else {
+            self.stack.layout(
+                screen,
+                &phrase_text,
+                &|key| session.prop(key),
+                session.dwell_suspended(),
+            )
+        };
+        apply_drawer_motion(&mut layout, self.drawer_scale_now(now_ms));
+        self.drive_assist();
         self.head.tick(&self.tracker, &self.profile, now);
         crate::guard::beat();
-        let aimed = gaze_aim(
-            &self.tracker,
-            &response,
-            viewport,
-            &layout,
-            self.head.gaze_offset(),
-            &self.session,
-        )
-        .filter(|aimed| {
-            targets.iter().any(|target| {
-                aim_key(target) == aimed.id && live_target(target, self.session.dwell_suspended())
-            })
+        let sample = gaze_sample(&self.tracker, &response, viewport, self.head.gaze_offset());
+        let hit_index = sample.and_then(|(x, y, valid)| {
+            if !valid {
+                return None;
+            }
+            let geometric = hit_gaze_scene(&layout.surfaces, &layout.targets, x, y)?;
+            if !live_target(geometric, self.session.dwell_suspended()) {
+                return None;
+            }
+            Some(bias_character(
+                &layout.targets,
+                geometric,
+                x,
+                y,
+                self.session.key_gravity_size(),
+                self.gaze.hovered_item_id(),
+            ))
         });
-        let tick = self.gaze.poll(aimed.as_ref(), now);
-        if matches!(tick, GazeTick::Fire) {
-            if let Some(hit) = aimed
-                .as_ref()
-                .and_then(|aimed| targets.iter().find(|target| aim_key(target) == aimed.id))
+        let aimed = hit_index.and_then(|index| layout.targets.get(index));
+        let item_id = aimed.map(aim_key).unwrap_or_default();
+        let blocked =
+            self.session.dwell_suspended() && aimed.is_some_and(|target| !target.suspend_exempt);
+        if let Some(target) = aimed {
+            if !blocked && self.gaze.hovered_item_id() != item_id {
+                apply_dwell_for(&mut self.gaze, target, &self.session);
+                self.hover_started_ms = now_ms;
+            }
+            if !blocked {
+                self.note_activity(now_ms);
+            }
+        }
+        let valid = sample.map(|(_, _, valid)| valid).unwrap_or(false);
+        if blocked {
+            self.gaze.leave();
+        }
+        let snap = if blocked {
+            self.gaze.snapshot(false)
+        } else {
+            self.gaze.on_gaze_sample(now_ms, valid, &item_id)
+        };
+        if snap.activated {
+            if let Some(hit) = layout
+                .targets
+                .iter()
+                .find(|target| aim_key(target) == snap.hovered_id)
             {
+                self.flash_id = snap.hovered_id.clone();
+                self.flash_started_ms = now_ms;
                 if self.activate(hit, phrase) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
         }
-        if self.tracker.using_eyes() || self.gaze.wants_frame() {
+        let flash_on =
+            activation_flash_envelope(now_ms - self.flash_started_ms, self.session.flash_ms())
+                > 0.0
+                && !self.flash_id.is_empty();
+        if !flash_on {
+            self.flash_id.clear();
+        }
+        let hover_on = hover_shown(now_ms - self.hover_started_ms, HOVER_DELAY_MS)
+            && !snap.hovered_id.is_empty();
+        let fade_ids = self.fade_page_ids(now_ms);
+        if self.tracker.using_eyes()
+            || !self.gaze.hovered_item_id().is_empty()
+            || flash_on
+            || self.drawer_phase != DrawerPhase::Idle
+            || !fade_ids.is_empty()
+        {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
-        let gaze_id = self.gaze.id.clone();
         self.painted.clear();
         let theme = Theme::from_settings(self.session.settings_doc());
+        let look = PaintLook {
+            gaze_id: snap.hovered_id.clone(),
+            progress: snap.progress as f32,
+            scan_complete: snap.scan_grace_complete,
+            hover_on,
+            flash_id: if flash_on {
+                self.flash_id.clone()
+            } else {
+                String::new()
+            },
+            fade_ids,
+        };
         paint_layout(
             ui.ctx(),
             &painter,
             viewport.min,
             &layout,
-            &gaze_id,
-            tick,
+            &look,
             &self.session,
             &theme,
             &mut self.icons,
@@ -178,7 +272,7 @@ impl BoardView {
             };
             let x = f64::from(pointer.x - viewport.min.x);
             let y = f64::from(pointer.y - viewport.min.y);
-            let Some(hit) = hit_board_scene(&layout.surfaces, targets, x, y) else {
+            let Some(hit) = hit_board_scene(&layout.surfaces, &layout.targets, x, y) else {
                 return;
             };
             if !live_target(hit, self.session.dwell_suspended()) {
@@ -350,6 +444,90 @@ impl BoardView {
         }
         inject::cursor()
     }
+
+    fn tick_drawer(&mut self, now_ms: i64) {
+        let shown_now = self.stack.drawer_motion_shown();
+        if self.drawer_phase == DrawerPhase::Idle {
+            if shown_now && !self.last_drawer_shown {
+                self.drawer_phase = DrawerPhase::Appear;
+                self.drawer_started_ms = now_ms;
+            } else if !shown_now && self.last_drawer_shown {
+                self.dismiss_shown = Some(self.last_root_shown.clone());
+                self.drawer_phase = DrawerPhase::Dismiss;
+                self.drawer_started_ms = now_ms;
+            }
+        }
+        if self.drawer_phase != DrawerPhase::Idle
+            && drawer_finished(self.drawer_phase, now_ms - self.drawer_started_ms)
+        {
+            if self.drawer_phase == DrawerPhase::Dismiss {
+                self.dismiss_shown = None;
+            }
+            self.drawer_phase = DrawerPhase::Idle;
+        }
+        self.last_drawer_shown = shown_now || self.drawer_phase == DrawerPhase::Dismiss;
+        if self.drawer_phase != DrawerPhase::Dismiss {
+            self.last_root_shown = self.stack.root_shown();
+        }
+    }
+
+    fn drawer_scale_now(&self, now_ms: i64) -> f64 {
+        drawer_scale(self.drawer_phase, now_ms - self.drawer_started_ms)
+    }
+
+    fn note_activity(&mut self, now_ms: i64) {
+        self.idle_started_ms = now_ms;
+        self.idle_running = true;
+    }
+
+    fn tick_auto_close(&mut self, now_ms: i64) {
+        if self.session.dwell_suspended() || !self.session.layout_auto_close() {
+            self.idle_running = false;
+            return;
+        }
+        if self.stack.auto_close_page_ids().is_empty() {
+            return;
+        }
+        if !self.idle_running {
+            self.note_activity(now_ms);
+            return;
+        }
+        let (phase, _) = auto_close_envelope(
+            now_ms - self.idle_started_ms,
+            self.session.auto_close_idle_ms(),
+            self.session.auto_close_fade_ms(),
+            true,
+        );
+        if phase == AutoClosePhase::Closed {
+            let was_drawer = self.stack.drawer_motion_shown();
+            let shown = self.stack.root_shown();
+            self.stack.close_auto_close_pages();
+            self.stack.hide_root_auto_close();
+            if was_drawer && !self.stack.drawer_motion_shown() {
+                self.dismiss_shown = Some(shown);
+                self.drawer_phase = DrawerPhase::Dismiss;
+                self.drawer_started_ms = now_ms;
+            }
+            self.note_activity(now_ms);
+        }
+    }
+
+    fn fade_page_ids(&self, now_ms: i64) -> Vec<String> {
+        if !self.idle_running || self.session.dwell_suspended() {
+            return Vec::new();
+        }
+        let (phase, _) = auto_close_envelope(
+            now_ms - self.idle_started_ms,
+            self.session.auto_close_idle_ms(),
+            self.session.auto_close_fade_ms(),
+            self.session.layout_auto_close() && !self.stack.auto_close_page_ids().is_empty(),
+        );
+        if phase == AutoClosePhase::Fading {
+            self.stack.auto_close_page_ids()
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 fn shipped_profile() -> MappingProfile {
@@ -362,88 +540,22 @@ fn shipped_profile() -> MappingProfile {
     })
 }
 
-struct Aimed {
-    id: String,
-    scan_ms: i32,
-    steps: Vec<i32>,
+struct PaintLook {
+    gaze_id: String,
+    progress: f32,
+    scan_complete: bool,
+    hover_on: bool,
+    flash_id: String,
+    fade_ids: Vec<String>,
 }
 
-impl Aimed {
-    fn from_target(target: &BoardTarget, session: &Session) -> Self {
-        Self {
-            id: aim_key(target),
-            scan_ms: target.scan_ms.unwrap_or_else(|| session.scan_ms()).max(0),
-            steps: target
-                .activation
-                .clone()
-                .filter(|steps| !steps.is_empty())
-                .unwrap_or_else(|| session.dwell_steps()),
+impl PaintLook {
+    fn opacity_for(&self, page_id: &str) -> f32 {
+        if self.fade_ids.iter().any(|id| id == page_id) {
+            gazer_core::page::PAGE_FADE_OPACITY as f32
+        } else {
+            1.0
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum GazeTick {
-    Idle,
-    Waiting,
-    Progress(f32),
-    Fire,
-}
-
-impl Default for GazeClock {
-    fn default() -> Self {
-        Self {
-            id: String::new(),
-            started: 0.0,
-            step: 0,
-            scanning: true,
-        }
-    }
-}
-
-struct GazeClock {
-    id: String,
-    started: f64,
-    step: usize,
-    scanning: bool,
-}
-
-impl GazeClock {
-    fn poll(&mut self, aimed: Option<&Aimed>, now: f64) -> GazeTick {
-        let Some(aimed) = aimed else {
-            self.id.clear();
-            self.step = 0;
-            self.scanning = true;
-            return GazeTick::Idle;
-        };
-        if self.id != aimed.id {
-            self.id.clone_from(&aimed.id);
-            self.started = now;
-            self.step = 0;
-            self.scanning = true;
-        }
-        let mut elapsed = (now - self.started) * 1000.0;
-        if self.scanning {
-            if elapsed < f64::from(aimed.scan_ms.max(0)) {
-                return GazeTick::Waiting;
-            }
-            self.scanning = false;
-            self.started = now;
-            elapsed = 0.0;
-        }
-        let step_ms = f64::from(aimed.steps.get(self.step).copied().unwrap_or(0).max(0));
-        if step_ms <= 0.0 || elapsed >= step_ms {
-            if self.step + 1 < aimed.steps.len() {
-                self.step += 1;
-            }
-            self.started = now;
-            return GazeTick::Fire;
-        }
-        GazeTick::Progress((elapsed / step_ms) as f32)
-    }
-
-    fn wants_frame(&self) -> bool {
-        !self.id.is_empty()
     }
 }
 
@@ -451,14 +563,165 @@ fn aim_key(target: &BoardTarget) -> String {
     format!("{}:{}", target.page_id, target.id)
 }
 
-fn fill_for(gaze_id: &str, target_id: &str, tick: GazeTick) -> f32 {
-    if gaze_id != target_id {
-        return 0.0;
+fn apply_dwell_for(gaze: &mut DwellStateMachine, target: &BoardTarget, session: &Session) {
+    let rapid = uses_rapid_dwell(&target.effects);
+    let scan = target.scan_ms.unwrap_or_else(|| session.scan_ms()).max(0);
+    let grace = target
+        .dwell_grace
+        .unwrap_or_else(|| session.dwell_grace_ms())
+        .max(0);
+    let authored = target
+        .activation
+        .as_deref()
+        .filter(|steps| !steps.is_empty());
+    let steps = if rapid {
+        choose_rapid_steps(
+            &session.rapid_steps(),
+            authored,
+            session.key_gravity_duration(),
+            0.0,
+        )
+    } else if let Some(steps) = authored {
+        steps.to_vec()
+    } else {
+        session.dwell_steps()
+    };
+    gaze.set_scan_grace_ms(scan);
+    gaze.set_invalid_grace_ms(grace);
+    gaze.set_dwell_sequence(&steps);
+    gaze.set_rescan_after_step(false);
+}
+
+fn bias_character(
+    targets: &[BoardTarget],
+    geometric: &BoardTarget,
+    x: f64,
+    y: f64,
+    level: i32,
+    sticky_id: &str,
+) -> usize {
+    let geo_index = targets
+        .iter()
+        .position(|target| aim_key(target) == aim_key(geometric))
+        .unwrap_or(0);
+    if level <= 0 {
+        return geo_index;
     }
-    match tick {
-        GazeTick::Idle | GazeTick::Waiting => 0.0,
-        GazeTick::Progress(progress) => progress,
-        GazeTick::Fire => 1.0,
+    let cells: Vec<KeyGravityCell> = targets
+        .iter()
+        .map(|target| KeyGravityCell {
+            id: aim_key(target),
+            grid_id: target.grid_id.clone(),
+            rect: target.dwell,
+            symbol: character_symbol(&target.effects),
+        })
+        .collect();
+    let pick = key_gravity_pick(&KeyGravityQuery {
+        cells: &cells,
+        geometric_index: geo_index as i32,
+        gaze_x: x,
+        gaze_y: y,
+        level,
+        probability: None,
+        sticky_id,
+    });
+    if pick < 0 {
+        geo_index
+    } else {
+        pick as usize
+    }
+}
+
+fn gaze_sample(
+    tracker: &Tracker,
+    response: &egui::Response,
+    viewport: egui::Rect,
+    gaze_offset: (f64, f64),
+) -> Option<(f64, f64, bool)> {
+    if tracker.using_eyes() {
+        let Some((nx, ny)) = tracker.normalized() else {
+            return Some((0.0, 0.0, false));
+        };
+        let (x, y) = gaze::viewport_point(
+            nx,
+            ny,
+            f64::from(viewport.width()),
+            f64::from(viewport.height()),
+        );
+        return Some((x + gaze_offset.0, y + gaze_offset.1, true));
+    }
+    let pointer = response.hover_pos()?;
+    Some((
+        f64::from(pointer.x - viewport.min.x),
+        f64::from(pointer.y - viewport.min.y),
+        true,
+    ))
+}
+
+fn apply_drawer_motion(layout: &mut BoardLayout, scale: f64) {
+    if scale >= 0.999 {
+        return;
+    }
+    let Some(union) = drawer_union(layout) else {
+        return;
+    };
+    for surface in &mut layout.surfaces {
+        if surface.drawer_motion {
+            surface.rect = map_drawer_rect(surface.rect, union, scale);
+            if let Some(clip) = surface.clip.as_mut() {
+                *clip = map_drawer_rect(*clip, union, scale);
+            }
+        }
+    }
+    for target in &mut layout.targets {
+        if target.drawer_motion {
+            target.rect = map_drawer_rect(target.rect, union, scale);
+            target.dwell = map_drawer_rect(target.dwell, union, scale);
+            if let Some(clip) = target.clip.as_mut() {
+                *clip = map_drawer_rect(*clip, union, scale);
+            }
+        }
+    }
+}
+
+fn drawer_union(layout: &BoardLayout) -> Option<BoardRect> {
+    let mut union: Option<BoardRect> = None;
+    let mut add = |rect: BoardRect| {
+        if rect.is_empty() {
+            return;
+        }
+        union = Some(match union {
+            Some(current) => union_rect(current, rect),
+            None => rect,
+        });
+    };
+    for surface in &layout.surfaces {
+        if surface.drawer_motion {
+            add(surface.rect);
+        }
+    }
+    for target in &layout.targets {
+        if target.drawer_motion {
+            add(if target.rect.is_empty() {
+                target.dwell
+            } else {
+                target.rect
+            });
+        }
+    }
+    union
+}
+
+fn union_rect(a: BoardRect, b: BoardRect) -> BoardRect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    let right = (a.x + a.w).max(b.x + b.w);
+    let bottom = (a.y + a.h).max(b.y + b.h);
+    BoardRect {
+        x,
+        y,
+        w: right - x,
+        h: bottom - y,
     }
 }
 
@@ -487,8 +750,7 @@ fn paint_layout(
     painter: &egui::Painter,
     origin: egui::Pos2,
     layout: &BoardLayout,
-    gaze_id: &str,
-    tick: GazeTick,
+    look: &PaintLook,
     session: &Session,
     theme: &Theme,
     icons: &mut Icons,
@@ -496,12 +758,10 @@ fn paint_layout(
 ) {
     for page_id in page_paint_order(layout) {
         paint_page_layer(
-            ctx, painter, origin, layout, &page_id, false, gaze_id, tick, session, theme, icons,
-            painted,
+            ctx, painter, origin, layout, &page_id, false, look, session, theme, icons, painted,
         );
         paint_page_layer(
-            ctx, painter, origin, layout, &page_id, true, gaze_id, tick, session, theme, icons,
-            painted,
+            ctx, painter, origin, layout, &page_id, true, look, session, theme, icons, painted,
         );
     }
 }
@@ -530,22 +790,30 @@ fn paint_page_layer(
     layout: &BoardLayout,
     page_id: &str,
     shell: bool,
-    gaze_id: &str,
-    tick: GazeTick,
+    look: &PaintLook,
     session: &Session,
     theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
 ) {
     let canvas = page_canvas(layout, page_id, theme);
+    let opacity = look.opacity_for(page_id);
     for surface in &layout.surfaces {
         if surface.page_id == page_id && surface.shell == shell {
             painted.push(surface_rect(origin, surface));
-            paint_surface(painter, origin, surface, theme, canvas, 1.0);
+            paint_surface(painter, origin, surface, theme, canvas, 1.0, opacity);
         }
     }
     for target in &layout.targets {
         if target.page_id != page_id || target.shell != shell {
+            continue;
+        }
+        let key = aim_key(target);
+        let on_hover = look.gaze_id == key;
+        let flashing = look.flash_id == key;
+        let progress = if on_hover { look.progress } else { 0.0 };
+        let show_progress = flashing || (on_hover && (progress > 0.0 || look.scan_complete));
+        if hides_until_progress(target.rect, target.dwell) && !show_progress {
             continue;
         }
         painted.push(chip_rect(origin, target));
@@ -562,43 +830,19 @@ fn paint_page_layer(
             origin,
             target,
             1.0,
-            fill_for(gaze_id, &aim_key(target), tick),
+            progress,
+            look.hover_on && on_hover,
+            flashing,
+            opacity,
             &label,
             theme,
             canvas,
             active,
             locked,
+            &ProgressChrome::from_session(session),
             icons,
         );
     }
-}
-
-fn gaze_aim(
-    tracker: &Tracker,
-    response: &egui::Response,
-    viewport: egui::Rect,
-    layout: &BoardLayout,
-    gaze_offset: (f64, f64),
-    session: &Session,
-) -> Option<Aimed> {
-    let (x, y) = if tracker.using_eyes() {
-        let (nx, ny) = tracker.normalized()?;
-        let (x, y) = gaze::viewport_point(
-            nx,
-            ny,
-            f64::from(viewport.width()),
-            f64::from(viewport.height()),
-        );
-        (x + gaze_offset.0, y + gaze_offset.1)
-    } else {
-        let pointer = response.hover_pos()?;
-        (
-            f64::from(pointer.x - viewport.min.x),
-            f64::from(pointer.y - viewport.min.y),
-        )
-    };
-    hit_gaze_scene(&layout.surfaces, &layout.targets, x, y)
-        .map(|target| Aimed::from_target(target, session))
 }
 
 fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Rect {
@@ -659,6 +903,7 @@ fn paint_surface(
     theme: &Theme,
     canvas: Rgba,
     scale: f32,
+    opacity: f32,
 ) {
     paint_chrome(
         painter,
@@ -676,6 +921,7 @@ fn paint_surface(
         false,
         true,
         scale,
+        opacity,
     );
 }
 
@@ -687,11 +933,15 @@ fn paint_target(
     target: &BoardTarget,
     scale: f32,
     progress: f32,
+    hovered: bool,
+    flashing: bool,
+    opacity: f32,
     caption: &str,
     theme: &Theme,
     canvas: Rgba,
     active: bool,
     locked: bool,
+    chrome: &ProgressChrome,
     icons: &mut Icons,
 ) {
     let painter = match target.clip {
@@ -728,6 +978,7 @@ fn paint_target(
                 false,
                 false,
                 scale,
+                opacity,
             );
             paint_slider(&painter, rect, theme, caption, scale);
         }
@@ -748,6 +999,7 @@ fn paint_target(
                 false,
                 false,
                 scale,
+                opacity,
             );
             paint_scrollbar(&painter, rect, theme, &target.caption, scale);
         }
@@ -783,9 +1035,19 @@ fn paint_target(
                 false,
                 false,
                 scale,
+                opacity,
             );
             paint_chip_content(
-                ctx, &painter, icons, target, rect, caption, fg, theme, scale, false,
+                ctx,
+                &painter,
+                icons,
+                target,
+                rect,
+                caption,
+                fade_color(fg, opacity),
+                theme,
+                scale,
+                false,
             );
         }
         "toggle" => {
@@ -801,10 +1063,11 @@ fn paint_target(
                 target.blur,
                 theme,
                 canvas,
-                false,
+                hovered,
                 on || locked,
                 true,
                 scale,
+                opacity,
             );
             paint_toggle(
                 &painter,
@@ -830,10 +1093,11 @@ fn paint_target(
                 target.blur,
                 theme,
                 canvas,
-                false,
+                hovered,
                 on,
                 true,
                 scale,
+                opacity,
             );
             let content = rect.with_max_x(rect.right() - control_mark(rect));
             paint_chip_content(
@@ -854,23 +1118,62 @@ fn paint_target(
                 target.blur,
                 theme,
                 canvas,
-                false,
+                hovered,
                 on || locked,
                 target.interactive,
                 scale,
+                opacity,
             );
             paint_chip_content(
-                ctx, &painter, icons, target, rect, caption, fg, theme, scale, false,
+                ctx,
+                &painter,
+                icons,
+                target,
+                rect,
+                caption,
+                fade_color(fg, opacity),
+                theme,
+                scale,
+                false,
             );
         }
     }
-    if progress > 0.0 {
+    if progress > 0.0 && target.interactive {
+        paint_progress(
+            &painter,
+            rect,
+            f64::from(progress),
+            target,
+            theme,
+            canvas,
+            chrome,
+            scale,
+            opacity,
+        );
+    }
+    if hovered && target.interactive && chrome.hover_weight > 0.0 {
         let corners = corner_radius(target.radius.as_ref(), rect, scale);
-        let mut wash = theme
-            .resolve_token(&target.progress_color, canvas)
-            .unwrap_or(theme.progress);
-        wash.a = ((f32::from(wash.a) * progress).clamp(0.0, 255.0)) as u8;
-        painter.rect_filled(rect, corners, color32(wash));
+        let border = hover_border_color(chrome, theme, canvas);
+        painter.rect_stroke(
+            rect,
+            corners,
+            egui::Stroke::new(
+                chrome.hover_weight * scale,
+                color32(fade_color(border, opacity)),
+            ),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if flashing {
+        let corners = corner_radius(target.radius.as_ref(), rect, scale);
+        let flash = flash_color(chrome, theme, canvas, fg);
+        painter.rect_filled(rect, corners, color32(fade_color(flash, opacity)));
+        painter.rect_stroke(
+            rect,
+            corners,
+            egui::Stroke::new(3.5 * scale, color32(fade_color(flash, opacity))),
+            egui::StrokeKind::Inside,
+        );
     }
     if locked {
         paint_lock_radio(&painter, rect, theme.accent, scale);
@@ -894,6 +1197,7 @@ fn paint_chrome(
     active: bool,
     interactive: bool,
     scale: f32,
+    opacity: f32,
 ) {
     let painter = match clip {
         Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
@@ -907,6 +1211,7 @@ fn paint_chrome(
     if let Some(radius) = blur.filter(|value| *value > 0.0) {
         fill = frost_fill(fill, canvas, radius);
     }
+    fill = fade_color(fill, opacity);
     if fill.a > 0 {
         painter.rect_filled(rect, corners, color32(fill));
     }
@@ -920,7 +1225,14 @@ fn paint_chrome(
     } else if interactive && thickness.is_none() && background.trim().is_empty() {
         stroke = theme.border.with_alpha(theme.border.a.clamp(28, 70));
     }
-    paint_edges(&painter, rect, corners, edges, stroke, scale);
+    paint_edges(
+        &painter,
+        rect,
+        corners,
+        edges,
+        fade_color(stroke, opacity),
+        scale,
+    );
 }
 
 fn frost_fill(fill: Rgba, canvas: Rgba, blur: f64) -> Rgba {
@@ -1507,7 +1819,7 @@ pub(crate) fn paint_preview(
                 .iter()
                 .filter(|s| s.page_id == page_id && s.shell == shell)
             {
-                paint_surface(painter, origin, surface, &theme, canvas, scale);
+                paint_surface(painter, origin, surface, &theme, canvas, scale, 1.0);
             }
             for target in layout
                 .targets
@@ -1538,13 +1850,212 @@ fn paint_preview_target(
         target,
         scale,
         0.0,
+        false,
+        false,
+        1.0,
         &target.label,
         theme,
         canvas,
         false,
         false,
+        &ProgressChrome::preview(),
         icons,
     );
+}
+
+struct ProgressChrome {
+    hover_weight: f32,
+    hover_custom: bool,
+    flash_custom: bool,
+    flash_opacity: i32,
+    progress_color: String,
+    fill_color: String,
+    hover_color: String,
+    flash_color: String,
+}
+
+impl ProgressChrome {
+    fn from_session(session: &Session) -> Self {
+        Self {
+            hover_weight: session.hover_border_weight(),
+            hover_custom: session.hover_custom(),
+            flash_custom: session.flash_custom(),
+            flash_opacity: session.flash_foreground_opacity(),
+            progress_color: session.color_token("progressColor", "#99FF473D"),
+            fill_color: session.color_token("progressFillColor", "#99FF473D"),
+            hover_color: session.color_token("hoverColor", "#99FF473D"),
+            flash_color: session.color_token("flashColor", "#FFFFFF"),
+        }
+    }
+
+    fn preview() -> Self {
+        Self {
+            hover_weight: 0.0,
+            hover_custom: false,
+            flash_custom: false,
+            flash_opacity: 60,
+            progress_color: "#99FF473D".to_string(),
+            fill_color: "#99FF473D".to_string(),
+            hover_color: "#99FF473D".to_string(),
+            flash_color: "#FFFFFF".to_string(),
+        }
+    }
+}
+
+fn fade_color(color: Rgba, opacity: f32) -> Rgba {
+    if opacity >= 0.999 {
+        return color;
+    }
+    let alpha = (f32::from(color.a) * opacity.clamp(0.0, 1.0)).round() as u8;
+    color.with_alpha(alpha)
+}
+
+fn hover_border_color(chrome: &ProgressChrome, theme: &Theme, canvas: Rgba) -> Rgba {
+    let token = if chrome.hover_custom {
+        chrome.hover_color.as_str()
+    } else {
+        chrome.progress_color.as_str()
+    };
+    theme.resolve_token(token, canvas).unwrap_or(theme.progress)
+}
+
+fn flash_color(chrome: &ProgressChrome, theme: &Theme, canvas: Rgba, foreground: Rgba) -> Rgba {
+    if chrome.flash_custom {
+        return theme
+            .resolve_token(&chrome.flash_color, canvas)
+            .unwrap_or(Rgba::rgb(255, 255, 255));
+    }
+    let alpha = ((255 * chrome.flash_opacity) / 100).clamp(0, 255) as u8;
+    foreground.with_alpha(alpha)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_progress(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    progress: f64,
+    target: &BoardTarget,
+    theme: &Theme,
+    canvas: Rgba,
+    chrome: &ProgressChrome,
+    scale: f32,
+    opacity: f32,
+) {
+    if progress <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
+        return;
+    }
+    let style = target.progress_style.unwrap_or_default();
+    let mut progress_color = theme
+        .resolve_token(&target.progress_color, canvas)
+        .or_else(|| theme.resolve_token(&chrome.progress_color, canvas))
+        .unwrap_or(theme.progress);
+    progress_color = fade_color(progress_color, opacity);
+    let mut fill_color = theme
+        .resolve_token(&chrome.fill_color, canvas)
+        .unwrap_or(progress_color);
+    let fill_alpha = (f32::from(fill_color.a) * progress as f32 + 20.0 * progress as f32)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    fill_color = fade_color(fill_color.with_alpha(fill_alpha), opacity);
+    if style.fill {
+        let slice = progress_fill_slice(
+            BoardRect {
+                x: f64::from(rect.left()),
+                y: f64::from(rect.top()),
+                w: f64::from(rect.width()),
+                h: f64::from(rect.height()),
+            },
+            progress,
+            style.fill_dir,
+        );
+        let fill_rect = egui::Rect::from_min_size(
+            egui::pos2(slice.x as f32, slice.y as f32),
+            egui::vec2(slice.w as f32, slice.h as f32),
+        )
+        .intersect(rect);
+        if fill_rect.width() > 0.0 && fill_rect.height() > 0.0 {
+            painter.rect_filled(
+                fill_rect,
+                corner_radius(target.radius.as_ref(), rect, scale),
+                color32(fill_color),
+            );
+        }
+    }
+    let ring = radial_ring_geom(BoardRect {
+        x: f64::from(rect.left()),
+        y: f64::from(rect.top()),
+        w: f64::from(rect.width()),
+        h: f64::from(rect.height()),
+    });
+    if style.pie {
+        paint_pie(painter, rect, &ring, progress, progress_color);
+    }
+    if style.radial {
+        let track_a = ((f32::from(progress_color.a) * 80.0) / 255.0).round() as u8;
+        let track = progress_color.with_alpha(track_a);
+        let center = rect.center();
+        let radius = (ring.arc.w as f32) * 0.5;
+        painter.circle_stroke(
+            center,
+            radius,
+            egui::Stroke::new(ring.stroke as f32 * scale, color32(track)),
+        );
+        paint_arc(
+            painter,
+            center,
+            radius,
+            progress,
+            egui::Stroke::new(ring.stroke as f32 * scale, color32(progress_color)),
+        );
+    }
+}
+
+fn paint_pie(
+    painter: &egui::Painter,
+    clip: egui::Rect,
+    ring: &gazer_core::page::RadialRing,
+    progress: f64,
+    color: Rgba,
+) {
+    let painter = painter.with_clip_rect(clip);
+    let center = egui::pos2(
+        (ring.disk.x + ring.disk.w * 0.5) as f32,
+        (ring.disk.y + ring.disk.h * 0.5) as f32,
+    );
+    let radius = (ring.disk.w as f32) * 0.5;
+    let steps = 32;
+    let mut points = vec![center];
+    let start = -std::f32::consts::FRAC_PI_2;
+    let sweep = -std::f32::consts::TAU * progress as f32;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let angle = start + sweep * t;
+        points.push(center + egui::vec2(angle.cos(), angle.sin()) * radius);
+    }
+    painter.add(egui::Shape::convex_polygon(
+        points,
+        color32(color),
+        egui::Stroke::NONE,
+    ));
+}
+
+fn paint_arc(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    progress: f64,
+    stroke: egui::Stroke,
+) {
+    let steps = 32;
+    let start = -std::f32::consts::FRAC_PI_2;
+    let sweep = -std::f32::consts::TAU * progress as f32;
+    let mut points = Vec::with_capacity(steps + 1);
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let angle = start + sweep * t;
+        points.push(center + egui::vec2(angle.cos(), angle.sin()) * radius);
+    }
+    painter.add(egui::Shape::line(points, stroke));
 }
 
 #[cfg(test)]
@@ -1553,19 +2064,15 @@ mod tests {
 
     #[test]
     fn the_second_dwell_step_is_shorter() {
-        let mut clock = GazeClock::default();
-        let aimed = Aimed {
-            id: "a".to_string(),
-            scan_ms: 0,
-            steps: vec![800, 200],
-        };
-        clock.poll(Some(&aimed), 0.0);
-        assert!(matches!(clock.poll(Some(&aimed), 0.8), GazeTick::Fire));
-        assert!(matches!(
-            clock.poll(Some(&aimed), 0.8),
-            GazeTick::Progress(_)
-        ));
-        assert!(matches!(clock.poll(Some(&aimed), 1.05), GazeTick::Fire));
+        let mut gaze = DwellStateMachine::default();
+        gaze.set_scan_grace_ms(0);
+        gaze.set_dwell_sequence(&[800, 200]);
+        gaze.on_gaze_sample(0, true, "a");
+        assert!(gaze.on_gaze_sample(800, true, "a").activated);
+        let mid = gaze.on_gaze_sample(800, true, "a");
+        assert!(!mid.activated);
+        assert!(mid.progress >= 0.0);
+        assert!(gaze.on_gaze_sample(1000, true, "a").activated);
     }
 
     #[test]

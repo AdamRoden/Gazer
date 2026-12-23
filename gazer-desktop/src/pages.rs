@@ -99,6 +99,102 @@ impl PageStack {
         all
     }
 
+    /// Layout with a temporary master `shown` set, used while the drawer dismisses.
+    pub fn layout_with_root_shown(
+        &mut self,
+        screen: BoardScreen,
+        phrase: &str,
+        props: &dyn Fn(&str) -> bool,
+        dwell_suspended: bool,
+        root_shown: &[i32],
+    ) -> BoardLayout {
+        self.stamp_phrase(phrase);
+        let Some(root) = &self.root else {
+            return BoardLayout::default();
+        };
+        let mut all = BoardLayout::default();
+        for page in &self.open {
+            let piece = layout_scene(&page.doc, screen, &page.shown, props, dwell_suspended);
+            all.surfaces.extend(piece.surfaces);
+            all.targets.extend(piece.targets);
+        }
+        let master = layout_scene(&root.doc, screen, root_shown, props, dwell_suspended);
+        all.surfaces.extend(master.surfaces);
+        all.targets.extend(master.targets);
+        all
+    }
+
+    pub fn root_shown(&self) -> Vec<i32> {
+        self.root
+            .as_ref()
+            .map(|page| page.shown.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn drawer_motion_shown_in(&self, shown: &[i32]) -> bool {
+        let Some(root) = &self.root else {
+            return false;
+        };
+        root.doc
+            .grids
+            .iter()
+            .any(|grid| grid.drawer_motion && layers_visible(&grid.layers, shown))
+    }
+
+    pub fn drawer_motion_shown(&self) -> bool {
+        self.drawer_motion_shown_in(&self.root_shown())
+    }
+
+    pub fn auto_close_page_ids(&self) -> Vec<String> {
+        let mut ids = Vec::new();
+        if let Some(root) = &self.root {
+            let hide_root = root
+                .doc
+                .grids
+                .iter()
+                .any(|grid| grid.auto_close && layers_visible(&grid.layers, &root.shown));
+            if hide_root && !root.doc.id.is_empty() {
+                ids.push(root.doc.id.clone());
+            }
+        }
+        for page in &self.open {
+            let opted = page.doc.auto_close || page.doc.grids.iter().any(|grid| grid.auto_close);
+            if opted && !page.doc.id.is_empty() {
+                ids.push(page.doc.id.clone());
+            }
+        }
+        ids
+    }
+
+    pub fn close_auto_close_pages(&mut self) {
+        self.open.retain(|page| {
+            !(page.doc.auto_close || page.doc.grids.iter().any(|grid| grid.auto_close))
+        });
+    }
+
+    pub fn hide_root_auto_close(&mut self) {
+        let Some(root) = self.root.as_mut() else {
+            return;
+        };
+        let mut drop = Vec::new();
+        for grid in &root.doc.grids {
+            if grid.auto_close && layers_visible(&grid.layers, &root.shown) {
+                for layer in &grid.layers {
+                    if !drop.contains(layer) {
+                        drop.push(*layer);
+                    }
+                }
+            }
+        }
+        if drop.is_empty() {
+            return;
+        }
+        root.shown.retain(|layer| !drop.contains(layer));
+        if root.shown.is_empty() {
+            root.shown.push(1);
+        }
+    }
+
     /// True while a master grid is shown or a page is open.
     pub fn expanded(&self) -> bool {
         if !self.open.is_empty() {
