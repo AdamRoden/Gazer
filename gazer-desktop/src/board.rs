@@ -19,14 +19,10 @@ use crate::inject;
 use crate::pages::PageStack;
 use crate::session::Session;
 
-<<<<<<< HEAD
 use gazer_core::page::{
     hit_board_scene, hit_gaze_scene, layout_scene, BoardLayout, BoardRect, BoardScreen,
     BoardSurface, BoardTarget, PageDocument,
 };
-=======
-use gazer_core::page::{hit_board, hit_gaze, layout_page, BoardScreen, BoardTarget, PageDocument};
->>>>>>> origin/master
 
 pub struct BoardView {
     stack: PageStack,
@@ -150,7 +146,6 @@ impl BoardView {
         }
         let gaze_id = self.gaze.id.clone();
         self.painted.clear();
-<<<<<<< HEAD
         paint_layout(
             ui,
             &painter,
@@ -162,31 +157,6 @@ impl BoardView {
             &mut self.icons,
             &mut self.painted,
         );
-=======
-        for target in &targets {
-            self.painted.push(chip_rect(viewport.min, target));
-            let mut label = if target.setting_key.is_empty() {
-                target.label.clone()
-            } else {
-                self.session.label(&target.setting_key)
-            };
-            if !target.bind.is_empty() && self.session.prop(&target.bind) {
-                label = format!("● {label}");
-            }
-            paint_target(
-                &painter,
-                viewport.min,
-                target,
-                1.0,
-                fill_for(&gaze_id, &aim_key(target), tick),
-                &label,
-            );
-            if !target.icon.is_empty() {
-                let chip = chip_rect(viewport.min, target);
-                paint_icon(ui.ctx(), &painter, &mut self.icons, target, chip, 1.0);
-            }
-        }
->>>>>>> origin/master
         let status = paint_status(
             &painter,
             response.rect.left_top(),
@@ -508,31 +478,6 @@ fn live_target(target: &BoardTarget, dwell_suspended: bool) -> bool {
     target.interactive && (!dwell_suspended || target.suspend_exempt)
 }
 
-/// Paint one page's surfaces and chips. The editor preview uses the same path.
-pub(crate) fn paint_preview(
-    ui: &egui::Ui,
-    painter: &egui::Painter,
-    origin: egui::Pos2,
-    page: &PageDocument,
-    screen: BoardScreen,
-) {
-    let layout = layout_scene(page, screen, &page.show_layers, &|_| false, false);
-    let session = Session::load();
-    let mut icons = Icons::new();
-    let mut painted = Vec::new();
-    paint_layout(
-        ui,
-        painter,
-        origin,
-        &layout,
-        "",
-        GazeTick::Idle,
-        &session,
-        &mut icons,
-        &mut painted,
-    );
-}
-
 #[allow(clippy::too_many_arguments)]
 fn paint_layout(
     ui: &egui::Ui,
@@ -608,17 +553,17 @@ fn paint_page_layer(
             painter,
             origin,
             target,
+            1.0,
             fill_for(gaze_id, &aim_key(target), tick),
             &label,
         );
         if !target.icon.is_empty() {
-            let chip = chip_rect(origin, target);
-            let icon_rect = if target.label.is_empty() {
-                chip.shrink(10.0)
-            } else {
-                chip.with_max_y(chip.center().y)
+            let icon_painter = match target.clip {
+                Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, 1.0)),
+                None => painter.clone(),
             };
-            icons.paint(ui.ctx(), painter, &target.icon, icon_rect);
+            let chip = chip_rect(origin, target);
+            paint_icon(ui.ctx(), &icon_painter, icons, target, chip, 1.0);
         }
     }
 }
@@ -676,26 +621,39 @@ fn chip_rect_scaled(origin: egui::Pos2, target: &BoardTarget, scale: f32) -> egu
 }
 
 fn surface_rect(origin: egui::Pos2, surface: &BoardSurface) -> egui::Rect {
+    surface_rect_scaled(origin, surface, 1.0)
+}
+
+fn surface_rect_scaled(origin: egui::Pos2, surface: &BoardSurface, scale: f32) -> egui::Rect {
     egui::Rect::from_min_size(
-        origin + egui::vec2(surface.rect.x as f32, surface.rect.y as f32),
-        egui::vec2(surface.rect.w as f32, surface.rect.h as f32),
+        origin + egui::vec2(surface.rect.x as f32 * scale, surface.rect.y as f32 * scale),
+        egui::vec2(surface.rect.w as f32 * scale, surface.rect.h as f32 * scale),
     )
 }
 
-fn clip_rect(origin: egui::Pos2, clip: BoardRect) -> egui::Rect {
+fn clip_rect_scaled(origin: egui::Pos2, clip: BoardRect, scale: f32) -> egui::Rect {
     egui::Rect::from_min_size(
-        origin + egui::vec2(clip.x as f32, clip.y as f32),
-        egui::vec2(clip.w as f32, clip.h as f32),
+        origin + egui::vec2(clip.x as f32 * scale, clip.y as f32 * scale),
+        egui::vec2(clip.w as f32 * scale, clip.h as f32 * scale),
     )
 }
 
 fn paint_surface(painter: &egui::Painter, origin: egui::Pos2, surface: &BoardSurface) {
+    paint_surface_scaled(painter, origin, surface, 1.0);
+}
+
+fn paint_surface_scaled(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    surface: &BoardSurface,
+    scale: f32,
+) {
     let painter = match surface.clip {
-        Some(clip) => painter.with_clip_rect(clip_rect(origin, clip)),
+        Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
         None => painter.clone(),
     };
-    let rect = surface_rect(origin, surface);
-    let radius = corner_radius(surface.radius.as_ref());
+    let rect = surface_rect_scaled(origin, surface, scale);
+    let radius = corner_radius(surface.radius.as_ref()) * scale;
     if !surface.background.is_empty() {
         painter.rect_filled(rect, radius, fill_color(&surface.background));
     }
@@ -703,7 +661,8 @@ fn paint_surface(painter: &egui::Painter, origin: egui::Pos2, surface: &BoardSur
         .thickness
         .as_ref()
         .and_then(|box_| box_.values.first().copied())
-        .unwrap_or(0.0) as f32;
+        .unwrap_or(0.0) as f32
+        * scale;
     if thickness > 0.0 {
         painter.rect_stroke(
             rect,
@@ -722,18 +681,13 @@ fn paint_target(
     progress: f32,
     caption: &str,
 ) {
-<<<<<<< HEAD
     let painter = match target.clip {
-        Some(clip) => painter.with_clip_rect(clip_rect(origin, clip)),
+        Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
         None => painter.clone(),
     };
-    let rect = chip_rect(origin, target);
-    painter.rect_filled(rect, 8.0, fill_color(&target.background));
-=======
     let rect = chip_rect_scaled(origin, target, scale);
     let radius = 8.0 * scale;
     painter.rect_filled(rect, radius, fill_color(&target.background));
->>>>>>> origin/master
     if progress > 0.0 {
         let alpha = (progress * 120.0).clamp(0.0, 120.0) as u8;
         painter.rect_filled(rect, radius, egui::Color32::from_white_alpha(alpha));
@@ -760,12 +714,12 @@ fn paint_target(
     }
 }
 
-<<<<<<< HEAD
 fn corner_radius(radius: Option<&gazer_core::page::PageBox>) -> f32 {
     radius
         .and_then(|box_| box_.values.first().copied())
         .unwrap_or(8.0) as f32
-=======
+}
+
 fn paint_icon(
     ctx: &egui::Context,
     painter: &egui::Painter,
@@ -782,7 +736,7 @@ fn paint_icon(
     icons.paint(ctx, painter, &target.icon, icon_rect);
 }
 
-/// Draw a page into `viewport`, scaled to fit, with the same chips as the live board.
+/// Draw a page into `viewport`, scaled to fit, with the same surfaces and chips as the live board.
 pub(crate) fn paint_preview(
     ctx: &egui::Context,
     painter: &egui::Painter,
@@ -799,7 +753,7 @@ pub(crate) fn paint_preview(
     {
         return;
     }
-    let targets = layout_page(page, screen, shown);
+    let layout = layout_scene(page, screen, shown, &|_| false, false);
     let scale = ((viewport.width() as f64 / screen.width)
         .min(viewport.height() as f64 / screen.height)) as f32;
     let fitted = egui::vec2(screen.width as f32 * scale, screen.height as f32 * scale);
@@ -812,14 +766,22 @@ pub(crate) fn paint_preview(
         0.0,
         egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
     );
-    for target in &targets {
-        paint_target(painter, origin, target, scale, 0.0, &target.label);
-        if !target.icon.is_empty() {
-            let chip = chip_rect_scaled(origin, target, scale);
-            paint_icon(ctx, painter, icons, target, chip, scale);
+    for shell in [false, true] {
+        for surface in layout.surfaces.iter().filter(|s| s.shell == shell) {
+            paint_surface_scaled(painter, origin, surface, scale);
+        }
+        for target in layout.targets.iter().filter(|t| t.shell == shell) {
+            paint_target(painter, origin, target, scale, 0.0, &target.label);
+            if !target.icon.is_empty() {
+                let icon_painter = match target.clip {
+                    Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
+                    None => painter.clone(),
+                };
+                let chip = chip_rect_scaled(origin, target, scale);
+                paint_icon(ctx, &icon_painter, icons, target, chip, scale);
+            }
         }
     }
->>>>>>> origin/master
 }
 
 fn fill_color(token: &str) -> egui::Color32 {
