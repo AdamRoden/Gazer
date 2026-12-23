@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod assist;
 mod button_action;
 pub mod commands;
 pub mod compose_board;

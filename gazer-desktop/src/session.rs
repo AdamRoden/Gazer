@@ -14,12 +14,16 @@ use crate::settings;
 
 struct Assist {
     look_to_scroll: bool,
+    look_to_mouse: bool,
+    look_to_left: bool,
+    look_to_right: bool,
     magnifier: bool,
     mag_pick: bool,
     reticle: bool,
     combo_mouse: bool,
     gaze_follow: bool,
     dwell_suspend: bool,
+    click_loop: bool,
 }
 
 struct Frame {
@@ -106,12 +110,16 @@ impl Session {
         Self {
             assist: Assist {
                 look_to_scroll: false,
+                look_to_mouse: false,
+                look_to_left: false,
+                look_to_right: false,
                 magnifier: false,
                 mag_pick: false,
                 reticle: false,
                 combo_mouse: false,
                 gaze_follow: false,
                 dwell_suspend: false,
+                click_loop: false,
             },
             frame: Frame {
                 shift: false,
@@ -151,12 +159,16 @@ impl Session {
         Self {
             assist: Assist {
                 look_to_scroll: false,
+                look_to_mouse: false,
+                look_to_left: false,
+                look_to_right: false,
                 magnifier: false,
                 mag_pick: false,
                 reticle: false,
                 combo_mouse: false,
                 gaze_follow: false,
                 dwell_suspend: false,
+                click_loop: false,
             },
             frame: Frame {
                 shift: false,
@@ -279,12 +291,16 @@ impl Session {
             "mouse.middleHold" => self.frame.middle,
             "mouse.rightHold" => self.frame.right,
             "lookToScroll" => self.assist.look_to_scroll,
+            "lookToMouse" => self.assist.look_to_mouse,
+            "lookToLeftStick" => self.assist.look_to_left,
+            "lookToRightStick" => self.assist.look_to_right,
             "magnifier" => self.assist.magnifier,
             "mouseMoveMagPick" => self.assist.mag_pick,
             "gazeReticle" => self.assist.reticle,
             "comboMouse" => self.assist.combo_mouse,
             "gazeMouseFollow" => self.assist.gaze_follow,
             "dwellSuspend" => self.assist.dwell_suspend,
+            "mouseMoveToGazeClickLoop" => self.assist.click_loop,
             "expanded" => self.expanded,
             "headPose.enabled" => self.desktop.head.enabled,
             name if name.starts_with("soundboard.topic.") => {
@@ -310,6 +326,76 @@ impl Session {
 
     pub fn look_to_scroll(&self) -> bool {
         self.assist.look_to_scroll
+    }
+
+    pub fn look_to_mouse(&self) -> bool {
+        self.assist.look_to_mouse
+    }
+
+    pub fn look_to_left(&self) -> bool {
+        self.assist.look_to_left
+    }
+
+    pub fn look_to_right(&self) -> bool {
+        self.assist.look_to_right
+    }
+
+    pub fn combo_mouse(&self) -> bool {
+        self.assist.combo_mouse
+    }
+
+    pub fn gaze_follow(&self) -> bool {
+        self.assist.gaze_follow
+    }
+
+    pub fn mag_pick(&self) -> bool {
+        self.assist.mag_pick
+    }
+
+    pub fn click_loop(&self) -> bool {
+        self.assist.click_loop
+    }
+
+    pub fn set_click_loop(&mut self, on: bool) {
+        self.assist.click_loop = on;
+    }
+
+    pub fn set_look_to_scroll(&mut self, on: bool) {
+        self.assist.look_to_scroll = on;
+    }
+
+    pub fn set_look_to_mouse(&mut self, on: bool) {
+        self.assist.look_to_mouse = on;
+    }
+
+    pub fn set_look_to_left(&mut self, on: bool) {
+        self.assist.look_to_left = on;
+    }
+
+    pub fn set_look_to_right(&mut self, on: bool) {
+        self.assist.look_to_right = on;
+    }
+
+    pub fn mouse_move_dwell_ms(&self) -> i32 {
+        self.desktop.mouse_move_dwell_ms
+    }
+
+    pub fn mag_pick_dwell_ms(&self) -> i32 {
+        self.desktop.mag_pick_dwell_ms
+    }
+
+    pub fn show_splash(&self) -> bool {
+        self.doc
+            .get("showSplash")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    pub fn mag_follow_token(&self) -> &str {
+        self.doc
+            .get("magFollow")
+            .and_then(Value::as_str)
+            .unwrap_or("smooth")
     }
 
     pub fn dwell_suspended(&self) -> bool {
@@ -541,15 +627,25 @@ impl Session {
     pub fn toggle(&mut self, key: &str) -> String {
         let flag = match key {
             "lookToScroll" => &mut self.assist.look_to_scroll,
+            "lookToMouse" => &mut self.assist.look_to_mouse,
+            "lookToLeftStick" => &mut self.assist.look_to_left,
+            "lookToRightStick" => &mut self.assist.look_to_right,
             "magnifier" => &mut self.assist.magnifier,
             "mouseMoveMagPick" => &mut self.assist.mag_pick,
             "gazeReticle" => &mut self.assist.reticle,
             "comboMouse" => &mut self.assist.combo_mouse,
             "gazeMouseFollow" => &mut self.assist.gaze_follow,
             "dwellSuspend" => &mut self.assist.dwell_suspend,
+            "mouseMoveToGazeClickLoop" => &mut self.assist.click_loop,
             _ => return key.to_string(),
         };
         *flag = !*flag;
+        if key == "magnifier" && *flag {
+            self.assist.reticle = false;
+        }
+        if key == "gazeReticle" && *flag {
+            self.assist.magnifier = false;
+        }
         format!("{key} {}", if *flag { "on" } else { "off" })
     }
 
@@ -940,12 +1036,16 @@ mod tests {
         let mut session = Session {
             assist: Assist {
                 look_to_scroll: false,
+                look_to_mouse: false,
+                look_to_left: false,
+                look_to_right: false,
                 magnifier: false,
                 mag_pick: false,
                 reticle: false,
                 combo_mouse: false,
                 gaze_follow: false,
                 dwell_suspend: false,
+                click_loop: false,
             },
             frame: Frame {
                 shift: false,
@@ -993,12 +1093,16 @@ mod tests {
         let mut session = Session {
             assist: Assist {
                 look_to_scroll: false,
+                look_to_mouse: false,
+                look_to_left: false,
+                look_to_right: false,
                 magnifier: false,
                 mag_pick: false,
                 reticle: false,
                 combo_mouse: false,
                 gaze_follow: false,
                 dwell_suspend: false,
+                click_loop: false,
             },
             frame: Frame {
                 shift: false,

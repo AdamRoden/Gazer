@@ -12,6 +12,7 @@ use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
 use crate::actions::{self, Mods, Phrase, Pointer};
+use crate::assist::AssistRuntime;
 use crate::commands::{self, CommandOut};
 use crate::gaze::{self, Tracker};
 use crate::head::Drive;
@@ -73,6 +74,7 @@ pub struct BoardView {
     open_editor: bool,
     last_aim: Option<(f64, f64)>,
     lint_spans: Vec<(i32, i32)>,
+    assist: AssistRuntime,
 }
 
 impl BoardView {
@@ -115,6 +117,7 @@ impl BoardView {
             open_editor: false,
             last_aim: None,
             lint_spans: Vec::new(),
+            assist: AssistRuntime::new(),
         }
     }
 
@@ -270,6 +273,9 @@ impl BoardView {
                 let _ = self.mods.release_all();
                 self.session.set_dwell_suspend(false);
                 let _ = self.stack.effect(&BoardEffect::CloseAll, "");
+                self.assist
+                    .rescue
+                    .set_mode(gazer_core::assist::RescueMode::Yield);
                 notes.push("Rescue".to_string());
                 false
             }
@@ -284,6 +290,10 @@ impl BoardView {
             CommandOut::Scroll(delta) => {
                 let _ = self.stack.effect(&BoardEffect::Scroll(delta), page_id);
                 notes.push("Scroll".to_string());
+                false
+            }
+            CommandOut::AssistTool(name) => {
+                notes.push(self.run_assist_tool(&name));
                 false
             }
             CommandOut::Inject => {
@@ -368,13 +378,14 @@ impl BoardView {
                 );
             }
         }
-        self.drive_assist();
         self.head.tick(&self.tracker, &self.profile, now);
         crate::guard::beat();
         let sample = gaze_sample(&self.tracker, &response, viewport, self.head.gaze_offset());
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
+        self.drive_assist(viewport, sample, now_ms);
+        let overlay_owns = self.assist.owns_gaze();
         let hit_index = sample.and_then(|(x, y, valid)| {
-            if !valid {
+            if !valid || overlay_owns {
                 return None;
             }
             let geometric = hit_gaze_scene(&layout.surfaces, &layout.targets, x, y)?;
@@ -456,6 +467,12 @@ impl BoardView {
             || self.sequence.is_waiting()
             || self.loops.any_active()
             || self.pointer_arm.armed()
+            || self.assist.owns_gaze()
+            || self.session.show_magnifier()
+            || self.session.show_reticle()
+            || self.session.look_to_scroll()
+            || self.session.look_to_mouse()
+            || self.session.dwell_suspended()
         {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
@@ -512,8 +529,12 @@ impl BoardView {
             ),
         );
         self.painted.push(status);
-        self.paint_assist(ui, &painter, viewport);
+        self.paint_assist(ui, &painter, viewport, snap.progress);
         if response.clicked() {
+            if self.assist.splash.active() {
+                self.assist.skip_splash();
+                return;
+            }
             let Some(pointer) = response.interact_pointer_pos() else {
                 return;
             };
@@ -891,12 +912,16 @@ impl BoardView {
                     }
                     continue;
                 }
-                BoardEffect::GazeMove | BoardEffect::GazeClick { .. } => {
+                BoardEffect::GazeMove => {
+                    self.assist.arm_gaze_move();
+                    Ok(Some("Move to gaze".to_string()))
+                }
+                BoardEffect::GazeClick { .. } => {
                     let point = self.aim_pixels();
                     actions::at_gaze(&mut self.pointer, effect, point)
                 }
                 BoardEffect::LeftDrag { .. } => {
-                    self.pointer_arm.arm(ArmKind::LeftDrag);
+                    self.assist.arm_left_drag();
                     Ok(Some("Drag".to_string()))
                 }
                 BoardEffect::Ahk(source) => match inject::run_ahk(source) {
@@ -1070,66 +1095,157 @@ impl BoardView {
         self.speak_wait = false;
     }
 
-    fn drive_assist(&mut self) {
-        if self.session.follows_gaze() {
-            if let Some((x, y)) = self.aim_pixels() {
-                let _ = inject::move_to(x, y);
-            }
+    fn drive_assist(
+        &mut self,
+        viewport: egui::Rect,
+        sample: Option<(f64, f64, bool)>,
+        now_ms: i64,
+    ) {
+        let (pix_w, pix_h) = inject::primary_pixels();
+        self.assist.set_space(
+            f64::from(viewport.width()),
+            f64::from(viewport.height()),
+            pix_w,
+            pix_h,
+        );
+        self.assist.maybe_start_splash(self.session.show_splash());
+        let profile =
+            gazer_core::assist::GazeFollowProfile::from_token(self.session.mag_follow_token());
+        self.assist.sync_flags(
+            self.session.look_to_scroll(),
+            self.session.look_to_mouse(),
+            self.session.look_to_left(),
+            self.session.look_to_right(),
+            self.session.combo_mouse(),
+            self.session.gaze_follow(),
+            self.session.show_reticle(),
+            self.session.mag_pick(),
+            self.session.click_loop(),
+            self.session.dwell_suspended(),
+            profile,
+            self.session.mag_pick_dwell_ms(),
+            self.session.mouse_move_dwell_ms(),
+        );
+        let (x, y, valid) = sample.unwrap_or((0.0, 0.0, false));
+        let screen = gazer_core::assist::AssistRect::new(
+            0.0,
+            0.0,
+            f64::from(viewport.width()),
+            f64::from(viewport.height()),
+        );
+        let pointer = inject::cursor().map(|(px, py)| self.assist.px_to_view(px, py));
+        let pause_input = false;
+        let dwell_ms = self.session.dwell_steps().first().copied().unwrap_or(800);
+        self.assist.tick(
+            now_ms,
+            valid,
+            x,
+            y,
+            pause_input,
+            screen,
+            pointer,
+            self.tracker.using_eyes(),
+            dwell_ms,
+        );
+        if !self
+            .assist
+            .maps
+            .map(gazer_core::assist::LookToDest::Scroll)
+            .enabled()
+        {
+            self.session.set_look_to_scroll(false);
         }
-        if self.session.look_to_scroll() {
-            if let Some((nx, ny)) = self.tracker.normalized() {
-                let vertical = ((ny - 0.5) * 6.0).round() as i32;
-                let horizontal = ((nx - 0.5) * 6.0).round() as i32;
-                if vertical != 0 {
-                    let _ = inject::wheel(vertical, false);
-                }
-                if horizontal != 0 {
-                    let _ = inject::wheel(horizontal, true);
-                }
-            }
+        if !self
+            .assist
+            .maps
+            .map(gazer_core::assist::LookToDest::Mouse)
+            .enabled()
+        {
+            self.session.set_look_to_mouse(false);
         }
+        if !self
+            .assist
+            .maps
+            .map(gazer_core::assist::LookToDest::LeftStick)
+            .enabled()
+        {
+            self.session.set_look_to_left(false);
+        }
+        if !self
+            .assist
+            .maps
+            .map(gazer_core::assist::LookToDest::RightStick)
+            .enabled()
+        {
+            self.session.set_look_to_right(false);
+        }
+        self.session.set_click_loop(self.assist.click_loop_armed());
     }
 
-    fn paint_assist(&mut self, ui: &mut egui::Ui, painter: &egui::Painter, viewport: egui::Rect) {
-        if self.session.show_reticle() {
-            if let Some((nx, ny)) = self.tracker.normalized() {
-                let (x, y) = gaze::viewport_point(
-                    nx,
-                    ny,
-                    f64::from(viewport.width()),
-                    f64::from(viewport.height()),
-                );
-                let (dx, dy) = self.head.gaze_offset();
-                let center = viewport.min + egui::vec2((x + dx) as f32, (y + dy) as f32);
-                painter.circle_stroke(
-                    center,
-                    14.0,
-                    egui::Stroke::new(3.0, egui::Color32::from_rgb(80, 180, 255)),
-                );
-                self.painted
-                    .push(egui::Rect::from_center_size(center, egui::vec2(36.0, 36.0)));
+    fn paint_assist(
+        &mut self,
+        ui: &mut egui::Ui,
+        painter: &egui::Painter,
+        viewport: egui::Rect,
+        dwell_progress: f64,
+    ) {
+        let theme = Theme::from_settings(self.session.settings_doc());
+        crate::overlays::paint(
+            ui,
+            painter,
+            viewport,
+            &self.assist,
+            &theme,
+            &mut self.icons,
+            self.session.show_magnifier(),
+            &mut self.painted,
+            self.now_ms,
+            self.last_aim,
+            dwell_progress,
+        );
+    }
+
+    fn run_assist_tool(&mut self, name: &str) -> String {
+        match name {
+            "mouseLeftDrag" => {
+                self.assist.arm_left_drag();
+                "Left drag".to_string()
             }
-        }
-        if self.session.show_magnifier() {
-            if let Some((x, y)) = self.aim_pixels() {
-                if let Some(pixels) = crate::assist::capture(x - 40, y - 40, 80, 80) {
-                    let image = egui::ColorImage::from_rgba_unmultiplied([80, 80], &pixels);
-                    let texture =
-                        ui.ctx()
-                            .load_texture("gazer-mag", image, egui::TextureOptions::LINEAR);
-                    let rect = egui::Rect::from_min_size(
-                        viewport.min + egui::vec2(24.0, 80.0),
-                        egui::vec2(160.0, 160.0),
-                    );
-                    painter.image(
-                        texture.id(),
-                        rect,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
-                    );
-                    self.painted.push(rect);
+            "mouseMoveToGaze" => {
+                self.assist.arm_gaze_move();
+                "Move to gaze".to_string()
+            }
+            "mouseMoveToGazeClickLoop" => {
+                self.assist.arm_click_loop();
+                self.session.set_click_loop(self.assist.click_loop_armed());
+                if self.assist.click_loop_armed() {
+                    "Click loop on".to_string()
+                } else {
+                    "Click loop off".to_string()
                 }
             }
+            "mouseLeftClickAtGaze" => {
+                self.assist.arm_gaze_click("left");
+                "Left click at gaze".to_string()
+            }
+            "mouseMiddleClickAtGaze" => {
+                self.assist.arm_gaze_click("middle");
+                "Middle click at gaze".to_string()
+            }
+            "mouseRightClickAtGaze" => {
+                self.assist.arm_gaze_click("right");
+                "Right click at gaze".to_string()
+            }
+            "stopAllActionLoops" => {
+                self.assist.stop_loops();
+                self.session.set_click_loop(false);
+                self.loops.stop_all();
+                "Stopped".to_string()
+            }
+            other => self
+                .assist
+                .apply_look_command(other)
+                .unwrap_or_else(|| other.to_string()),
         }
     }
 

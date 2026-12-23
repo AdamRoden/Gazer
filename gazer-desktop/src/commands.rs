@@ -34,6 +34,7 @@ pub enum CommandOut {
     Rescue,
     RecenterHead,
     Scroll(i32),
+    AssistTool(String),
     Inject,
 }
 
@@ -45,6 +46,31 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
     }
     match name {
         "quitApp" => CommandOut::Quit,
+        "lookToScroll" | "toggleLookToScroll" => CommandOut::Note(session.toggle("lookToScroll")),
+        "lookToMouse" => CommandOut::Note(session.toggle("lookToMouse")),
+        "lookToLeftStick" => CommandOut::Note(session.toggle("lookToLeftStick")),
+        "lookToRightStick" => CommandOut::Note(session.toggle("lookToRightStick")),
+        "toggleComboMouse" => CommandOut::Note(session.toggle("comboMouse")),
+        "toggleMagnifier" => CommandOut::Note(session.toggle("magnifier")),
+        "toggleGazeReticle" => CommandOut::Note(session.toggle("gazeReticle")),
+        "toggleGazeMouseFollow" => CommandOut::Note(session.toggle("gazeMouseFollow")),
+        "toggleMouseMoveMagPick" => CommandOut::Note(session.toggle("mouseMoveMagPick")),
+        "mouseLeftDrag"
+        | "mouseMoveToGaze"
+        | "mouseMoveToGazeClickLoop"
+        | "mouseLeftClickAtGaze"
+        | "mouseMiddleClickAtGaze"
+        | "mouseRightClickAtGaze"
+        | "stopAllActionLoops" => CommandOut::AssistTool(name.to_string()),
+        other
+            if other.starts_with("lts.")
+                || other.starts_with("lookTo.scroll.")
+                || other.starts_with("lookTo.mouse.")
+                || other.starts_with("lookTo.leftStick.")
+                || other.starts_with("lookTo.rightStick.") =>
+        {
+            CommandOut::AssistTool(other.to_string())
+        }
         "openPageEditor" => CommandOut::OpenEditor,
         "rescue.reset" => CommandOut::Rescue,
         "compose.speak" | "speech.preview" => CommandOut::Speak,
