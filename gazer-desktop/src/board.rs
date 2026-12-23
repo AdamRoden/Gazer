@@ -576,6 +576,13 @@ pub(crate) fn paint_preview(
     screen: BoardScreen,
     icons: &mut Icons,
 ) {
+    if viewport.width() <= 0.0
+        || viewport.height() <= 0.0
+        || screen.width <= 0.0
+        || screen.height <= 0.0
+    {
+        return;
+    }
     let targets = layout_page(page, screen, shown);
     let scale = ((viewport.width() as f64 / screen.width)
         .min(viewport.height() as f64 / screen.height)) as f32;

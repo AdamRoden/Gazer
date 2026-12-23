@@ -3,7 +3,7 @@
 //! Drag-and-drop canvas editing stays deferred. Save refuses `resources/` and
 //! `%AppData%\Gazer`. Test Live hands a parsed page to the overlay board.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -80,7 +80,9 @@ impl PreviewState {
     pub fn apply(&mut self, xml: &str) -> XmlCheck {
         let check = check_xml(xml);
         if let Some(document) = &check.document {
-            self.preview = Some(document.clone());
+            let mut filled = document.clone();
+            pages::fill_document(&mut filled);
+            self.preview = Some(filled);
             self.stale = false;
         } else {
             self.stale = self.preview.is_some();
@@ -262,7 +264,7 @@ impl PageEditor {
         let size = ui.available_size();
         let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
         painter.rect_filled(response.rect, 4.0, egui::Color32::from_rgb(18, 18, 22));
-        let Some(page) = self.preview.preview.clone() else {
+        let Some(page) = self.preview.preview.as_ref() else {
             painter.text(
                 response.rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -272,13 +274,11 @@ impl PageEditor {
             );
             return;
         };
-        let mut filled = page;
-        pages::fill_document(&mut filled);
         board::paint_preview(
             ui.ctx(),
             &painter,
             response.rect,
-            &filled,
+            page,
             &self.shown,
             BoardScreen {
                 width: PREVIEW_WIDTH,
@@ -468,9 +468,9 @@ pub(crate) fn validate_page(page: &PageDocument) -> Vec<Issue> {
     if page.name.trim().is_empty() {
         issues.push(error("Page name is empty"));
     }
-    let mut zone_ids: HashMap<String, usize> = HashMap::new();
-    let mut grid_ids: HashMap<String, usize> = HashMap::new();
-    let mut cell_ids: HashMap<String, usize> = HashMap::new();
+    let mut zone_ids: BTreeMap<String, usize> = BTreeMap::new();
+    let mut grid_ids: BTreeMap<String, usize> = BTreeMap::new();
+    let mut cell_ids: BTreeMap<String, usize> = BTreeMap::new();
     for zone in &page.zones {
         note_explicit_id(&mut zone_ids, &zone.leaf);
         check_leaf_actions(&zone.leaf, &mut issues);
@@ -493,7 +493,7 @@ pub(crate) fn validate_page(page: &PageDocument) -> Vec<Issue> {
     issues
 }
 
-fn flag_duplicates(ids: &HashMap<String, usize>, kind: &str, issues: &mut Vec<Issue>) {
+fn flag_duplicates(ids: &BTreeMap<String, usize>, kind: &str, issues: &mut Vec<Issue>) {
     for (id, count) in ids {
         if *count > 1 {
             issues.push(error(format!("Duplicate {kind} id '{id}'")));
@@ -504,14 +504,14 @@ fn flag_duplicates(ids: &HashMap<String, usize>, kind: &str, issues: &mut Vec<Is
 fn check_grid(
     grid: &PageGrid,
     parent: Option<&PageGrid>,
-    grid_ids: &mut HashMap<String, usize>,
-    cell_ids: &mut HashMap<String, usize>,
+    grid_ids: &mut BTreeMap<String, usize>,
+    cell_ids: &mut BTreeMap<String, usize>,
     issues: &mut Vec<Issue>,
 ) {
     if grid.authored_id && !grid.id.is_empty() {
         *grid_ids.entry(grid.id.clone()).or_insert(0) += 1;
     }
-    if grid.rows == 0 || grid.columns == 0 {
+    if grid.rows <= 0 || grid.columns <= 0 {
         issues.push(error(format!(
             "Grid '{}' has invalid dimensions {}x{}",
             grid_name(grid),
@@ -570,15 +570,13 @@ fn check_slot(
     cols: i32,
     issues: &mut Vec<Issue>,
 ) {
-    if row_span == 0 || col_span == 0 {
+    if row_span <= 0 || col_span <= 0 {
         issues.push(error(format!("{name} has an invalid span")));
     }
     if row < 0
         || col < 0
-        || row_span < 0
-        || col_span < 0
-        || (rows > 0 && row_span > 0 && row + row_span > rows)
-        || (cols > 0 && col_span > 0 && col + col_span > cols)
+        || (rows > 0 && row_span > 0 && row.saturating_add(row_span) > rows)
+        || (cols > 0 && col_span > 0 && col.saturating_add(col_span) > cols)
     {
         issues.push(error(format!("{name} is out of grid bounds")));
     }
@@ -622,7 +620,7 @@ fn check_action(leaf: &PageLeaf, action: &PageAction, issues: &mut Vec<Issue>) {
     }
 }
 
-fn note_explicit_id(ids: &mut HashMap<String, usize>, leaf: &PageLeaf) {
+fn note_explicit_id(ids: &mut BTreeMap<String, usize>, leaf: &PageLeaf) {
     if leaf.authored_id && !leaf.id.is_empty() {
         *ids.entry(leaf.id.clone()).or_insert(0) += 1;
     }

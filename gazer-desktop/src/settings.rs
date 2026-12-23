@@ -702,5 +702,4 @@ mod tests {
         assert_eq!(loaded.desktop.eleven_favorite_voice_ids, ["fav"]);
         let _ = fs::remove_dir_all(&dir);
     }
-
 }
