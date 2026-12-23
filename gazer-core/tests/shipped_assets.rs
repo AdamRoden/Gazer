@@ -62,10 +62,7 @@ fn shipped_layouts_round_trip_and_layout() {
         "expected the shipped layouts in {}",
         dir.display()
     );
-    let screen = BoardScreen {
-        width: 1920.0,
-        height: 1080.0,
-    };
+    let screen = BoardScreen::new(1920.0, 1080.0);
     for path in files {
         let mut loaded =
             load_page_file(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));

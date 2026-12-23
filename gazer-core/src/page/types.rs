@@ -187,6 +187,26 @@ pub struct PageChrome {
 }
 
 impl PageChrome {
+    pub(crate) fn has_any(&self) -> bool {
+        !self.background.is_empty()
+            || !self.foreground.is_empty()
+            || !self.border.is_empty()
+            || self.thickness.is_some()
+            || self.radius.is_some()
+            || self.blur.is_some()
+            || self.progress_style.is_some()
+            || !self.progress_color.is_empty()
+    }
+
+    /// Grids paint a surface only. Labels, dwell rings, and progress never use these.
+    pub(crate) fn without_item_paint(&self) -> PageChrome {
+        let mut out = self.clone();
+        out.foreground.clear();
+        out.progress_style = None;
+        out.progress_color.clear();
+        out
+    }
+
     pub(crate) fn with_overrides(&self, over: &PageChrome) -> PageChrome {
         let mut out = self.clone();
         if !over.background.is_empty() {

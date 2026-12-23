@@ -63,6 +63,7 @@ pub struct Session {
     doc: Value,
     raw: String,
     desktop: DesktopSettings,
+    expanded: bool,
 }
 
 impl Session {
@@ -93,7 +94,12 @@ impl Session {
             doc,
             raw,
             desktop,
+            expanded: false,
         }
+    }
+
+    pub fn set_expanded(&mut self, expanded: bool) {
+        self.expanded = expanded;
     }
 
     pub fn apply_desktop(&mut self, desktop: &DesktopSettings) {
@@ -136,6 +142,7 @@ impl Session {
             "comboMouse" => self.assist.combo_mouse,
             "gazeMouseFollow" => self.assist.gaze_follow,
             "dwellSuspend" => self.assist.dwell_suspend,
+            "expanded" => self.expanded,
             _ => false,
         }
     }
@@ -442,6 +449,7 @@ mod tests {
             doc: Value::Object(serde_json::Map::new()),
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
+            expanded: false,
         };
         let desktop = gazer_core::DesktopSettings {
             scan_grace_ms: 180,
@@ -451,5 +459,38 @@ mod tests {
         session.apply_desktop(&desktop);
         assert_eq!(session.scan_ms(), 180);
         assert_eq!(session.dwell_steps(), vec![900, 300]);
+    }
+
+    #[test]
+    fn visible_when_props_cover_expanded_and_dwell_suspend() {
+        let mut session = Session {
+            assist: Assist {
+                look_to_scroll: false,
+                magnifier: false,
+                mag_pick: false,
+                reticle: false,
+                combo_mouse: false,
+                gaze_follow: false,
+                dwell_suspend: false,
+            },
+            frame: Frame {
+                shift: false,
+                win: false,
+                left: false,
+                middle: false,
+                right: false,
+            },
+            doc: Value::Object(serde_json::Map::new()),
+            raw: String::new(),
+            desktop: gazer_core::DesktopSettings::default(),
+            expanded: false,
+        };
+        assert!(!session.prop("expanded"));
+        assert!(!session.prop("dwellSuspend"));
+        session.set_expanded(true);
+        session.toggle("dwellSuspend");
+        assert!(session.prop("expanded"));
+        assert!(session.prop("dwellSuspend"));
+        assert!(!session.prop("missing"));
     }
 }

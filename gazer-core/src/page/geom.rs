@@ -3,17 +3,52 @@
 //! Top-level grids use `placeRect`. Cells and nested grids use the track mesh.
 //! Shell targets are painted after the rest, so a zone covers a cell it overlaps.
 //! A scrolling grid keeps fixed row sizes and shifts up by `scroll_offset`.
+//! `desktopMode` grids and zones sit in the work area, not under the taskbar.
 
 use super::types::{
-    normalized_layers, ActionType, ClickKind, MoveMode, NavScope, PageAction, PageAnchor,
+    normalized_layers, ActionType, ClickKind, MoveMode, NavScope, PageAction, PageAnchor, PageBox,
     PageChrome, PageDim, PageDimPair, PageDocument, PageGrid, PageTrackSize, TrackKind, Verb,
 };
 
-/// Screen the page is placed on. One monitor, so `desktopMode` uses this rect too.
+/// Screen the page is placed on. `work_area` is the desktop rect `desktopMode` uses.
+/// Unset or empty work area falls back to the full screen so callers stay small.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BoardScreen {
     pub width: f64,
     pub height: f64,
+    pub work_area: Option<BoardRect>,
+}
+
+impl BoardScreen {
+    pub fn new(width: f64, height: f64) -> Self {
+        Self {
+            width,
+            height,
+            work_area: None,
+        }
+    }
+
+    pub fn with_work_area(mut self, work_area: BoardRect) -> Self {
+        self.work_area = Some(work_area);
+        self
+    }
+
+    pub fn screen_rect(self) -> BoardRect {
+        BoardRect {
+            x: 0.0,
+            y: 0.0,
+            w: self.width,
+            h: self.height,
+        }
+    }
+
+    /// Work area in screen-local pixels. Empty or missing uses the full screen.
+    pub fn desktop_rect(self) -> BoardRect {
+        match self.work_area {
+            Some(work) if work.w > 0.0 && work.h > 0.0 => work,
+            _ => self.screen_rect(),
+        }
+    }
 }
 
 /// Axis-aligned box in screen pixels. The origin is the top left.
@@ -33,6 +68,23 @@ impl BoardRect {
             && y >= self.y
             && x <= self.x + self.w
             && y <= self.y + self.h
+    }
+
+    pub fn intersect(self, other: BoardRect) -> BoardRect {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let right = (self.x + self.w).min(other.x + other.w);
+        let bottom = (self.y + self.h).min(other.y + other.h);
+        BoardRect {
+            x,
+            y,
+            w: (right - x).max(0.0),
+            h: (bottom - y).max(0.0),
+        }
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.w <= 0.0 || self.h <= 0.0
     }
 }
 
@@ -60,6 +112,36 @@ pub struct BoardTarget {
     pub bind: String,
     /// `settingKey`. The window replaces the label with the live value.
     pub setting_key: String,
+    /// Scroll slot when this target is a sliced cell. Paint clips to this rect.
+    pub clip: Option<BoardRect>,
+    /// Stays interactive while dwell is suspended (`suspendExempt`).
+    pub suspend_exempt: bool,
+    /// Shell chrome paints and hits in front of the rest of the page.
+    pub shell: bool,
+}
+
+/// Painted grid or page background, in the same paint order as [`BoardTarget`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoardSurface {
+    pub page_id: String,
+    /// Empty for a page-level background.
+    pub grid_id: String,
+    pub rect: BoardRect,
+    pub background: String,
+    pub border_color: String,
+    pub radius: Option<PageBox>,
+    pub thickness: Option<PageBox>,
+    pub shell: bool,
+    pub clip: Option<BoardRect>,
+    /// Front covering grids block hits on pages behind them.
+    pub occludes: bool,
+}
+
+/// Surfaces and targets for one page, already split non-shell then shell.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct BoardLayout {
+    pub surfaces: Vec<BoardSurface>,
+    pub targets: Vec<BoardTarget>,
 }
 
 /// One thing a dwell or click does, in authored order.
@@ -142,10 +224,22 @@ pub fn layout_with(
     shown: &[i32],
     props: &dyn Fn(&str) -> bool,
 ) -> Vec<BoardTarget> {
+    layout_scene(page, screen, shown, props, false).targets
+}
+
+/// Surfaces and targets for one page. `dwell_suspended` drops non-exempt hits.
+pub fn layout_scene(
+    page: &PageDocument,
+    screen: BoardScreen,
+    shown: &[i32],
+    props: &dyn Fn(&str) -> bool,
+    dwell_suspended: bool,
+) -> BoardLayout {
     let place = Place {
         screen,
         shown,
         props,
+        dwell_suspended,
     };
     let mut paint = Paint::default();
     for grid in &page.grids {
@@ -154,7 +248,11 @@ pub fn layout_with(
             grid,
             grid_bounds(grid, screen),
             &place,
-            grid.shell,
+            Walk {
+                shell: grid.shell,
+                nested: false,
+                clip: None,
+            },
             &mut paint,
         );
     }
@@ -162,21 +260,79 @@ pub fn layout_with(
         if !layers_visible(&zone.layers, shown) || !prop_visible(&zone.leaf.visible_when, props) {
             continue;
         }
-        let rect = place_rect(
-            screen_rect(screen),
-            zone.anchor,
-            &zone.offset,
-            &zone.size,
-            screen,
+        let bounds = if zone.desktop_mode {
+            screen.desktop_rect()
+        } else {
+            screen.screen_rect()
+        };
+        let metrics = (bounds.w, bounds.h);
+        let rect = place_rect(bounds, zone.anchor, &zone.offset, &zone.size, metrics);
+        let dwell = zone_dwell_rect(zone, rect, metrics);
+        paint.push(
+            zone.shell,
+            target_from_leaf(
+                &zone.leaf,
+                rect,
+                dwell,
+                page,
+                zone.shell,
+                None,
+                dwell_suspended,
+            ),
         );
-        let dwell = zone_dwell_rect(zone, rect, screen);
-        paint.push(zone.shell, target_from_leaf(&zone.leaf, rect, dwell, page));
     }
-    paint.finish()
+    let mut layout = paint.finish();
+    if page.style.has_any() && !page.style.background.is_empty() {
+        if let Some(rect) = layout_union(&layout) {
+            layout.surfaces.insert(
+                0,
+                BoardSurface {
+                    page_id: page.id.clone(),
+                    grid_id: String::new(),
+                    rect,
+                    background: page.style.background.clone(),
+                    border_color: page.style.border.clone(),
+                    radius: page.style.radius.clone(),
+                    thickness: page.style.thickness.clone(),
+                    shell: false,
+                    clip: None,
+                    occludes: false,
+                },
+            );
+        }
+    }
+    layout
+}
+
+fn layout_union(layout: &BoardLayout) -> Option<BoardRect> {
+    let mut union: Option<BoardRect> = None;
+    let mut add = |rect: BoardRect| {
+        if rect.is_empty() {
+            return;
+        }
+        union = Some(match union {
+            Some(current) => BoardRect {
+                x: current.x.min(rect.x),
+                y: current.y.min(rect.y),
+                w: (current.x + current.w).max(rect.x + rect.w) - current.x.min(rect.x),
+                h: (current.y + current.h).max(rect.y + rect.h) - current.y.min(rect.y),
+            },
+            None => rect,
+        });
+    };
+    for surface in &layout.surfaces {
+        add(surface.rect);
+    }
+    for target in &layout.targets {
+        add(target.rect);
+    }
+    union
 }
 
 #[derive(Default)]
 struct Paint {
+    rest_surfaces: Vec<BoardSurface>,
+    shell_surfaces: Vec<BoardSurface>,
     rest: Vec<BoardTarget>,
     shell: Vec<BoardTarget>,
 }
@@ -190,34 +346,123 @@ impl Paint {
         }
     }
 
-    fn finish(mut self) -> Vec<BoardTarget> {
+    fn push_surface(&mut self, shell: bool, surface: BoardSurface) {
+        if shell {
+            self.shell_surfaces.push(surface);
+        } else {
+            self.rest_surfaces.push(surface);
+        }
+    }
+
+    fn finish(mut self) -> BoardLayout {
+        self.rest_surfaces.append(&mut self.shell_surfaces);
         self.rest.append(&mut self.shell);
-        self.rest
+        BoardLayout {
+            surfaces: self.rest_surfaces,
+            targets: self.rest,
+        }
     }
 }
 
 /// Front-most interactive target whose painted rect contains the point.
 pub fn hit_board(targets: &[BoardTarget], x: f64, y: f64) -> Option<&BoardTarget> {
-    targets
-        .iter()
-        .rev()
-        .find(|target| target.interactive && target.rect.contains(x, y))
+    hit_board_scene(&[], targets, x, y)
 }
 
 /// Front-most interactive target whose dwell box contains the point.
 ///
 /// The dwell box is not clipped to the screen. A dock chip's gaze target can sit below it.
 pub fn hit_gaze(targets: &[BoardTarget], x: f64, y: f64) -> Option<&BoardTarget> {
-    targets
+    hit_gaze_scene(&[], targets, x, y)
+}
+
+/// Like [`hit_board`], but a front covering grid hides targets on pages behind it.
+pub fn hit_board_scene<'a>(
+    surfaces: &[BoardSurface],
+    targets: &'a [BoardTarget],
+    x: f64,
+    y: f64,
+) -> Option<&'a BoardTarget> {
+    hit_scene(surfaces, targets, x, y, false)
+}
+
+/// Like [`hit_gaze`], with the same covering-grid occlusion as [`hit_board_scene`].
+pub fn hit_gaze_scene<'a>(
+    surfaces: &[BoardSurface],
+    targets: &'a [BoardTarget],
+    x: f64,
+    y: f64,
+) -> Option<&'a BoardTarget> {
+    hit_scene(surfaces, targets, x, y, true)
+}
+
+fn hit_scene<'a>(
+    surfaces: &[BoardSurface],
+    targets: &'a [BoardTarget],
+    x: f64,
+    y: f64,
+    gaze: bool,
+) -> Option<&'a BoardTarget> {
+    let cover = covering_surface(surfaces, x, y);
+    let stack = page_stack_order(targets, surfaces);
+    targets.iter().rev().find(|target| {
+        if !target.interactive || buried_by_cover(target, cover, &stack) {
+            return false;
+        }
+        let hit = if gaze { target.dwell } else { target.rect };
+        if !hit.contains(x, y) {
+            return false;
+        }
+        match target.clip {
+            Some(clip) if !gaze => clip.contains(x, y),
+            _ => true,
+        }
+    })
+}
+
+fn covering_surface(surfaces: &[BoardSurface], x: f64, y: f64) -> Option<&BoardSurface> {
+    surfaces
         .iter()
         .rev()
-        .find(|target| target.interactive && target.dwell.contains(x, y))
+        .find(|surface| surface.occludes && !surface.rect.is_empty() && surface.rect.contains(x, y))
+}
+
+fn page_stack_order(targets: &[BoardTarget], surfaces: &[BoardSurface]) -> Vec<String> {
+    let mut order = Vec::new();
+    let mut note = |id: &str| {
+        if !id.is_empty() && !order.iter().any(|seen| seen == id) {
+            order.push(id.to_string());
+        }
+    };
+    for target in targets {
+        note(&target.page_id);
+    }
+    for surface in surfaces {
+        note(&surface.page_id);
+    }
+    order
+}
+
+fn buried_by_cover(target: &BoardTarget, cover: Option<&BoardSurface>, stack: &[String]) -> bool {
+    let Some(cover) = cover else {
+        return false;
+    };
+    if cover.page_id == target.page_id {
+        return false;
+    }
+    let cover_z = stack.iter().position(|id| id == &cover.page_id);
+    let target_z = stack.iter().position(|id| id == &target.page_id);
+    match (cover_z, target_z) {
+        (Some(cover_z), Some(target_z)) => cover_z > target_z,
+        _ => false,
+    }
 }
 
 struct Place<'a> {
     screen: BoardScreen,
     shown: &'a [i32],
     props: &'a dyn Fn(&str) -> bool,
+    dwell_suspended: bool,
 }
 
 fn prop_visible(expr: &str, props: &dyn Fn(&str) -> bool) -> bool {
@@ -240,48 +485,119 @@ fn prop_visible(expr: &str, props: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Walk {
+    shell: bool,
+    nested: bool,
+    clip: Option<BoardRect>,
+}
+
 fn walk_grid(
     page: &PageDocument,
     grid: &PageGrid,
     bounds: BoardRect,
     place: &Place<'_>,
-    shell: bool,
+    walk: Walk,
     paint: &mut Paint,
 ) {
     if !layers_visible(&grid.layers, place.shown) {
         return;
     }
-    let shell = shell || grid.shell;
+    let shell = walk.shell || grid.shell;
+    let nested = walk.nested;
+    let clip = walk.clip;
+    let visible = match clip {
+        Some(clip) => bounds.intersect(clip),
+        None => bounds,
+    };
+    if clip.is_some() && visible.is_empty() {
+        return;
+    }
+    let styled = grid.style.has_any() || !grid.style_id.is_empty();
+    if !nested || styled {
+        let chrome = resolved_grid_chrome(page, &grid.style_id, &grid.style);
+        paint.push_surface(
+            shell,
+            BoardSurface {
+                page_id: page.id.clone(),
+                grid_id: grid.id.clone(),
+                rect: visible,
+                background: chrome.background,
+                border_color: chrome.border,
+                radius: chrome.radius,
+                thickness: chrome.thickness,
+                shell,
+                clip,
+                occludes: true,
+            },
+        );
+    }
     let Some(mesh) = grid_mesh(grid, bounds, place.screen) else {
         return;
     };
+    let child_clip = if grid.scroll { Some(visible) } else { clip };
     for cell in &grid.cells {
         if !prop_visible(&cell.leaf.visible_when, place.props) {
             continue;
         }
-        let rect = mesh.slot(cell.row, cell.col, cell.row_span, cell.col_span);
-        if rect.w <= 0.0 || rect.h <= 0.0 {
+        let full = mesh.slot(cell.row, cell.col, cell.row_span, cell.col_span);
+        if full.w <= 0.0 || full.h <= 0.0 {
             continue;
         }
-        if grid.scroll && !overlaps(rect, bounds) {
+        let rect = match child_clip {
+            Some(clip) => full.intersect(clip),
+            None => full,
+        };
+        if rect.is_empty() {
             continue;
         }
-        paint.push(shell, target_from_leaf(&cell.leaf, rect, rect, page));
+        let slice = child_clip.filter(|_| sliced_by_clip(full, rect));
+        paint.push(
+            shell,
+            target_from_leaf(
+                &cell.leaf,
+                rect,
+                rect,
+                page,
+                shell,
+                slice,
+                place.dwell_suspended,
+            ),
+        );
     }
     for sub in &grid.sub_grids {
         if !layers_visible(&sub.layers, place.shown) {
             continue;
         }
         let slot = mesh.slot(sub.row, sub.col, sub.row_span, sub.col_span);
-        walk_grid(page, sub, slot, place, shell, paint);
+        if let Some(clip) = child_clip {
+            if slot.intersect(clip).is_empty() {
+                continue;
+            }
+        }
+        walk_grid(
+            page,
+            sub,
+            slot,
+            place,
+            Walk {
+                shell,
+                nested: true,
+                clip: child_clip,
+            },
+            paint,
+        );
     }
 }
 
-fn overlaps(cell: BoardRect, bounds: BoardRect) -> bool {
-    cell.x < bounds.x + bounds.w
-        && cell.x + cell.w > bounds.x
-        && cell.y < bounds.y + bounds.h
-        && cell.y + cell.h > bounds.y
+fn sliced_by_clip(full: BoardRect, shown: BoardRect) -> bool {
+    if shown.is_empty() {
+        return false;
+    }
+    (shown.y - full.y).abs() > 0.5
+        || (shown.h - full.h).abs() > 0.5
+        || (shown.x - full.x).abs() > 0.5
+        || (shown.w - full.w).abs() > 0.5
 }
 
 fn target_from_leaf(
@@ -289,6 +605,9 @@ fn target_from_leaf(
     rect: BoardRect,
     dwell: BoardRect,
     page: &PageDocument,
+    shell: bool,
+    clip: Option<BoardRect>,
+    dwell_suspended: bool,
 ) -> BoardTarget {
     let chrome = resolved_chrome(page, &leaf.style_id, &leaf.style);
     let timing = resolved_dwell(page, leaf);
@@ -313,7 +632,7 @@ fn target_from_leaf(
         dwell,
         scan_ms: timing.scan_grace,
         activation: timing.activation,
-        interactive: leaf.is_interactive(),
+        interactive: leaf.is_interactive() && !(dwell_suspended && !leaf.suspend_exempt),
         background: chrome.background,
         foreground: chrome.foreground,
         page_id: page.id.clone(),
@@ -321,6 +640,9 @@ fn target_from_leaf(
         icon: leaf.icon.clone(),
         bind: leaf.active_state.clone(),
         setting_key: leaf.setting_key.clone(),
+        clip,
+        suspend_exempt: leaf.suspend_exempt,
+        shell,
     }
 }
 
@@ -506,7 +828,7 @@ fn resolved_dwell(page: &PageDocument, leaf: &super::types::PageLeaf) -> super::
 fn zone_dwell_rect(
     zone: &super::types::PageZone,
     visual: BoardRect,
-    screen: BoardScreen,
+    metrics: (f64, f64),
 ) -> BoardRect {
     let size = if zone.dwell_size.is_set() {
         &zone.dwell_size
@@ -518,7 +840,7 @@ fn zone_dwell_rect(
         offset.x = PageDim::pixels(0.0);
         offset.y = PageDim::pixels(0.0);
     }
-    let dwell = place_rect(visual, zone.anchor, &offset, size, screen);
+    let dwell = place_rect(visual, zone.anchor, &offset, size, metrics);
     if dwell.w <= 0.0 || dwell.h <= 0.0 {
         visual
     } else {
@@ -526,11 +848,20 @@ fn zone_dwell_rect(
     }
 }
 
-fn resolved_chrome(page: &PageDocument, style_id: &str, inline: &PageChrome) -> PageChrome {
+fn named_chrome(page: &PageDocument, style_id: &str, inline: &PageChrome) -> PageChrome {
     match page.styles.iter().find(|(id, _)| id == style_id) {
         Some((_, named)) => named.with_overrides(inline),
         None => inline.clone(),
     }
+}
+
+fn resolved_chrome(page: &PageDocument, style_id: &str, inline: &PageChrome) -> PageChrome {
+    page.style
+        .with_overrides(&named_chrome(page, style_id, inline))
+}
+
+fn resolved_grid_chrome(page: &PageDocument, style_id: &str, inline: &PageChrome) -> PageChrome {
+    resolved_chrome(page, style_id, inline).without_item_paint()
 }
 
 fn layers_visible(item: &[i32], shown: &[i32]) -> bool {
@@ -539,27 +870,23 @@ fn layers_visible(item: &[i32], shown: &[i32]) -> bool {
     item.iter().any(|layer| shown.contains(layer))
 }
 
-fn screen_rect(screen: BoardScreen) -> BoardRect {
-    BoardRect {
-        x: 0.0,
-        y: 0.0,
-        w: screen.width,
-        h: screen.height,
-    }
-}
-
 fn grid_bounds(grid: &PageGrid, screen: BoardScreen) -> BoardRect {
     let mut size = grid.size.clone();
     if !size.is_set() {
         size.x = PageDim::pixels(600.0);
         size.y = PageDim::pixels(400.0);
     }
+    let bounds = if grid.desktop_mode {
+        screen.desktop_rect()
+    } else {
+        screen.screen_rect()
+    };
     place_rect(
-        screen_rect(screen),
+        bounds,
         grid.anchor,
         &grid.offset,
         &size,
-        screen,
+        (bounds.w, bounds.h),
     )
 }
 
@@ -568,9 +895,10 @@ fn place_rect(
     anchor: PageAnchor,
     offset: &PageDimPair,
     size: &PageDimPair,
-    screen: BoardScreen,
+    metrics: (f64, f64),
 ) -> BoardRect {
-    let (sw, sh) = screen_metrics(screen, bounds);
+    let sw = if metrics.0 > 0.0 { metrics.0 } else { bounds.w };
+    let sh = if metrics.1 > 0.0 { metrics.1 } else { bounds.h };
     let w = if size.x.is_set() {
         size.x.resolve(bounds.w, bounds.h, sw, sh)
     } else {
@@ -768,10 +1096,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn screen() -> BoardScreen {
-        BoardScreen {
-            width: 1920.0,
-            height: 1080.0,
-        }
+        BoardScreen::new(1920.0, 1080.0)
     }
 
     fn main_page() -> PageDocument {
@@ -970,5 +1295,238 @@ mod tests {
         assert!(mouse
             .iter()
             .any(|target| target.effects == vec![BoardEffect::CycleMove]));
+    }
+
+    fn load_layout(file: &str) -> PageDocument {
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../resources/layouts/{file}"));
+        load_page_file(&path).unwrap()
+    }
+
+    fn work_screen() -> BoardScreen {
+        BoardScreen::new(1920.0, 1080.0).with_work_area(BoardRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1920.0,
+            h: 1040.0,
+        })
+    }
+
+    #[test]
+    fn desktop_mode_places_inside_the_work_area() {
+        let compose = load_layout("compose.xml");
+        let full = layout_scene(&compose, screen(), &compose.show_layers, &|_| false, false);
+        let inset = layout_scene(
+            &compose,
+            work_screen(),
+            &compose.show_layers,
+            &|_| false,
+            false,
+        );
+        let full_board = full
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id == "board")
+            .unwrap();
+        let inset_board = inset
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id == "board")
+            .unwrap();
+        near(full_board.rect.h, 1080.0);
+        near(inset_board.rect.h, 1040.0);
+        near(inset_board.rect.y + inset_board.rect.h, 1040.0);
+        assert!(inset_board.rect.y + inset_board.rect.h <= 1040.0 + 1e-6);
+
+        let settings = load_layout("main_settings_host.xml");
+        let host = layout_scene(
+            &settings,
+            work_screen(),
+            &settings.show_layers,
+            &|_| false,
+            false,
+        );
+        let board = host
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id == "board")
+            .unwrap();
+        near(board.rect.h, 1040.0);
+        near(board.rect.y, 0.0);
+    }
+
+    #[test]
+    fn page_style_inherits_then_yields_to_named_and_inline() {
+        let xml = r##"
+            <Page id="inherit" background="#112233" foreground="#abcdef" radius="12" thickness="3">
+              <Style id="chip" background="#445566" radius="4"/>
+              <Grid id="board" rows="1" columns="3" size="300,100">
+                <Button id="plain" label="Plain"/>
+                <Button id="named" style="chip" label="Named"/>
+                <Button id="inline" style="chip" label="Inline" background="#778899" radius="1"/>
+              </Grid>
+            </Page>
+        "##;
+        let page = crate::page::load_page_xml(xml).unwrap();
+        let targets = layout_page(&page, screen(), &page.show_layers);
+        let plain = by_id(&targets, "plain");
+        assert_eq!(plain.background, "#112233");
+        assert_eq!(plain.foreground, "#abcdef");
+        let named = by_id(&targets, "named");
+        assert_eq!(named.background, "#445566");
+        assert_eq!(named.foreground, "#abcdef");
+        let inline = by_id(&targets, "inline");
+        assert_eq!(inline.background, "#778899");
+        let layout = layout_scene(&page, screen(), &page.show_layers, &|_| false, false);
+        let board = layout
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id == "board")
+            .unwrap();
+        assert_eq!(board.background, "#112233");
+        assert_eq!(
+            board.radius.as_ref().map(|radius| radius.values.as_slice()),
+            Some(&[12.0][..])
+        );
+    }
+
+    #[test]
+    fn shipped_layouts_emit_non_shell_surfaces_before_shell() {
+        for file in ["main.xml", "compose.xml", "main_settings_host.xml"] {
+            let page = load_layout(file);
+            let layout = layout_scene(&page, screen(), &page.show_layers, &|_| false, false);
+            assert!(
+                layout
+                    .surfaces
+                    .iter()
+                    .any(|surface| surface.grid_id == "board" || surface.page_id == "main"),
+                "{file} emitted no grid surface"
+            );
+            let mut seen_shell = false;
+            for surface in &layout.surfaces {
+                if surface.shell {
+                    seen_shell = true;
+                } else {
+                    assert!(!seen_shell, "{file} painted a rest surface after shell");
+                }
+            }
+            let mut seen_shell_target = false;
+            for target in &layout.targets {
+                if target.shell {
+                    seen_shell_target = true;
+                } else {
+                    assert!(
+                        !seen_shell_target,
+                        "{file} painted a rest target after shell"
+                    );
+                }
+            }
+        }
+        let main = load_layout("main.xml");
+        let dock = layout_scene(&main, screen(), &[2], &|_| false, false);
+        assert!(dock
+            .surfaces
+            .iter()
+            .any(|surface| surface.grid_id == "drawer" && surface.shell));
+        assert!(dock
+            .targets
+            .iter()
+            .any(|target| target.id == "hide" && target.shell));
+        let compose = load_layout("compose.xml");
+        let speak = layout_scene(&compose, screen(), &compose.show_layers, &|_| false, false);
+        assert!(speak
+            .surfaces
+            .iter()
+            .any(|surface| surface.grid_id == "board" && !surface.shell));
+        assert!(
+            speak
+                .surfaces
+                .iter()
+                .filter(|s| !s.grid_id.is_empty())
+                .count()
+                >= 1
+        );
+    }
+
+    #[test]
+    fn covering_grid_blocks_hits_on_the_page_behind() {
+        let back = BoardTarget {
+            id: "under".into(),
+            label: "under".into(),
+            rect: BoardRect {
+                x: 100.0,
+                y: 100.0,
+                w: 200.0,
+                h: 200.0,
+            },
+            interactive: true,
+            background: String::new(),
+            foreground: String::new(),
+            dwell: BoardRect {
+                x: 100.0,
+                y: 100.0,
+                w: 200.0,
+                h: 200.0,
+            },
+            scan_ms: None,
+            activation: None,
+            page_id: "back".into(),
+            effects: Vec::new(),
+            icon: String::new(),
+            bind: String::new(),
+            setting_key: String::new(),
+            clip: None,
+            suspend_exempt: false,
+            shell: false,
+        };
+        let front = BoardSurface {
+            page_id: "front".into(),
+            grid_id: "board".into(),
+            rect: BoardRect {
+                x: 50.0,
+                y: 50.0,
+                w: 400.0,
+                h: 400.0,
+            },
+            background: "#ff000000".into(),
+            border_color: String::new(),
+            radius: None,
+            thickness: None,
+            shell: false,
+            clip: None,
+            occludes: true,
+        };
+        let targets = [back];
+        let surfaces = [front];
+        assert!(hit_board(&targets, 150.0, 150.0).is_some());
+        assert!(hit_board_scene(&surfaces, &targets, 150.0, 150.0).is_none());
+        assert!(hit_gaze_scene(&surfaces, &targets, 150.0, 150.0).is_none());
+        assert!(hit_board_scene(&surfaces, &targets, 10.0, 10.0).is_none());
+    }
+
+    #[test]
+    fn scrolled_cells_carry_the_slot_clip() {
+        let page = load_layout("main_settings_dwell.xml");
+        let layout = layout_scene(&page, screen(), &page.show_layers, &|_| false, false);
+        let clipped: Vec<_> = layout
+            .targets
+            .iter()
+            .filter(|target| target.clip.is_some())
+            .collect();
+        assert!(
+            !clipped.is_empty(),
+            "settings dwell scroller should slice at least one cell"
+        );
+        for target in clipped {
+            let clip = target.clip.unwrap();
+            assert!(target.rect.y + 1e-6 >= clip.y);
+            assert!(target.rect.y + target.rect.h <= clip.y + clip.h + 1e-6);
+        }
+        let board = layout
+            .surfaces
+            .iter()
+            .find(|surface| surface.grid_id == "board")
+            .unwrap();
+        assert!(board.rect.h > 0.0);
     }
 }

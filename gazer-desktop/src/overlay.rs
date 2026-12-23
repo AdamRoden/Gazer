@@ -60,6 +60,38 @@ pub fn primary_points() -> (f32, f32) {
     )
 }
 
+/// Primary work area in screen-local egui points. Falls back to the full monitor.
+pub fn work_area_points() -> gazer_core::page::BoardRect {
+    let dpi = unsafe { GetDpiForSystem() };
+    let screen_w = unsafe { GetSystemMetrics(0) }.max(1);
+    let screen_h = unsafe { GetSystemMetrics(1) }.max(1);
+    let mut work = WinRect {
+        left: 0,
+        top: 0,
+        right: screen_w,
+        bottom: screen_h,
+    };
+    let ok = unsafe { SystemParametersInfoW(0x0030, 0, &mut work, 0) };
+    if ok == 0 || work.right <= work.left || work.bottom <= work.top {
+        work = WinRect {
+            left: 0,
+            top: 0,
+            right: screen_w,
+            bottom: screen_h,
+        };
+    }
+    let left = work.left.max(0);
+    let top = work.top.max(0);
+    let right = work.right.min(screen_w);
+    let bottom = work.bottom.min(screen_h);
+    gazer_core::page::BoardRect {
+        x: f64::from(points_from_pixels(left, dpi)),
+        y: f64::from(points_from_pixels(top, dpi)),
+        w: f64::from(points_from_pixels((right - left).max(1), dpi)),
+        h: f64::from(points_from_pixels((bottom - top).max(1), dpi)),
+    }
+}
+
 fn points_from_pixels(pixels: i32, dpi: u32) -> f32 {
     pixels as f32 * 96.0 / (dpi.max(96) as f32)
 }
@@ -174,6 +206,7 @@ struct WinRect {
 extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
     fn GetDpiForSystem() -> u32;
+    fn SystemParametersInfoW(action: u32, param: u32, out: *mut WinRect, flags: u32) -> i32;
     fn IsWindow(hwnd: *mut std::ffi::c_void) -> i32;
     fn EnumWindows(
         callback: Option<unsafe extern "system" fn(*mut std::ffi::c_void, isize) -> i32>,
