@@ -1,13 +1,16 @@
 //! Head-pose curves from `settings.json`, matching `evalHeadPoseMaps`.
 //!
-//! The Qt app still writes the file. This module only reads `headPoseEnabled`,
-//! `headPoseOrigin`, and `headPoseMaps`.
+//! Reads and writes `headPoseEnabled`, `headPoseOrigin`, `headPoseOriginSet`,
+//! and `headPoseMaps`. Unknown fields on a map stay in place when the maps
+//! are patched back into a settings object.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 const WHEEL: f64 = 120.0;
 const MAX_MOUSE_STEP: f64 = 80.0;
 const MAX_SCROLL_DELTA: f64 = 360.0;
+const MAX_MAPS: usize = 12;
+const MAX_POINTS: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -71,16 +74,74 @@ struct Point {
     output: f64,
 }
 
+/// One `headPoseMaps` row. Extra JSON keys from the file stay in `extra`.
 #[derive(Debug, Clone, PartialEq)]
-struct Map {
-    id: String,
-    enabled: bool,
-    source: Axis,
-    dest: Dest,
-    points: Vec<Point>,
-    command: String,
-    command_at: f64,
-    hysteresis: f64,
+pub struct HeadPoseMap {
+    pub id: String,
+    pub enabled: bool,
+    pub source: String,
+    pub dest: String,
+    pub points: Vec<(f64, f64)>,
+    pub command: String,
+    pub command_at: f64,
+    pub hysteresis: f64,
+    extra: Map<String, Value>,
+}
+
+impl HeadPoseMap {
+    /// Peak absolute curve output. The factory mouse map is 600.
+    #[must_use]
+    pub fn speed(&self) -> f64 {
+        self.points
+            .iter()
+            .fold(0.0_f64, |peak, (_, output)| peak.max(output.abs()))
+    }
+
+    /// Scale every output so the peak matches `speed`.
+    pub fn set_speed(&mut self, speed: f64) {
+        let speed = speed.clamp(0.0, 10_000.0);
+        let peak = self.speed();
+        if peak < 1e-9 {
+            if let Some(last) = self.points.last_mut() {
+                last.1 = speed;
+            }
+            if let Some(first) = self.points.first_mut() {
+                first.1 = -speed;
+            }
+            return;
+        }
+        let scale = speed / peak;
+        for (_, output) in &mut self.points {
+            *output *= scale;
+        }
+    }
+
+    /// Largest `|input|` among points whose output is ~0. Factory maps use 5.
+    #[must_use]
+    pub fn deadzone(&self) -> f64 {
+        self.points
+            .iter()
+            .filter(|(_, output)| output.abs() < 1e-9)
+            .fold(0.0_f64, |zone, (input, _)| zone.max(input.abs()))
+    }
+
+    /// Move the zero-output handles to `±deadzone`, keeping each handle's sign.
+    pub fn set_deadzone(&mut self, deadzone: f64) {
+        let deadzone = deadzone.clamp(0.0, 180.0);
+        let mut moved = false;
+        for (input, output) in &mut self.points {
+            if output.abs() < 1e-9 {
+                *input = if *input < 0.0 { -deadzone } else { deadzone };
+                moved = true;
+            }
+        }
+        if !moved && self.points.len() >= 4 {
+            self.points[1].0 = -deadzone;
+            self.points[2].0 = deadzone;
+        }
+        self.points
+            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    }
 }
 
 /// Maps loaded from one settings object. Missing keys leave head pose off.
@@ -89,7 +150,7 @@ pub struct HeadConfig {
     pub enabled: bool,
     pub origin: Pose,
     pub origin_set: bool,
-    maps: Vec<Map>,
+    pub maps: Vec<HeadPoseMap>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,15 +183,21 @@ impl HeadConfig {
         let Some(object) = value.as_object() else {
             return Self::default();
         };
-        let mut config = Self {
-            enabled: object
-                .get("headPoseEnabled")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            ..Self::default()
-        };
+        Self::from_object(object)
+    }
+
+    pub fn from_object(object: &Map<String, Value>) -> Self {
+        Self::default().apply_object(object)
+    }
+
+    /// Overlay head-pose keys onto `self`. Missing keys keep the current values.
+    #[must_use]
+    pub fn apply_object(mut self, object: &Map<String, Value>) -> Self {
+        if let Some(Value::Bool(enabled)) = object.get("headPoseEnabled") {
+            self.enabled = *enabled;
+        }
         if let Some(origin) = object.get("headPoseOrigin").and_then(Value::as_object) {
-            config.origin = Pose {
+            self.origin = Pose {
                 yaw: number(origin.get("yaw")),
                 pitch: number(origin.get("pitch")),
                 roll: number(origin.get("roll")),
@@ -142,18 +209,73 @@ impl HeadConfig {
                 roll_valid: true,
                 position_valid: true,
             };
-            config.origin_set = true;
+            self.origin_set = true;
         }
-        let Some(list) = object.get("headPoseMaps").and_then(Value::as_array) else {
-            return config;
+        if let Some(Value::Bool(origin_set)) = object.get("headPoseOriginSet") {
+            self.origin_set = *origin_set;
+        }
+        if let Some(list) = object.get("headPoseMaps").and_then(Value::as_array) {
+            self.maps.clear();
+            for value in list.iter().take(MAX_MAPS) {
+                let Some(map) = parse_map(value) else {
+                    continue;
+                };
+                self.maps.push(map);
+            }
+        }
+        self
+    }
+
+    /// Snapshot every axis as the Recenter origin.
+    pub fn recenter(&mut self, pose: &Pose) {
+        self.origin = Pose {
+            yaw: pose.yaw,
+            pitch: pose.pitch,
+            roll: pose.roll,
+            x: pose.x,
+            y: pose.y,
+            z: pose.z,
+            yaw_valid: true,
+            pitch_valid: true,
+            roll_valid: true,
+            position_valid: true,
         };
-        for value in list.iter().take(12) {
-            let Some(map) = parse_map(value) else {
-                continue;
-            };
-            config.maps.push(map);
+        self.origin_set = true;
+    }
+
+    pub fn clear_origin(&mut self) {
+        self.origin = Pose::default();
+        self.origin_set = false;
+    }
+
+    /// Write the head-pose keys into `object`, keeping unknown map fields.
+    pub fn write_into(&self, object: &mut Map<String, Value>) {
+        object.insert("headPoseEnabled".to_owned(), Value::Bool(self.enabled));
+        object.insert("headPoseOriginSet".to_owned(), Value::Bool(self.origin_set));
+        if self.origin_set {
+            let mut origin = Map::new();
+            origin.insert("yaw".to_owned(), json_number(self.origin.yaw));
+            origin.insert("pitch".to_owned(), json_number(self.origin.pitch));
+            origin.insert("roll".to_owned(), json_number(self.origin.roll));
+            origin.insert("x".to_owned(), json_number(self.origin.x));
+            origin.insert("y".to_owned(), json_number(self.origin.y));
+            origin.insert("z".to_owned(), json_number(self.origin.z));
+            object.insert("headPoseOrigin".to_owned(), Value::Object(origin));
+        } else {
+            object.remove("headPoseOrigin");
         }
-        config
+        let existing = object
+            .get("headPoseMaps")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let maps = self
+            .maps
+            .iter()
+            .take(MAX_MAPS)
+            .map(|map| write_map(map, &existing))
+            .collect();
+        object.insert("headPoseMaps".to_owned(), Value::Array(maps));
     }
 }
 
@@ -200,9 +322,14 @@ pub fn eval_maps(
         if !map.enabled || map.id.is_empty() {
             continue;
         }
-        let raw = relative(pose, &config.origin, config.origin_set, map.source);
-        let mapped = curve(&map.points, raw);
-        if map.dest == Dest::Command {
+        let Some(dest) = dest_from(&map.dest) else {
+            continue;
+        };
+        let source = axis_from(&map.source).unwrap_or(Axis::Yaw);
+        let raw = relative(pose, &config.origin, config.origin_set, source);
+        let points = point_list(&map.points);
+        let mapped = curve(&points, raw);
+        if dest == Dest::Command {
             let beyond = if map.command_at >= 0.0 {
                 raw >= map.command_at
             } else {
@@ -224,17 +351,17 @@ pub fn eval_maps(
             set_armed(state, &map.id, armed);
             continue;
         }
-        match map.dest {
+        match dest {
             Dest::MouseX => mouse_vx += mapped,
             Dest::MouseY => mouse_vy += mapped,
             Dest::ScrollV => scroll_v += mapped,
             Dest::ScrollH => scroll_h += mapped,
             Dest::GazeX => out.gaze_x += mapped,
             Dest::GazeY => out.gaze_y += mapped,
-            Dest::JoyLx => out.axes.push(("lx", joy_unit(&map.points, mapped))),
-            Dest::JoyLy => out.axes.push(("ly", joy_unit(&map.points, mapped))),
-            Dest::JoyRx => out.axes.push(("rx", joy_unit(&map.points, mapped))),
-            Dest::JoyRy => out.axes.push(("ry", joy_unit(&map.points, mapped))),
+            Dest::JoyLx => out.axes.push(("lx", joy_unit(&points, mapped))),
+            Dest::JoyLy => out.axes.push(("ly", joy_unit(&points, mapped))),
+            Dest::JoyRx => out.axes.push(("rx", joy_unit(&points, mapped))),
+            Dest::JoyRy => out.axes.push(("ry", joy_unit(&points, mapped))),
             Dest::Command => {}
         }
     }
@@ -253,6 +380,16 @@ pub fn eval_maps(
         MAX_SCROLL_DELTA,
     );
     out
+}
+
+fn point_list(points: &[(f64, f64)]) -> Vec<Point> {
+    points
+        .iter()
+        .map(|(input, output)| Point {
+            input: *input,
+            output: *output,
+        })
+        .collect()
 }
 
 fn joy_unit(points: &[Point], mapped: f64) -> f64 {
@@ -342,7 +479,7 @@ fn set_armed(state: &mut HeadState, id: &str, on: bool) {
     }
 }
 
-fn parse_map(value: &Value) -> Option<Map> {
+fn parse_map(value: &Value) -> Option<HeadPoseMap> {
     let object = value.as_object()?;
     let id = object
         .get("id")
@@ -353,9 +490,24 @@ fn parse_map(value: &Value) -> Option<Map> {
     if id.is_empty() {
         return None;
     }
-    let dest = dest_from(object.get("dest").and_then(Value::as_str).unwrap_or(""))?;
-    let source =
-        axis_from(object.get("source").and_then(Value::as_str).unwrap_or("")).unwrap_or(Axis::Yaw);
+    dest_from(object.get("dest").and_then(Value::as_str).unwrap_or(""))?;
+    let source = object
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or("yaw")
+        .trim()
+        .to_string();
+    let source = if axis_from(&source).is_some() {
+        source
+    } else {
+        "yaw".to_string()
+    };
+    let dest = object
+        .get("dest")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let mut points = Vec::new();
     if let Some(list) = object.get("points").and_then(Value::as_array) {
         for point in list {
@@ -365,19 +517,18 @@ fn parse_map(value: &Value) -> Option<Map> {
             if pair.len() < 2 {
                 continue;
             }
-            points.push(Point {
-                input: number(Some(&pair[0])).clamp(-1000.0, 1000.0),
-                output: number(Some(&pair[1])).clamp(-10000.0, 10000.0),
-            });
+            points.push((
+                number(Some(&pair[0])).clamp(-1000.0, 1000.0),
+                number(Some(&pair[1])).clamp(-10000.0, 10000.0),
+            ));
         }
     }
-    points.sort_by(|a, b| {
-        a.input
-            .partial_cmp(&b.input)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    points.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     if points.len() < 2 {
         points = default_points();
+    }
+    if points.len() > MAX_POINTS {
+        points.truncate(MAX_POINTS);
     }
     let mut command_at = object
         .get("commandAt")
@@ -387,7 +538,20 @@ fn parse_map(value: &Value) -> Option<Map> {
     if command_at.abs() < 0.5 {
         command_at = 15.0;
     }
-    Some(Map {
+    let mut extra = object.clone();
+    for key in [
+        "id",
+        "enabled",
+        "source",
+        "dest",
+        "points",
+        "command",
+        "commandAt",
+        "hysteresis",
+    ] {
+        extra.remove(key);
+    }
+    Some(HeadPoseMap {
         id,
         enabled: object
             .get("enabled")
@@ -408,28 +572,48 @@ fn parse_map(value: &Value) -> Option<Map> {
             .map(number_value)
             .unwrap_or(2.0)
             .clamp(0.1, 45.0),
+        extra,
     })
 }
 
-fn default_points() -> Vec<Point> {
-    vec![
-        Point {
-            input: -25.0,
-            output: -600.0,
-        },
-        Point {
-            input: -5.0,
-            output: 0.0,
-        },
-        Point {
-            input: 5.0,
-            output: 0.0,
-        },
-        Point {
-            input: 25.0,
-            output: 600.0,
-        },
-    ]
+fn write_map(map: &HeadPoseMap, existing: &[Value]) -> Value {
+    let mut object = existing
+        .iter()
+        .find(|value| {
+            value
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| id.trim() == map.id)
+        })
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_else(|| map.extra.clone());
+    for (key, value) in &map.extra {
+        object.entry(key.clone()).or_insert_with(|| value.clone());
+    }
+    object.insert("id".to_owned(), Value::String(map.id.clone()));
+    object.insert("enabled".to_owned(), Value::Bool(map.enabled));
+    object.insert("source".to_owned(), Value::String(map.source.clone()));
+    object.insert("dest".to_owned(), Value::String(map.dest.clone()));
+    object.insert("command".to_owned(), Value::String(map.command.clone()));
+    object.insert("commandAt".to_owned(), json_number(map.command_at));
+    object.insert("hysteresis".to_owned(), json_number(map.hysteresis));
+    object.insert(
+        "points".to_owned(),
+        Value::Array(
+            map.points
+                .iter()
+                .map(|(input, output)| {
+                    Value::Array(vec![json_number(*input), json_number(*output)])
+                })
+                .collect(),
+        ),
+    );
+    Value::Object(object)
+}
+
+fn default_points() -> Vec<(f64, f64)> {
+    vec![(-25.0, -600.0), (-5.0, 0.0), (5.0, 0.0), (25.0, 600.0)]
 }
 
 fn axis_from(text: &str) -> Option<Axis> {
@@ -467,6 +651,12 @@ fn number(value: Option<&Value>) -> f64 {
 
 fn number_value(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
+}
+
+fn json_number(value: f64) -> Value {
+    serde_json::Number::from_f64(value)
+        .map(Value::Number)
+        .unwrap_or(Value::from(0))
 }
 
 #[cfg(test)]
@@ -512,5 +702,32 @@ mod tests {
             &mut state,
         );
         assert_eq!(out.mouse_dx, 0);
+    }
+
+    #[test]
+    fn a_patch_keeps_curve_points_and_unknown_map_fields() {
+        let mut config = HeadConfig::from_json(
+            r#"{"headPoseEnabled":true,"headPoseOriginSet":true,"headPoseOrigin":{"yaw":1,"pitch":2,"roll":3,"x":4,"y":5,"z":6},"headPoseMaps":[{"id":"yaw","source":"yaw","dest":"mouseX","note":"keep","points":[[-25,-600],[-5,0],[5,0],[25,600]]}]}"#,
+        );
+        config.maps[0].enabled = false;
+        config.maps[0].set_speed(300.0);
+        config.maps[0].set_deadzone(8.0);
+        let mut object = serde_json::from_str::<Value>(
+            r#"{"headPoseMaps":[{"id":"yaw","note":"keep","points":[[-25,-600],[-5,0],[5,0],[25,600]]}]}"#,
+        )
+        .unwrap()
+        .as_object()
+        .unwrap()
+        .clone();
+        config.write_into(&mut object);
+        assert_eq!(object["headPoseEnabled"], true);
+        assert_eq!(object["headPoseOrigin"]["yaw"], 1.0);
+        assert_eq!(object["headPoseMaps"][0]["note"], "keep");
+        assert_eq!(object["headPoseMaps"][0]["enabled"], false);
+        assert_eq!(object["headPoseMaps"][0]["points"][0][1], -300.0);
+        assert_eq!(object["headPoseMaps"][0]["points"][1][0], -8.0);
+        let again = HeadConfig::from_object(&object);
+        assert!((again.maps[0].speed() - 300.0).abs() < 1e-9);
+        assert!((again.maps[0].deadzone() - 8.0).abs() < 1e-9);
     }
 }

@@ -6,15 +6,22 @@
 #![forbid(unsafe_code)]
 
 mod button_action;
+mod desktop_settings;
 mod harper_rules;
 pub mod head_pose;
 pub mod mapping;
 pub mod page;
 mod speak_settings;
 
-pub use head_pose::{eval_curve, eval_maps, HeadConfig, HeadOutput, HeadState, Pose};
+pub use head_pose::{eval_curve, eval_maps, HeadConfig, HeadOutput, HeadPoseMap, HeadState, Pose};
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};
+
+pub use desktop_settings::{
+    apply_desktop_settings, default_dwell_sequence, default_rapid_dwell_sequence,
+    desktop_settings_from_json, patch_core_settings, patch_desktop_settings, read_settings_file,
+    save_core_settings_file, write_settings_file, DesktopSettings, SETTINGS_SCHEMA_VERSION,
+};
 
 pub use speak_settings::{
     apply_speak_settings, patch_speak_settings, speak_settings_from_json, SpeakSettings,

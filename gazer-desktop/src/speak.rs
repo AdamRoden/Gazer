@@ -1,7 +1,7 @@
 //! Phrase box, chips, lints, and the Speak settings form.
 
 use eframe::egui;
-use gazer_core::SpeakSettings;
+use gazer_core::{DesktopSettings, SpeakSettings};
 use gazer_harper::LintConfig;
 
 use crate::harper::HarperHost;
@@ -16,13 +16,16 @@ pub struct SpeakPane {
     pending_char_cursor: Option<usize>,
     harper: HarperHost,
     settings: SpeakSettings,
+    desktop: DesktopSettings,
     /// Dialect and dictionary for the worker. Category switches are filtered here.
     lint_config: LintConfig,
     settings_status: String,
     speak_draft: settings::SpeakDraft,
+    desktop_draft: settings::DesktopDraft,
     speak_notice: String,
     remembered: String,
     speech: crate::tts::SpeechConfig,
+    head_action: settings::HeadFormAction,
 }
 
 impl SpeakPane {
@@ -45,13 +48,30 @@ impl SpeakPane {
             pending_char_cursor: None,
             harper: HarperHost::spawn(),
             speak_draft: settings::SpeakDraft::from_settings(&load.settings),
+            desktop_draft: settings::DesktopDraft::from_settings(&load.desktop),
             settings: load.settings,
+            desktop: load.desktop,
             lint_config,
             speak_notice: String::new(),
             remembered: String::new(),
             settings_status,
             speech,
+            head_action: settings::HeadFormAction::None,
         }
+    }
+
+    pub fn desktop(&self) -> &DesktopSettings {
+        &self.desktop
+    }
+
+    pub fn take_head_action(&mut self) -> settings::HeadFormAction {
+        let action = self.head_action;
+        self.head_action = settings::HeadFormAction::None;
+        action
+    }
+
+    pub fn set_head(&mut self, head: gazer_core::HeadConfig) {
+        self.desktop.head = head;
     }
 
     pub fn phrase_mut(&mut self) -> &mut crate::actions::Phrase {
@@ -168,14 +188,30 @@ impl SpeakPane {
                 crate::harper::lint_job_config(&self.settings.dialect, &self.settings.dictionary);
             gazer_predict::allow_words(&self.settings.dictionary);
         }
-        if settings::speech_form(ui, &mut self.speech) {
+        if settings::speech_form(
+            ui,
+            &mut self.speech,
+            &mut self.desktop,
+            &mut self.desktop_draft,
+        ) {
             crate::tts::configure(self.speech.clone());
         }
-        if ui.button("Save speak keys").clicked() {
+        settings::gaze_form(ui, &mut self.desktop, &mut self.desktop_draft);
+        let head_action = settings::head_form(ui, &mut self.desktop.head);
+        if head_action != settings::HeadFormAction::None {
+            self.head_action = head_action;
+        }
+        self.desktop = self.desktop.clone().clamped();
+        if ui.button("Save settings").clicked() {
             self.speak_notice = match settings::settings_file() {
                 Some(path) => {
-                    match settings::save_speak_settings(&path, &self.settings, &self.speech) {
-                        Ok(()) => "Saved speak keys.".to_string(),
+                    match settings::save_all_settings(
+                        &path,
+                        &self.settings,
+                        &self.speech,
+                        &self.desktop,
+                    ) {
+                        Ok(()) => "Saved settings.".to_string(),
                         Err(error) => error,
                     }
                 }

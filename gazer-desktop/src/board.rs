@@ -37,19 +37,34 @@ pub struct BoardView {
 
 impl BoardView {
     pub fn load_dock() -> Self {
+        let session = Session::load();
+        let tracker = Tracker::start();
+        tracker.set_tracker_pref(session.desktop().tracker_pref);
         Self {
             stack: PageStack::load_main(),
             status: "Dock".to_string(),
             gaze: GazeClock::default(),
-            tracker: Tracker::start(),
+            tracker,
             painted: Vec::new(),
             profile: shipped_profile(),
             icons: Icons::new(),
             pointer: Pointer::default(),
             mods: Mods::new(),
             head: Drive::load(),
-            session: Session::load(),
+            session,
         }
+    }
+
+    pub fn apply_desktop(&mut self, desktop: &gazer_core::DesktopSettings) {
+        self.session.apply_desktop(desktop);
+        self.head.apply(desktop.head.clone());
+        self.tracker.set_tracker_pref(desktop.tracker_pref);
+    }
+
+    pub fn recenter_head(&mut self) -> Option<gazer_core::HeadConfig> {
+        let pose = self.tracker.head()?;
+        self.head.recenter(pose);
+        Some(self.head.config().clone())
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, phrase: &mut Phrase) {

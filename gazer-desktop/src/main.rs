@@ -67,9 +67,12 @@ struct SpeakApp {
 
 impl SpeakApp {
     fn new() -> Self {
+        let speak = speak::SpeakPane::open();
+        let mut board = board::BoardView::load_dock();
+        board.apply_desktop(speak.desktop());
         Self {
-            speak: speak::SpeakPane::open(),
-            board: board::BoardView::load_dock(),
+            speak,
+            board,
             surface: Surface::Speak,
             editor: editor::PageEditor::open(),
             overlay: overlay::Overlay::new(),
@@ -126,6 +129,14 @@ impl eframe::App for SpeakApp {
                     Surface::Settings => self.speak.settings_ui(ui),
                 }
             });
+        if self.surface == Surface::Settings {
+            if self.speak.take_head_action() == crate::settings::HeadFormAction::Recenter {
+                if let Some(head) = self.board.recenter_head() {
+                    self.speak.set_head(head);
+                }
+            }
+            self.board.apply_desktop(self.speak.desktop());
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {

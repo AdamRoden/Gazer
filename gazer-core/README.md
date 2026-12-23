@@ -19,6 +19,7 @@ Every index (`start`, `end`, `caret`, and word positions) is a UTF-16 code-unit 
 - `harper_open_token` and `match_harper_auto_replace` use UTF-16 offsets. Auto-replace compares with Unicode casefold and keeps the longest short form.
 - `harper_lint_group` is the desktop `kRuleGroups` table. An unknown name is `Grammar`. Style is off in `HarperLintFilter::default`.
 - `speak_settings` reads and patches the Speak keys in `settings.json` (`composePredictions`, `harperEnabled`, dialect, category switches, `harperDictionary`, `harperReplacements`). Missing keys and wrong JSON types keep the current value. A patch leaves every other key in place.
+- `desktop_settings` reads and patches gaze, dwell, head-pose, and speech-extra keys with the same defaults and clamps as `AppSettings`. Save creates `settings.json` when the file is missing.
 
 ## Page documents
 
