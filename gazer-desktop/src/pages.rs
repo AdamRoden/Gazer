@@ -6,8 +6,7 @@
 use std::path::PathBuf;
 
 use gazer_core::page::{
-    load_page_file, BoardEffect, BoardScreen, BoardTarget, PageCell, PageDocument,
-    PageGrid,
+    load_page_file, BoardEffect, BoardScreen, BoardTarget, PageCell, PageDocument, PageGrid,
 };
 
 struct LivePage {
@@ -23,7 +22,11 @@ pub struct PageStack {
 
 impl PageStack {
     pub fn load_main() -> Self {
-        let mut stack = Self { root: None, open: Vec::new(), error: None };
+        let mut stack = Self {
+            root: None,
+            open: Vec::new(),
+            error: None,
+        };
         match load_filled("main") {
             Ok(doc) => {
                 let shown = doc.show_layers.clone();
@@ -42,11 +45,21 @@ impl PageStack {
         let Some(root) = &self.root else {
             return String::new();
         };
-        let layers = root.shown.iter().map(i32::to_string).collect::<Vec<_>>().join(",");
+        let layers = root
+            .shown
+            .iter()
+            .map(i32::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
         if self.open.is_empty() {
             return layers;
         }
-        let names = self.open.iter().map(|page| page.doc.id.as_str()).collect::<Vec<_>>().join(", ");
+        let names = self
+            .open
+            .iter()
+            .map(|page| page.doc.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
         format!("{layers} · {names}")
     }
 
@@ -148,12 +161,16 @@ impl PageStack {
 
     fn host(&mut self, host_id: &str, fragment: &str) -> Result<(), String> {
         {
-            let page = self.page_mut(host_id).ok_or_else(|| format!("No host page {host_id}"))?;
+            let page = self
+                .page_mut(host_id)
+                .ok_or_else(|| format!("No host page {host_id}"))?;
             let slot = find_src_slot(&mut page.doc.grids)
                 .ok_or_else(|| format!("Page '{host_id}' has no src slot"))?;
             slot.src = fragment.to_string();
         }
-        let page = self.page_mut(host_id).ok_or_else(|| format!("No host page {host_id}"))?;
+        let page = self
+            .page_mut(host_id)
+            .ok_or_else(|| format!("No host page {host_id}"))?;
         let mut stack = vec![host_id.to_string()];
         fill_grids(&mut page.doc.grids, &mut stack);
         Ok(())
@@ -250,7 +267,10 @@ mod tests {
     use super::*;
 
     fn screen() -> BoardScreen {
-        BoardScreen { width: 1920.0, height: 1080.0 }
+        BoardScreen {
+            width: 1920.0,
+            height: 1080.0,
+        }
     }
 
     #[test]
@@ -260,12 +280,15 @@ mod tests {
         let targets = stack.targets(screen(), "", &|_| false);
         assert!(targets.iter().any(|target| {
             target.page_id == "qwerty_main"
-                && target.effects.iter().any(|effect| {
-                    matches!(effect, BoardEffect::Inject(name) if name == "backspace")
-                })
+                && target.effects.iter().any(
+                    |effect| matches!(effect, BoardEffect::Inject(name) if name == "backspace"),
+                )
         }));
         stack.effect(&BoardEffect::CloseAll, "main").unwrap();
-        assert!(stack.targets(screen(), "", &|_| false).iter().all(|target| target.page_id != "qwerty_main"));
+        assert!(stack
+            .targets(screen(), "", &|_| false)
+            .iter()
+            .all(|target| target.page_id != "qwerty_main"));
     }
 
     #[test]
@@ -275,7 +298,10 @@ mod tests {
         let dwell = stack.targets(screen(), "", &|_| false);
         assert!(dwell.iter().any(|target| target.label == "Dwell"));
         stack
-            .effect(&BoardEffect::Host("main_settings_speak".into()), "main_settings_host")
+            .effect(
+                &BoardEffect::Host("main_settings_speak".into()),
+                "main_settings_host",
+            )
             .unwrap();
         let speak = stack.targets(screen(), "", &|_| false);
         assert!(speak.iter().any(|target| target.label == "Speech"));

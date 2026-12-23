@@ -5,8 +5,8 @@
 
 mod actions;
 mod assist;
-mod dll;
 mod board;
+mod dll;
 mod editor;
 mod gaze;
 mod guard;
@@ -14,12 +14,14 @@ mod harper;
 mod head;
 mod icons;
 mod inject;
+mod lexicon;
 mod overlay;
 mod pages;
 mod phrase;
 mod session;
 mod settings;
 mod speak;
+mod tts;
 mod vigem;
 
 use eframe::egui;

@@ -20,7 +20,12 @@ pub struct Phrase {
 
 impl Phrase {
     pub fn new() -> Self {
-        Self { text: String::new(), caret_utf16: 0, punct_undo: false, shift: false }
+        Self {
+            text: String::new(),
+            caret_utf16: 0,
+            punct_undo: false,
+            shift: false,
+        }
     }
 
     fn clear(&mut self) {
@@ -152,7 +157,10 @@ impl Pointer {
 
     fn nudge(&self, dx: i32, dy: i32, step: bool) -> Result<String, String> {
         let (dx, dy) = if step {
-            (dx.saturating_mul(self.move_px), dy.saturating_mul(self.move_px))
+            (
+                dx.saturating_mul(self.move_px),
+                dy.saturating_mul(self.move_px),
+            )
         } else {
             (dx, dy)
         };
@@ -230,6 +238,7 @@ pub fn apply(
     match effect {
         BoardEffect::ClearPhrase => {
             phrase.clear();
+            crate::tts::cancel();
             Ok(None)
         }
         BoardEffect::Backspace => {
@@ -248,7 +257,11 @@ pub fn apply(
         BoardEffect::Insert(text) => write(phrase, text, true),
         BoardEffect::Type(text) => write(phrase, text, false),
         BoardEffect::KeyEdge { key, down } => {
-            if *down { inject::key_down(key)? } else { inject::key_up(key)? }
+            if *down {
+                inject::key_down(key)?
+            } else {
+                inject::key_up(key)?
+            }
             Ok(Some(key.clone()))
         }
         BoardEffect::Mod(key) => mods.toggle(key),
@@ -258,9 +271,10 @@ pub fn apply(
         }
         BoardEffect::Click { button, kind } => Ok(Some(pointer.click(button, *kind)?)),
         BoardEffect::Nudge { dx, dy, step } => Ok(Some(pointer.nudge(*dx, *dy, *step)?)),
-        BoardEffect::Wheel { vertical, horizontal } => {
-            Ok(Some(pointer.wheel(*vertical, *horizontal)?))
-        }
+        BoardEffect::Wheel {
+            vertical,
+            horizontal,
+        } => Ok(Some(pointer.wheel(*vertical, *horizontal)?)),
         BoardEffect::CycleMove => Ok(Some(pointer.cycle_move())),
         BoardEffect::CycleScroll => Ok(Some(pointer.cycle_scroll())),
         _ => Err("Not a phrase or pointer effect".to_string()),
@@ -283,7 +297,11 @@ pub fn at_gaze(
     }
 }
 
-fn write(phrase: &mut Phrase, text: &TypedText, into_phrase: bool) -> Result<Option<String>, String> {
+fn write(
+    phrase: &mut Phrase,
+    text: &TypedText,
+    into_phrase: bool,
+) -> Result<Option<String>, String> {
     let shift = phrase.shift;
     phrase.shift = false;
     let text = glyph(&text.plain, &text.shifted, shift);
@@ -294,7 +312,12 @@ fn write(phrase: &mut Phrase, text: &TypedText, into_phrase: bool) -> Result<Opt
     if text.is_empty() {
         return Ok(None);
     }
-    if text.chars().count() == 1 && text.chars().next().is_some_and(|ch| ch.is_ascii_alphanumeric()) {
+    if text.chars().count() == 1
+        && text
+            .chars()
+            .next()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric())
+    {
         if shift {
             inject::key_down("Shift")?;
         }
@@ -309,31 +332,14 @@ fn write(phrase: &mut Phrase, text: &TypedText, into_phrase: bool) -> Result<Opt
 }
 
 pub fn speak(text: &str) {
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return;
-    }
-    std::thread::spawn(move || {
-        let _ = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Speak([Console]::In.ReadToEnd())",
-            ])
-            .stdin(std::process::Stdio::piped())
-            .spawn()
-            .and_then(|mut child| {
-                if let Some(stdin) = child.stdin.as_mut() {
-                    use std::io::Write;
-                    let _ = stdin.write_all(text.as_bytes());
-                }
-                child.wait()
-            });
-    });
+    crate::tts::speak(text);
 }
 
 pub fn gaze_pixels(nx: f64, ny: f64, width: i32, height: i32) -> (i32, i32) {
-    ((nx * f64::from(width)).round() as i32, (ny * f64::from(height)).round() as i32)
+    (
+        (nx * f64::from(width)).round() as i32,
+        (ny * f64::from(height)).round() as i32,
+    )
 }
 
 fn glyph(plain: &str, shifted: &str, shift: bool) -> String {
@@ -417,7 +423,10 @@ mod tests {
     }
 
     fn text(plain: &str, shifted: &str) -> TypedText {
-        TypedText { plain: plain.into(), shifted: shifted.into() }
+        TypedText {
+            plain: plain.into(),
+            shifted: shifted.into(),
+        }
     }
 
     #[test]

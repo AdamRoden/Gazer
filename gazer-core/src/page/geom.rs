@@ -82,20 +82,36 @@ pub enum BoardEffect {
     /// Type into the focused app. `shifted` wins when shift is latched.
     Type(TypedText),
     /// Hold or release one key. Used by `sendEdge`.
-    KeyEdge { key: String, down: bool },
+    KeyEdge {
+        key: String,
+        down: bool,
+    },
     /// Speak this canned text. `Speak` speaks the compose phrase.
     Say(String),
     Backspace,
     DeleteWord,
     /// Latch shift for the next `Insert` or `Type`.
     Shift,
-    Click { button: String, kind: ClickKind },
+    Click {
+        button: String,
+        kind: ClickKind,
+    },
     GazeMove,
-    GazeClick { button: String, kind: ClickKind },
+    GazeClick {
+        button: String,
+        kind: ClickKind,
+    },
     /// Relative move. `step` multiplies `dx` and `dy` by the current pixel step.
-    Nudge { dx: i32, dy: i32, step: bool },
+    Nudge {
+        dx: i32,
+        dy: i32,
+        step: bool,
+    },
     /// Unit signs. The window multiplies by the current notch count.
-    Wheel { vertical: i32, horizontal: i32 },
+    Wheel {
+        vertical: i32,
+        horizontal: i32,
+    },
     CycleMove,
     CycleScroll,
     /// Toggle one modifier key. An empty name releases every held modifier.
@@ -126,10 +142,21 @@ pub fn layout_with(
     shown: &[i32],
     props: &dyn Fn(&str) -> bool,
 ) -> Vec<BoardTarget> {
-    let place = Place { screen, shown, props };
+    let place = Place {
+        screen,
+        shown,
+        props,
+    };
     let mut paint = Paint::default();
     for grid in &page.grids {
-        walk_grid(page, grid, grid_bounds(grid, screen), &place, grid.shell, &mut paint);
+        walk_grid(
+            page,
+            grid,
+            grid_bounds(grid, screen),
+            &place,
+            grid.shell,
+            &mut paint,
+        );
     }
     for zone in &page.zones {
         if !layers_visible(&zone.layers, shown) || !prop_visible(&zone.leaf.visible_when, props) {
@@ -206,7 +233,11 @@ fn prop_visible(expr: &str, props: &dyn Fn(&str) -> bool) -> bool {
         return true;
     }
     let truth = props(key);
-    if negated { !truth } else { truth }
+    if negated {
+        !truth
+    } else {
+        truth
+    }
 }
 
 fn walk_grid(
@@ -361,7 +392,11 @@ fn move_effect(action: &PageAction) -> Option<BoardEffect> {
                     step: false,
                 }
             } else {
-                BoardEffect::Nudge { dx: sx, dy: sy, step: true }
+                BoardEffect::Nudge {
+                    dx: sx,
+                    dy: sy,
+                    step: true,
+                }
             };
             Some(nudge)
         }
@@ -435,10 +470,22 @@ fn command_effect(page_id: &str, name: &str) -> BoardEffect {
         name if name.starts_with("settings.") => BoardEffect::Setting(name.to_string()),
         "cycleMouseMoveAmount" => BoardEffect::CycleMove,
         "cycleMouseScrollAmount" => BoardEffect::CycleScroll,
-        "mouseScrollUp" => BoardEffect::Wheel { vertical: 1, horizontal: 0 },
-        "mouseScrollDown" => BoardEffect::Wheel { vertical: -1, horizontal: 0 },
-        "mouseScrollLeft" => BoardEffect::Wheel { vertical: 0, horizontal: -1 },
-        "mouseScrollRight" => BoardEffect::Wheel { vertical: 0, horizontal: 1 },
+        "mouseScrollUp" => BoardEffect::Wheel {
+            vertical: 1,
+            horizontal: 0,
+        },
+        "mouseScrollDown" => BoardEffect::Wheel {
+            vertical: -1,
+            horizontal: 0,
+        },
+        "mouseScrollLeft" => BoardEffect::Wheel {
+            vertical: 0,
+            horizontal: -1,
+        },
+        "mouseScrollRight" => BoardEffect::Wheel {
+            vertical: 0,
+            horizontal: 1,
+        },
         "mouseMoveToGaze" => BoardEffect::GazeMove,
         other => BoardEffect::Inject(other.to_string()),
     }
@@ -737,7 +784,10 @@ mod tests {
     }
 
     fn typed(plain: &str, shifted: &str) -> TypedText {
-        TypedText { plain: plain.to_string(), shifted: shifted.to_string() }
+        TypedText {
+            plain: plain.to_string(),
+            shifted: shifted.to_string(),
+        }
     }
 
     fn near(actual: f64, expected: f64) {
@@ -799,9 +849,18 @@ mod tests {
         near(more.rect.y, 940.0);
         near(more.rect.w, 133.0);
         near(more.rect.h, 130.0);
-        let settings = targets.iter().find(|target| target.label == "Settings").unwrap();
-        assert_eq!(settings.effects, vec![BoardEffect::Open("main_settings_host".into())]);
-        let close_all = targets.iter().find(|target| target.label == "Close All").unwrap();
+        let settings = targets
+            .iter()
+            .find(|target| target.label == "Settings")
+            .unwrap();
+        assert_eq!(
+            settings.effects,
+            vec![BoardEffect::Open("main_settings_host".into())]
+        );
+        let close_all = targets
+            .iter()
+            .find(|target| target.label == "Close All")
+            .unwrap();
         assert_eq!(close_all.effects, vec![BoardEffect::CloseAll]);
         assert_eq!(more.effects, vec![BoardEffect::ShowLayers(vec![4])]);
         assert_eq!(
@@ -828,7 +887,8 @@ mod tests {
     }
 
     fn layout_id(file: &str) -> (PageDocument, Vec<BoardTarget>) {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../resources/layouts/{file}"));
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../resources/layouts/{file}"));
         let page = load_page_file(&path).unwrap();
         let targets = layout_page(&page, screen(), &page.show_layers);
         (page, targets)
@@ -838,7 +898,10 @@ mod tests {
     fn speak_keys_edit_the_phrase_and_mouse_buttons_are_pointer_effects() {
         let (_, speak) = layout_id("compose.xml");
         assert_eq!(by_id(&speak, "bksp").effects, vec![BoardEffect::Backspace]);
-        assert_eq!(by_id(&speak, "bksp_word").effects, vec![BoardEffect::DeleteWord]);
+        assert_eq!(
+            by_id(&speak, "bksp_word").effects,
+            vec![BoardEffect::DeleteWord]
+        );
         assert_eq!(by_id(&speak, "shift").effects, vec![BoardEffect::Shift]);
         assert_eq!(by_id(&speak, "enter").effects, vec![BoardEffect::Speak]);
         assert_eq!(
@@ -851,21 +914,43 @@ mod tests {
         );
         let (_, mouse) = layout_id("example_mouse.xml");
         let up = mouse.iter().find(|target| target.label == "Up").unwrap();
-        assert_eq!(up.effects, vec![BoardEffect::Nudge { dx: 0, dy: -1, step: true }]);
+        assert_eq!(
+            up.effects,
+            vec![BoardEffect::Nudge {
+                dx: 0,
+                dy: -1,
+                step: true
+            }]
+        );
         let double = mouse.iter().find(|target| target.label == "L×2").unwrap();
         assert_eq!(
             double.effects,
-            vec![BoardEffect::Click { button: "left".into(), kind: ClickKind::Double }]
+            vec![BoardEffect::Click {
+                button: "left".into(),
+                kind: ClickKind::Double
+            }]
         );
-        let hold = mouse.iter().find(|target| target.label == "L Hold").unwrap();
+        let hold = mouse
+            .iter()
+            .find(|target| target.label == "L Hold")
+            .unwrap();
         assert_eq!(
             hold.effects,
-            vec![BoardEffect::Click { button: "left".into(), kind: ClickKind::Toggle }]
+            vec![BoardEffect::Click {
+                button: "left".into(),
+                kind: ClickKind::Toggle
+            }]
         );
-        let gaze = mouse.iter().find(|target| target.label == "Move+L").unwrap();
+        let gaze = mouse
+            .iter()
+            .find(|target| target.label == "Move+L")
+            .unwrap();
         assert_eq!(
             gaze.effects,
-            vec![BoardEffect::GazeClick { button: "left".into(), kind: ClickKind::Default }]
+            vec![BoardEffect::GazeClick {
+                button: "left".into(),
+                kind: ClickKind::Default
+            }]
         );
         assert_eq!(
             by_id(&mouse, "lts").effects,
@@ -873,9 +958,17 @@ mod tests {
         );
         assert!(mouse.iter().any(|target| {
             target.effects.iter().any(|effect| {
-                matches!(effect, BoardEffect::Wheel { vertical: 1, horizontal: 0 })
+                matches!(
+                    effect,
+                    BoardEffect::Wheel {
+                        vertical: 1,
+                        horizontal: 0
+                    }
+                )
             })
         }));
-        assert!(mouse.iter().any(|target| target.effects == vec![BoardEffect::CycleMove]));
+        assert!(mouse
+            .iter()
+            .any(|target| target.effects == vec![BoardEffect::CycleMove]));
     }
 }

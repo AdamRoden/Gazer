@@ -48,7 +48,10 @@ impl Drop for Pad {
 fn pad() -> Result<std::sync::MutexGuard<'static, Option<Pad>>, String> {
     use std::sync::OnceLock;
     static PAD: OnceLock<std::sync::Mutex<Option<Pad>>> = OnceLock::new();
-    Ok(PAD.get_or_init(|| std::sync::Mutex::new(None)).lock().unwrap_or_else(|err| err.into_inner()))
+    Ok(PAD
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|err| err.into_inner()))
 }
 
 pub fn tap_button(name: &str) -> Result<(), String> {
@@ -239,7 +242,10 @@ fn load_dll() -> Result<*mut std::ffi::c_void, String> {
             return Ok(module);
         }
     }
-    let name: Vec<u16> = "ViGEmClient.dll".encode_utf16().chain(std::iter::once(0)).collect();
+    let name: Vec<u16> = "ViGEmClient.dll"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let module = unsafe { LoadLibraryW(name.as_ptr()) };
     if module.is_null() {
         Err("ViGEm is not connected (ViGEmClient.dll not found)".to_string())
@@ -274,7 +280,11 @@ fn candidates() -> Vec<PathBuf> {
 
 fn load_library(path: &std::path::Path) -> *mut std::ffi::c_void {
     use std::os::windows::ffi::OsStrExt;
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let wide: Vec<u16> = path
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
     unsafe { LoadLibraryW(wide.as_ptr()) }
 }
 

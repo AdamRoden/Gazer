@@ -12,10 +12,19 @@ pub struct Icons {
 
 impl Icons {
     pub fn new() -> Self {
-        Self { files: None, cache: HashMap::new() }
+        Self {
+            files: None,
+            cache: HashMap::new(),
+        }
     }
 
-    pub fn paint(&mut self, ctx: &egui::Context, painter: &egui::Painter, name: &str, rect: egui::Rect) {
+    pub fn paint(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        name: &str,
+        rect: egui::Rect,
+    ) {
         let Some(texture) = self.texture(ctx, name) else {
             return;
         };
@@ -31,7 +40,10 @@ impl Icons {
 
     fn texture(&mut self, ctx: &egui::Context, name: &str) -> Option<&egui::TextureHandle> {
         if !self.cache.contains_key(name) {
-            let image = self.files().get(&name.to_ascii_lowercase()).and_then(|path| raster(path));
+            let image = self
+                .files()
+                .get(&name.to_ascii_lowercase())
+                .and_then(|path| raster(path));
             let handle = image.map(|image| {
                 ctx.load_texture(format!("icon-{name}"), image, egui::TextureOptions::LINEAR)
             });
@@ -53,7 +65,11 @@ fn icon_files() -> HashMap<String, PathBuf> {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()).is_none_or(|ext| !ext.eq_ignore_ascii_case("svg")) {
+        if path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_none_or(|ext| !ext.eq_ignore_ascii_case("svg"))
+        {
             continue;
         }
         if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {

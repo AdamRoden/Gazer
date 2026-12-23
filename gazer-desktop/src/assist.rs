@@ -70,8 +70,15 @@ struct BitmapInfo {
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateCompatibleDC(dc: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
-    fn CreateCompatibleBitmap(dc: *mut std::ffi::c_void, width: i32, height: i32) -> *mut std::ffi::c_void;
-    fn SelectObject(dc: *mut std::ffi::c_void, object: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn CreateCompatibleBitmap(
+        dc: *mut std::ffi::c_void,
+        width: i32,
+        height: i32,
+    ) -> *mut std::ffi::c_void;
+    fn SelectObject(
+        dc: *mut std::ffi::c_void,
+        object: *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void;
     fn BitBlt(
         dest: *mut std::ffi::c_void,
         x: i32,

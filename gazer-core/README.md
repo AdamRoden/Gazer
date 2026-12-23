@@ -49,7 +49,7 @@ cargo test
 cargo build --target wasm32-unknown-unknown --release
 ```
 
-`cargo test` runs `tests/shared_golden.rs` against `../shared-tests/text-rules.json` (40 cases), `tests/button_actions_golden.rs` against `../shared-tests/button-actions.json` (54 cases), `tests/harper_rules_golden.rs` against `../shared-tests/harper-rules.json` (145 cases), and the unit tests for non-ASCII and astral text.
+`cargo test` runs `tests/shared_golden.rs` against `../shared-tests/text-rules.json` (40 cases), `tests/button_actions_golden.rs` against `../shared-tests/button-actions.json` (54 cases), `tests/harper_rules_golden.rs` against `../shared-tests/harper-rules.json` (145 cases), `tests/shipped_assets.rs` against every shipped layout and mapping, and the unit tests for non-ASCII and astral text.
 
 ## Proper names
 

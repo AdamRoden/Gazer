@@ -69,7 +69,11 @@ impl Tracker {
     }
 
     pub fn head(&self) -> Option<gazer_core::Pose> {
-        *self.shared.head.lock().unwrap_or_else(|err| err.into_inner())
+        *self
+            .shared
+            .head
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
     }
 
     pub fn label(&self) -> String {
@@ -196,12 +200,36 @@ extern "C" fn on_head(pose: *const HeadPoseC, user: *mut c_void) {
     let roll_valid = pose.rotation_validity_xyz[2] == VALID;
     let position_valid = pose.position_validity == VALID;
     let sample = gazer_core::Pose {
-        yaw: if yaw_valid { -f64::from(pose.rotation_xyz[1]) * RAD } else { 0.0 },
-        pitch: if pitch_valid { f64::from(pose.rotation_xyz[0]) * RAD } else { 0.0 },
-        roll: if roll_valid { f64::from(pose.rotation_xyz[2]) * RAD } else { 0.0 },
-        x: if position_valid { -f64::from(pose.position_xyz[0]) * 0.1 } else { 0.0 },
-        y: if position_valid { f64::from(pose.position_xyz[1]) * 0.1 } else { 0.0 },
-        z: if position_valid { f64::from(pose.position_xyz[2]) * 0.1 } else { 0.0 },
+        yaw: if yaw_valid {
+            -f64::from(pose.rotation_xyz[1]) * RAD
+        } else {
+            0.0
+        },
+        pitch: if pitch_valid {
+            f64::from(pose.rotation_xyz[0]) * RAD
+        } else {
+            0.0
+        },
+        roll: if roll_valid {
+            f64::from(pose.rotation_xyz[2]) * RAD
+        } else {
+            0.0
+        },
+        x: if position_valid {
+            -f64::from(pose.position_xyz[0]) * 0.1
+        } else {
+            0.0
+        },
+        y: if position_valid {
+            f64::from(pose.position_xyz[1]) * 0.1
+        } else {
+            0.0
+        },
+        z: if position_valid {
+            f64::from(pose.position_xyz[2]) * 0.1
+        } else {
+            0.0
+        },
         yaw_valid,
         pitch_valid,
         roll_valid,
