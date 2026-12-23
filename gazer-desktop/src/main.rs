@@ -17,6 +17,7 @@ mod icons;
 mod inject;
 mod lexicon;
 mod overlay;
+mod overlays;
 mod pages;
 mod phrase;
 mod session;

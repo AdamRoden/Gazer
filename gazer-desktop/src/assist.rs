@@ -1,5 +1,523 @@
-//! Screen capture for the gaze magnifier.
+//! Screen capture for the gaze magnifier, plus the live assist runtime.
+//!
+//! Geometry and state machines live in `gazer_core::assist`. This module
+//! captures pixels and turns machine events into inject / session changes.
 
+use gazer_core::assist::{
+    AssistRect, AssistSample, ClickLoop, ComboEvent, ComboMouse, DwellSuspendState, GazeFollow,
+    GazeFollowProfile, GazeReticle, LeftDrag, LeftDragEvent, LeftDragPhase, LookToDest, LookToMaps,
+    LookToOutput, LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState,
+    SplashState, TrackingLossState, LTS_PIXELS_PER_NOTCH,
+};
+
+use crate::inject;
+use crate::vigem;
+
+/// Live assist tools driven each board frame.
+pub struct AssistRuntime {
+    pub maps: LookToMaps,
+    pub combo: ComboMouse,
+    pub mag: MagPick,
+    pub drag: LeftDrag,
+    pub click_loop: ClickLoop,
+    pub follow: GazeFollow,
+    pub reticle: GazeReticle,
+    pub splash: SplashState,
+    pub tracking: TrackingLossState,
+    pub suspend: DwellSuspendState,
+    pub rescue: RescueState,
+    pub combo_placing: bool,
+    pub look_placing: Option<LookToDest>,
+    pending_left_drag: bool,
+    pending_click: Option<String>,
+    pending_move: bool,
+    scroll_rem_v: f64,
+    scroll_rem_h: f64,
+    last_ms: i64,
+    splash_started: bool,
+    view_w: f64,
+    view_h: f64,
+    pix_w: f64,
+    pix_h: f64,
+}
+
+impl Default for AssistRuntime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AssistRuntime {
+    pub fn new() -> Self {
+        Self {
+            maps: LookToMaps::default(),
+            combo: ComboMouse::default(),
+            mag: MagPick::default(),
+            drag: LeftDrag::default(),
+            click_loop: ClickLoop::default(),
+            follow: GazeFollow::default(),
+            reticle: GazeReticle::default(),
+            splash: SplashState::default(),
+            tracking: TrackingLossState::default(),
+            suspend: DwellSuspendState::default(),
+            rescue: RescueState::default(),
+            combo_placing: false,
+            look_placing: None,
+            pending_left_drag: false,
+            pending_click: None,
+            pending_move: false,
+            scroll_rem_v: 0.0,
+            scroll_rem_h: 0.0,
+            last_ms: -1,
+            splash_started: false,
+            view_w: 1.0,
+            view_h: 1.0,
+            pix_w: 1.0,
+            pix_h: 1.0,
+        }
+    }
+
+    pub fn set_space(&mut self, view_w: f64, view_h: f64, pix_w: i32, pix_h: i32) {
+        self.view_w = view_w.max(1.0);
+        self.view_h = view_h.max(1.0);
+        self.pix_w = f64::from(pix_w.max(1));
+        self.pix_h = f64::from(pix_h.max(1));
+    }
+
+    pub fn view_to_px(&self, x: f64, y: f64) -> (i32, i32) {
+        (
+            (x * self.pix_w / self.view_w).round() as i32,
+            (y * self.pix_h / self.view_h).round() as i32,
+        )
+    }
+
+    pub fn px_to_view(&self, x: i32, y: i32) -> (f64, f64) {
+        (
+            f64::from(x) * self.view_w / self.pix_w,
+            f64::from(y) * self.view_h / self.pix_h,
+        )
+    }
+
+    pub fn view_len_to_px(&self, len: f64) -> i32 {
+        (len * self.pix_w / self.view_w).round().max(1.0) as i32
+    }
+
+    pub fn maybe_start_splash(&mut self, show: bool) {
+        if self.splash_started {
+            return;
+        }
+        self.splash_started = true;
+        if show {
+            self.splash.start();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_flags(
+        &mut self,
+        look_scroll: bool,
+        look_mouse: bool,
+        look_left: bool,
+        look_right: bool,
+        combo: bool,
+        follow: bool,
+        reticle: bool,
+        mag_pick: bool,
+        click_loop: bool,
+        dwell_suspend: bool,
+        profile: GazeFollowProfile,
+        mag_dwell_ms: i32,
+        move_dwell_ms: i32,
+    ) {
+        self.mag.mag_enabled = mag_pick;
+        arm_map(self, LookToDest::Scroll, look_scroll);
+        arm_map(self, LookToDest::Mouse, look_mouse);
+        arm_map(self, LookToDest::LeftStick, look_left);
+        arm_map(self, LookToDest::RightStick, look_right);
+        if self.combo.enabled() != combo {
+            self.combo.set_enabled(combo);
+            self.combo_placing = combo;
+        }
+        self.follow.set_enabled(follow || combo);
+        self.follow.set_profile(profile);
+        self.reticle.set_enabled(reticle);
+        self.reticle.set_profile(profile);
+        self.mag.dwell_ms = move_dwell_ms.max(1);
+        self.mag.mag_dwell_ms = mag_dwell_ms.max(1);
+        self.drag.set_dwell_ms(move_dwell_ms.max(1));
+        if click_loop != self.click_loop.armed() {
+            self.click_loop.set_armed(click_loop);
+        }
+        self.suspend.set_suspended(dwell_suspend);
+        self.combo.set_paused(dwell_suspend);
+    }
+
+    pub fn placing(&self) -> bool {
+        self.combo_placing
+            || self.look_placing.is_some()
+            || self.mag.armed()
+            || self.click_loop.armed()
+            || self.drag.active()
+            || self.pending_left_drag
+            || self.pending_click.is_some()
+            || self.pending_move
+    }
+
+    pub fn owns_gaze(&self) -> bool {
+        self.placing()
+            || self.splash.active()
+            || self.rescue.mode() != RescueMode::Hidden
+            || self.combo.wheel_visible()
+            || self.maps.any_pie_open()
+    }
+
+    /// Drive tools for one frame. Coordinates are viewport points.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tick(
+        &mut self,
+        now_ms: i64,
+        valid: bool,
+        x: f64,
+        y: f64,
+        pause_input: bool,
+        screen: AssistRect,
+        pointer: Option<(f64, f64)>,
+        tracker_running: bool,
+        dwell_ms: i32,
+    ) {
+        if tracker_running {
+            self.tracking.note_running(now_ms);
+        } else if self.tracking.hold() {
+            self.tracking.note_stopped();
+        }
+        self.tracking.on_gaze(now_ms, valid);
+        self.tracking.poll(now_ms);
+        if self.last_ms >= 0 {
+            self.splash.tick((now_ms - self.last_ms) as i32);
+        }
+        self.last_ms = now_ms;
+
+        let sample = AssistSample {
+            now_ms,
+            valid,
+            x,
+            y,
+            pause_input,
+        };
+
+        if self.splash.active() {
+            return;
+        }
+
+        if self.rescue.mode() != RescueMode::Hidden {
+            if self.rescue.on_aim(now_ms, valid, x, y, screen).is_some() {
+                self.rescue.set_mode(RescueMode::Hidden);
+            }
+            return;
+        }
+
+        let wants_place = self.combo_placing
+            || self.look_placing.is_some()
+            || self.click_loop.armed()
+            || self.pending_left_drag
+            || self.pending_click.is_some();
+        if wants_place && valid && !pause_input && !self.mag.armed() && !self.drag.active() {
+            self.mag
+                .arm(self.mag.mag_enabled && !self.combo_placing && self.look_placing.is_none());
+            self.mag.dwell_ms = dwell_ms.max(1);
+        }
+
+        if self.mag.armed() {
+            let pixel_screen = PixelRect::new(
+                screen.x.round() as i32,
+                screen.y.round() as i32,
+                screen.w.round() as i32,
+                screen.h.round() as i32,
+            );
+            match self.mag.on_gaze(now_ms, valid, x, y, pixel_screen) {
+                MagPickEvent::RegionReady { x: rx, y: ry } => {
+                    let _ = self.mag.begin_zoom(rx, ry, pixel_screen);
+                }
+                MagPickEvent::Placed { x: px, y: py } => {
+                    self.finish_place(px, py, screen);
+                }
+                MagPickEvent::None => {}
+            }
+        }
+
+        if self.drag.active() {
+            match self.drag.on_gaze(now_ms, valid, x, y, screen) {
+                LeftDragEvent::Released { x: ex, y: ey } => {
+                    let (px, py) = self.view_to_px(f64::from(ex), f64::from(ey));
+                    let _ = inject::move_to(px, py);
+                    let _ = inject::button("left", false);
+                }
+                LeftDragEvent::Cancelled { x: sx, y: sy } => {
+                    let (px, py) = self.view_to_px(f64::from(sx), f64::from(sy));
+                    let _ = inject::move_to(px, py);
+                    let _ = inject::button("left", false);
+                }
+                LeftDragEvent::Reaim | LeftDragEvent::Pressed | LeftDragEvent::None => {}
+            }
+        }
+
+        if self.combo.wheel_visible() {
+            match self.combo.on_gaze(now_ms, valid, x, y, pause_input, screen) {
+                ComboEvent::Place => {
+                    self.combo_placing = true;
+                }
+                ComboEvent::LeftClick => {
+                    let (ox, oy) = self.combo.origin();
+                    let (px, py) = self.view_to_px(ox, oy);
+                    let _ = inject::move_to(px, py);
+                    let _ = inject::click("left", 1);
+                }
+                ComboEvent::RightClick => {
+                    let (ox, oy) = self.combo.origin();
+                    let (px, py) = self.view_to_px(ox, oy);
+                    let _ = inject::move_to(px, py);
+                    let _ = inject::click("right", 1);
+                }
+                ComboEvent::Drag(held) => {
+                    let _ = inject::button("left", held);
+                }
+                ComboEvent::Nudge { .. } => {
+                    let (ox, oy) = self.combo.origin();
+                    let (px, py) = self.view_to_px(ox, oy);
+                    let _ = inject::move_to(px, py);
+                }
+                ComboEvent::Cancel => {
+                    self.combo_placing = false;
+                }
+                ComboEvent::None => {}
+            }
+        }
+
+        for dest in [
+            LookToDest::Scroll,
+            LookToDest::Mouse,
+            LookToDest::LeftStick,
+            LookToDest::RightStick,
+        ] {
+            if !self.maps.map(dest).enabled() {
+                continue;
+            }
+            if !self.maps.map(dest).has_origin() && self.look_placing != Some(dest) {
+                if let Some((px, py)) = pointer.or(Some((x, y))) {
+                    self.maps.map_mut(dest).set_origin(px, py);
+                }
+            }
+            let (out, action) = self.maps.map_mut(dest).on_gaze(sample, screen, pointer);
+            apply_look_output(
+                dest,
+                out,
+                &mut self.scroll_rem_v,
+                &mut self.scroll_rem_h,
+                self.pix_w / self.view_w,
+                self.pix_h / self.view_h,
+            );
+            if action == Some(LtsMenuAction::Reset) || self.maps.map(dest).replacing() {
+                self.look_placing = Some(dest);
+            }
+            if action == Some(LtsMenuAction::Quit) {
+                self.maps.map_mut(dest).set_enabled(false);
+            }
+        }
+
+        if let Some((fx, fy)) = self.follow.on_gaze(valid, x, y, pause_input) {
+            if !self.combo.wheel_visible() {
+                let (px, py) = self.view_to_px(fx, fy);
+                let _ = inject::move_to(px, py);
+            }
+        }
+        let _ = self.reticle.on_gaze(now_ms, valid, x, y);
+    }
+
+    fn finish_place(&mut self, x: i32, y: i32, screen: AssistRect) {
+        let (px, py) = self.view_to_px(f64::from(x), f64::from(y));
+        let _ = inject::move_to(px, py);
+        if self.combo_placing {
+            self.combo.show_at(f64::from(x), f64::from(y), screen);
+            self.combo_placing = false;
+            return;
+        }
+        if let Some(dest) = self.look_placing.take() {
+            self.maps
+                .map_mut(dest)
+                .place_origin(f64::from(x), f64::from(y));
+            return;
+        }
+        if self.pending_move {
+            self.pending_move = false;
+            return;
+        }
+        if let Some(button) = self.pending_click.take() {
+            let _ = inject::click(&button, 1);
+            return;
+        }
+        if self.pending_left_drag {
+            self.pending_left_drag = false;
+            let _ = inject::button("left", true);
+            self.drag.begin(x, y);
+            return;
+        }
+        if self.click_loop.armed() && self.drag.phase == LeftDragPhase::Idle {
+            let _ = inject::click("left", 1);
+            self.mag.arm(self.mag.mag_enabled);
+        }
+    }
+
+    pub fn arm_left_drag(&mut self) {
+        if self.drag.active() {
+            let _ = self.drag.cancel();
+            let _ = inject::button("left", false);
+            return;
+        }
+        self.pending_left_drag = true;
+        self.mag.arm(self.mag.mag_enabled);
+    }
+
+    pub fn arm_click_loop(&mut self) {
+        self.click_loop.toggle();
+        if self.click_loop.armed() {
+            self.mag.arm(self.mag.mag_enabled);
+        } else {
+            self.mag.cancel();
+        }
+    }
+
+    pub fn arm_gaze_click(&mut self, button: &str) {
+        self.pending_click = Some(button.to_string());
+        self.mag.arm(self.mag.mag_enabled);
+    }
+
+    pub fn arm_gaze_move(&mut self) {
+        self.pending_move = true;
+        self.mag.arm(self.mag.mag_enabled);
+    }
+
+    pub fn stop_loops(&mut self) {
+        self.click_loop.set_armed(false);
+        self.pending_click = None;
+        self.pending_move = false;
+        self.pending_left_drag = false;
+        if self.drag.active() {
+            let _ = self.drag.cancel();
+            let _ = inject::button("left", false);
+        }
+        self.mag.cancel();
+    }
+
+    pub fn apply_look_command(&mut self, name: &str) -> Option<String> {
+        let (dest, action) = parse_look_command(name)?;
+        if action == LtsMenuAction::Reset {
+            self.look_placing = Some(dest);
+        }
+        let fired = self.maps.map_mut(dest).apply_menu(action);
+        if fired == Some(LtsMenuAction::Quit) {
+            self.maps.map_mut(dest).set_enabled(false);
+        }
+        Some(name.to_string())
+    }
+
+    pub fn skip_splash(&mut self) {
+        if self.splash.active() {
+            self.splash.skip();
+        }
+    }
+
+    pub fn click_loop_armed(&self) -> bool {
+        self.click_loop.armed()
+    }
+}
+
+fn arm_map(runtime: &mut AssistRuntime, dest: LookToDest, on: bool) {
+    let enabled = runtime.maps.map(dest).enabled();
+    if enabled == on {
+        return;
+    }
+    runtime.maps.map_mut(dest).set_enabled(on);
+    if on {
+        runtime.look_placing = Some(dest);
+    } else if runtime.look_placing == Some(dest) {
+        runtime.look_placing = None;
+    }
+}
+
+fn parse_look_command(name: &str) -> Option<(LookToDest, LtsMenuAction)> {
+    let rest = name
+        .strip_prefix("lookTo.scroll.")
+        .map(|tail| (LookToDest::Scroll, tail))
+        .or_else(|| {
+            name.strip_prefix("lookTo.mouse.")
+                .map(|tail| (LookToDest::Mouse, tail))
+        })
+        .or_else(|| {
+            name.strip_prefix("lookTo.leftStick.")
+                .map(|tail| (LookToDest::LeftStick, tail))
+        })
+        .or_else(|| {
+            name.strip_prefix("lookTo.rightStick.")
+                .map(|tail| (LookToDest::RightStick, tail))
+        })
+        .or_else(|| {
+            name.strip_prefix("lts.")
+                .map(|tail| (LookToDest::Scroll, tail))
+        })?;
+    let action = match rest.1 {
+        "resume" => LtsMenuAction::Resume,
+        "quit" => LtsMenuAction::Quit,
+        "reset" => LtsMenuAction::Reset,
+        "cycleMode" => LtsMenuAction::CycleMode,
+        "speed.faster" | "faster" => LtsMenuAction::Faster,
+        "speed.slower" | "slower" => LtsMenuAction::Slower,
+        _ => return None,
+    };
+    Some((rest.0, action))
+}
+
+fn apply_look_output(
+    dest: LookToDest,
+    out: LookToOutput,
+    rem_v: &mut f64,
+    rem_h: &mut f64,
+    scale_x: f64,
+    scale_y: f64,
+) {
+    match dest {
+        LookToDest::Scroll => {
+            *rem_v += out.scroll_v_px;
+            *rem_h += out.scroll_h_px;
+            let notches_v = (*rem_v / LTS_PIXELS_PER_NOTCH).trunc() as i32;
+            let notches_h = (*rem_h / LTS_PIXELS_PER_NOTCH).trunc() as i32;
+            if notches_v != 0 {
+                *rem_v -= f64::from(notches_v) * LTS_PIXELS_PER_NOTCH;
+                let _ = inject::wheel(notches_v, false);
+            }
+            if notches_h != 0 {
+                *rem_h -= f64::from(notches_h) * LTS_PIXELS_PER_NOTCH;
+                let _ = inject::wheel(notches_h, true);
+            }
+        }
+        LookToDest::Mouse => {
+            if out.mouse_dx != 0 || out.mouse_dy != 0 {
+                let dx = (f64::from(out.mouse_dx) * scale_x).round() as i32;
+                let dy = (f64::from(out.mouse_dy) * scale_y).round() as i32;
+                let _ = inject::move_by(dx, dy);
+            }
+        }
+        LookToDest::LeftStick => {
+            let _ = vigem::set_axis("lx", out.stick_x);
+            let _ = vigem::set_axis("ly", out.stick_y);
+        }
+        LookToDest::RightStick => {
+            let _ = vigem::set_axis("rx", out.stick_x);
+            let _ = vigem::set_axis("ry", out.stick_y);
+        }
+    }
+}
+
+/// Capture a screen rectangle as RGBA8. Returns `None` when GDI fails.
 pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     if width <= 0 || height <= 0 {
         return None;
