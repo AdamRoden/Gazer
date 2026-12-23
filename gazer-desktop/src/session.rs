@@ -640,13 +640,14 @@ impl Session {
             _ => return key.to_string(),
         };
         *flag = !*flag;
-        if key == "magnifier" && *flag {
+        let on = *flag;
+        if key == "magnifier" && on {
             self.assist.reticle = false;
         }
-        if key == "gazeReticle" && *flag {
+        if key == "gazeReticle" && on {
             self.assist.magnifier = false;
         }
-        format!("{key} {}", if *flag { "on" } else { "off" })
+        format!("{key} {}", if on { "on" } else { "off" })
     }
 
     pub fn setting(&mut self, command: &str) -> Result<String, String> {
