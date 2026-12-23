@@ -12,6 +12,7 @@ use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
 use crate::actions::{self, Mods, Phrase, Pointer};
+use crate::commands::{self, CommandOut};
 use crate::gaze::{self, Tracker};
 use crate::head::Drive;
 use crate::icons::{self, Icons};
@@ -69,6 +70,9 @@ pub struct BoardView {
     speak_wait: bool,
     phase_src: HashMap<String, Vec<Vec<PageAction>>>,
     key_holds: Vec<(String, i64)>,
+    open_editor: bool,
+    last_aim: Option<(f64, f64)>,
+    lint_spans: Vec<(i32, i32)>,
 }
 
 impl BoardView {
@@ -108,7 +112,20 @@ impl BoardView {
             speak_wait: false,
             phase_src: HashMap::new(),
             key_holds: Vec::new(),
+            open_editor: false,
+            last_aim: None,
+            lint_spans: Vec::new(),
         }
+    }
+
+    pub fn take_open_editor(&mut self) -> bool {
+        let pending = self.open_editor;
+        self.open_editor = false;
+        pending
+    }
+
+    pub fn set_lint_spans(&mut self, spans: Vec<(i32, i32)>) {
+        self.lint_spans = spans;
     }
 
     pub fn load_live_page(&mut self, page: PageDocument) {
@@ -141,7 +158,143 @@ impl BoardView {
     pub fn recenter_head(&mut self) -> Option<gazer_core::HeadConfig> {
         let pose = self.tracker.head()?;
         self.head.recenter(pose);
+        let _ = self.session.persist_head(self.head.config());
         Some(self.head.config().clone())
+    }
+
+    fn refresh_compose(&mut self, phrase: &Phrase) {
+        let predictions = if self.session.settings_doc().get("composePredictions")
+            == Some(&serde_json::Value::Bool(false))
+        {
+            Vec::new()
+        } else {
+            gazer_predict::suggest(&phrase.text, phrase.caret_utf16, 5)
+        };
+        self.session.set_predictions(predictions.clone());
+        self.stack.set_compose_live(
+            phrase.caret_utf16,
+            predictions,
+            self.session.compose_topic(),
+            self.session.board_actions(),
+            self.session.history_open(),
+            self.session.spoken().to_vec(),
+        );
+        if self.session.take_editor_dirty() {
+            if let Some(page) = self.session.editor_page() {
+                self.stack.open_document(page);
+            } else {
+                let _ = self
+                    .stack
+                    .effect(&BoardEffect::CloseSelf, "settings_numpad");
+                let _ = self.stack.effect(&BoardEffect::CloseSelf, "settings_color");
+            }
+        }
+    }
+
+    fn profile_has(&self, name: &str) -> bool {
+        !self.profile.outputs_for(name).is_empty()
+    }
+
+    fn place_phrase_caret(&mut self, hit: &BoardTarget, phrase: &mut Phrase) {
+        let Some((x, _)) = self.last_aim else {
+            return;
+        };
+        let width = hit.rect.w.max(1.0);
+        let ratio = ((x - hit.rect.x) / width) as f32;
+        phrase.caret_utf16 = crate::phrase::caret_from_ratio(&phrase.text, ratio);
+        self.status = "Caret".to_string();
+    }
+
+    fn run_command(
+        &mut self,
+        name: &str,
+        page_id: &str,
+        phrase: &mut Phrase,
+        notes: &mut Vec<String>,
+    ) -> bool {
+        match commands::classify(&mut self.session, &phrase.text, phrase.caret_utf16, name) {
+            CommandOut::Note(note) => {
+                if let Some(rest) = note
+                    .strip_prefix("undo:")
+                    .or_else(|| note.strip_prefix("redo:"))
+                {
+                    if let Some((caret, text)) = rest.split_once(':') {
+                        if let Ok(caret) = caret.parse::<i32>() {
+                            phrase.text = text.to_string();
+                            phrase.caret_utf16 = caret;
+                        }
+                    }
+                }
+                notes.push(note);
+                self.head.apply(self.session.desktop().head.clone());
+                false
+            }
+            CommandOut::Quit => true,
+            CommandOut::OpenEditor => {
+                self.open_editor = true;
+                notes.push("Editor".to_string());
+                false
+            }
+            CommandOut::Speak => {
+                self.session.remember_spoken(&phrase.text);
+                actions::speak(&phrase.text);
+                notes.push("Speaking".to_string());
+                false
+            }
+            CommandOut::ClearPhrase => {
+                phrase.text.clear();
+                phrase.caret_utf16 = 0;
+                crate::tts::cancel();
+                false
+            }
+            CommandOut::Backspace => {
+                phrase.backspace();
+                false
+            }
+            CommandOut::DeleteWord => {
+                phrase.delete_word();
+                false
+            }
+            CommandOut::Insert(text) => {
+                phrase.insert(&text);
+                false
+            }
+            CommandOut::ReplacePhrase { text, caret } => {
+                phrase.text = text;
+                phrase.caret_utf16 = caret;
+                phrase.punct_undo = false;
+                false
+            }
+            CommandOut::Rescue => {
+                self.loops.stop_all();
+                let _ = self.mods.release_all();
+                self.session.set_dwell_suspend(false);
+                let _ = self.stack.effect(&BoardEffect::CloseAll, "");
+                notes.push("Rescue".to_string());
+                false
+            }
+            CommandOut::RecenterHead => {
+                if self.recenter_head().is_some() {
+                    notes.push("Recentered".to_string());
+                } else {
+                    notes.push("No head pose".to_string());
+                }
+                false
+            }
+            CommandOut::Scroll(delta) => {
+                let _ = self.stack.effect(&BoardEffect::Scroll(delta), page_id);
+                notes.push("Scroll".to_string());
+                false
+            }
+            CommandOut::Inject => {
+                match inject::run(&self.profile, name) {
+                    Ok(Some(summary)) => notes.push(summary),
+                    Ok(None) => notes.push(name.to_string()),
+                    Err(error) => notes.push(error),
+                }
+                false
+            }
+        }
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, phrase: &mut Phrase) {
@@ -155,6 +308,7 @@ impl BoardView {
             return;
         }
         let phrase_text = phrase.text.clone();
+        self.refresh_compose(phrase);
         self.session.set_frame(
             phrase.shift || self.mods.down("shift"),
             self.mods.locked("shift"),
@@ -218,12 +372,14 @@ impl BoardView {
         self.head.tick(&self.tracker, &self.profile, now);
         crate::guard::beat();
         let sample = gaze_sample(&self.tracker, &response, viewport, self.head.gaze_offset());
+        self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
         let hit_index = sample.and_then(|(x, y, valid)| {
             if !valid {
                 return None;
             }
             let geometric = hit_gaze_scene(&layout.surfaces, &layout.targets, x, y)?;
-            if !live_target(geometric, self.session.dwell_suspended()) {
+            if !live_target(geometric, self.session.dwell_suspended()) && !phrase_display(geometric)
+            {
                 return None;
             }
             Some(bias_character(
@@ -329,6 +485,22 @@ impl BoardView {
             &mut self.icons,
             &mut self.painted,
         );
+        paint_compose_chrome(
+            &painter,
+            viewport.min,
+            &layout,
+            phrase,
+            &self.lint_spans,
+            &theme,
+        );
+        paint_head_widgets(
+            &painter,
+            viewport.min,
+            &layout,
+            &self.session,
+            self.tracker.head(),
+            &theme,
+        );
         let status = paint_status(
             &painter,
             response.rect.left_top(),
@@ -350,7 +522,7 @@ impl BoardView {
             let Some(hit) = hit_board_scene(&layout.surfaces, &layout.targets, x, y) else {
                 return;
             };
-            if !live_target(hit, self.session.dwell_suspended()) {
+            if !live_target(hit, self.session.dwell_suspended()) && !phrase_display(hit) {
                 return;
             }
             if self.activate_target(hit, phrase) {
@@ -364,6 +536,10 @@ impl BoardView {
     }
 
     fn activate_target(&mut self, hit: &BoardTarget, phrase: &mut Phrase) -> bool {
+        if phrase_display(hit) {
+            self.place_phrase_caret(hit, phrase);
+            return false;
+        }
         if self.pointer_arm.drag_phase() == DragPhase::Pressed {
             if let Some((x, y)) = self.aim_pixels() {
                 let events = self.pointer_arm.release_at(x, y);
@@ -661,6 +837,7 @@ impl BoardView {
         for effect in effects {
             let ran = match effect {
                 BoardEffect::Speak => {
+                    self.session.remember_spoken(&phrase.text);
                     actions::speak(&phrase.text);
                     notes.push("Speaking".to_string());
                     continue;
@@ -670,6 +847,22 @@ impl BoardView {
                     continue;
                 }
                 BoardEffect::Inject(name) => {
+                    if hit.page_id == "compose" {
+                        if let Some(caret) =
+                            crate::phrase::move_phrase_caret(&phrase.text, phrase.caret_utf16, name)
+                        {
+                            phrase.caret_utf16 = caret;
+                            notes.push(name.clone());
+                            continue;
+                        }
+                    }
+                    if commands::builtin(name) || (commands::known(name) && !self.profile_has(name))
+                    {
+                        if self.run_command(name, &hit.page_id, phrase, &mut notes) {
+                            quit = true;
+                        }
+                        continue;
+                    }
                     match inject::run(&self.profile, name) {
                         Ok(Some(summary)) => notes.push(summary),
                         Ok(None) => notes.push(name.clone()),
@@ -727,9 +920,8 @@ impl BoardView {
                     actions::apply(phrase, &mut self.pointer, &mut self.mods, effect)
                 }
                 BoardEffect::Setting(command) => {
-                    match self.session.setting(command) {
-                        Ok(note) => notes.push(note),
-                        Err(error) => notes.push(error),
+                    if self.run_command(command, &hit.page_id, phrase, &mut notes) {
+                        quit = true;
                     }
                     continue;
                 }
@@ -1261,6 +1453,10 @@ fn live_target(target: &BoardTarget, dwell_suspended: bool) -> bool {
     target.interactive && (!dwell_suspended || target.suspend_exempt)
 }
 
+fn phrase_display(target: &BoardTarget) -> bool {
+    target.page_id == "compose" && target.id == "phrase"
+}
+
 #[allow(clippy::too_many_arguments)]
 fn paint_layout(
     ctx: &egui::Context,
@@ -1334,7 +1530,17 @@ fn paint_page_layer(
             continue;
         }
         painted.push(chip_rect(origin, target));
-        let label = if target.setting_key.is_empty() {
+        let mut live = target.clone();
+        let role = target.role.trim().to_ascii_lowercase();
+        if role == "swatch" || role == "swatchrect" {
+            let color = session.swatch_color(&target.setting_key, &target.bind);
+            if !color.is_empty() {
+                live.background = color;
+            }
+        }
+        let label = if role == "slider" && !target.setting_key.is_empty() {
+            ((session.slider_ratio(&target.setting_key) * 100.0).round() as i32).to_string()
+        } else if target.setting_key.is_empty() {
             target.label.clone()
         } else {
             session.label(&target.setting_key)
@@ -1345,7 +1551,7 @@ fn paint_page_layer(
             ctx,
             painter,
             origin,
-            target,
+            &live,
             1.0,
             progress,
             look.hover_on && on_hover,
@@ -2573,6 +2779,154 @@ fn paint_arc(
         points.push(center + egui::vec2(angle.cos(), angle.sin()) * radius);
     }
     painter.add(egui::Shape::line(points, stroke));
+}
+
+fn paint_compose_chrome(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    layout: &BoardLayout,
+    phrase: &Phrase,
+    lints: &[(i32, i32)],
+    theme: &Theme,
+) {
+    let Some(target) = layout.targets.iter().find(|target| phrase_display(target)) else {
+        return;
+    };
+    let rect = chip_rect(origin, target);
+    let len = gazer_core::utf16_len(&phrase.text).max(1) as f32;
+    let caret_t = (phrase.caret_utf16.max(0) as f32 / len).clamp(0.0, 1.0);
+    let x = rect.left() + 8.0 + (rect.width() - 16.0) * caret_t;
+    painter.line_segment(
+        [
+            egui::pos2(x, rect.top() + 6.0),
+            egui::pos2(x, rect.bottom() - 6.0),
+        ],
+        egui::Stroke::new(2.0, color32(theme.accent)),
+    );
+    for (start, end) in lints {
+        let a = (*start as f32 / len).clamp(0.0, 1.0);
+        let b = (*end as f32 / len).clamp(0.0, 1.0);
+        let left = rect.left() + 8.0 + (rect.width() - 16.0) * a;
+        let right = rect.left() + 8.0 + (rect.width() - 16.0) * b;
+        painter.line_segment(
+            [
+                egui::pos2(left, rect.bottom() - 5.0),
+                egui::pos2(right.max(left + 4.0), rect.bottom() - 5.0),
+            ],
+            egui::Stroke::new(1.5, egui::Color32::from_rgb(220, 80, 80)),
+        );
+    }
+}
+
+fn paint_head_widgets(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    layout: &BoardLayout,
+    session: &Session,
+    pose: Option<gazer_core::Pose>,
+    theme: &Theme,
+) {
+    for target in &layout.targets {
+        let role = target.role.trim().to_ascii_lowercase();
+        let rect = chip_rect(origin, target);
+        if role == "headpreview" {
+            paint_head_preview(painter, rect, pose, theme);
+        } else if role == "curvefield" {
+            paint_curve_field(painter, rect, session, pose, theme);
+        }
+    }
+}
+
+fn paint_head_preview(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    pose: Option<gazer_core::Pose>,
+    theme: &Theme,
+) {
+    painter.rect_filled(rect, 12.0, color32(theme.bg_main));
+    let pose = pose.unwrap_or_default();
+    let cx = rect.center().x + (pose.yaw as f32).clamp(-30.0, 30.0) * 1.4;
+    let cy = rect.center().y - (pose.pitch as f32).clamp(-30.0, 30.0) * 1.4;
+    painter.circle_filled(egui::pos2(cx, cy), 36.0, color32(theme.accent));
+    let roll = (pose.roll as f32).to_radians();
+    let eye = egui::vec2(roll.cos(), roll.sin()) * 14.0;
+    painter.circle_filled(egui::pos2(cx, cy) - eye, 4.0, color32(theme.bg_main));
+    painter.circle_filled(egui::pos2(cx, cy) + eye, 4.0, color32(theme.bg_main));
+    painter.text(
+        rect.left_top() + egui::vec2(8.0, 8.0),
+        egui::Align2::LEFT_TOP,
+        format!(
+            "yaw {:.0}  pitch {:.0}  roll {:.0}",
+            pose.yaw, pose.pitch, pose.roll
+        ),
+        egui::FontId::proportional(13.0),
+        color32(theme.text),
+    );
+}
+
+fn paint_curve_field(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    session: &Session,
+    pose: Option<gazer_core::Pose>,
+    theme: &Theme,
+) {
+    painter.rect_filled(rect, 8.0, color32(theme.bg_main));
+    let maps = &session.desktop().head.maps;
+    let points = maps
+        .first()
+        .map(|map| map.points.clone())
+        .unwrap_or_else(|| vec![(-30.0, -600.0), (-5.0, 0.0), (5.0, 0.0), (30.0, 600.0)]);
+    let caption = gazer_core::curve_caption(&points);
+    let points = gazer_core::parse_curve_caption(&caption);
+    if points.len() < 2 {
+        return;
+    }
+    let (mut in_min, mut in_max) = (points[0].0, points[0].0);
+    let (mut out_min, mut out_max) = (points[0].1, points[0].1);
+    for (input, output) in &points {
+        in_min = in_min.min(*input);
+        in_max = in_max.max(*input);
+        out_min = out_min.min(*output);
+        out_max = out_max.max(*output);
+    }
+    if (in_max - in_min).abs() < 1e-6 {
+        in_min -= 1.0;
+        in_max += 1.0;
+    }
+    if (out_max - out_min).abs() < 1e-6 {
+        out_min -= 1.0;
+        out_max += 1.0;
+    }
+    let plot = rect.shrink(10.0);
+    let to_plot = |input: f64, output: f64| {
+        let u = ((input - in_min) / (in_max - in_min)) as f32;
+        let v = ((output - out_min) / (out_max - out_min)) as f32;
+        egui::pos2(
+            plot.left() + u * plot.width(),
+            plot.bottom() - v * plot.height(),
+        )
+    };
+    let mut line = Vec::new();
+    for (input, output) in &points {
+        line.push(to_plot(*input, *output));
+    }
+    painter.add(egui::Shape::line(
+        line,
+        egui::Stroke::new(2.0, color32(theme.accent)),
+    ));
+    for (input, output) in &points {
+        painter.circle_filled(to_plot(*input, *output), 4.0, color32(theme.text));
+    }
+    if let Some(pose) = pose {
+        let live = pose.yaw;
+        let out = gazer_core::eval_curve(&points, live);
+        painter.circle_stroke(
+            to_plot(live, out),
+            7.0,
+            egui::Stroke::new(2.0, color32(theme.accent)),
+        );
+    }
 }
 
 #[cfg(test)]

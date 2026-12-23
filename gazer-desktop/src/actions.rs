@@ -28,13 +28,13 @@ impl Phrase {
         }
     }
 
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.text.clear();
         self.caret_utf16 = 0;
         self.punct_undo = false;
     }
 
-    fn backspace(&mut self) {
+    pub(crate) fn backspace(&mut self) {
         let state = self.snapshot();
         if let Some(next) = apply_live_key(&state, LiveKey::Backspace, &[]) {
             self.adopt(next);
@@ -50,14 +50,14 @@ impl Phrase {
         self.punct_undo = false;
     }
 
-    fn delete_word(&mut self) {
+    pub(crate) fn delete_word(&mut self) {
         let edit = gazer_core::delete_word_before(&self.text, self.caret_utf16);
         self.text = edit.text;
         self.caret_utf16 = edit.caret;
         self.punct_undo = false;
     }
 
-    fn insert(&mut self, text: &str) {
+    pub(crate) fn insert(&mut self, text: &str) {
         let mut chars = text.chars();
         if let (Some(ch), None) = (chars.next(), chars.next()) {
             let state = self.snapshot();
@@ -65,13 +65,21 @@ impl Phrase {
                 self.adopt(next);
                 return;
             }
-            self.text.push(ch);
-            self.caret_utf16 += 1;
+            let (next, caret) = crate::phrase::replace_utf16(
+                &self.text,
+                self.caret_utf16,
+                self.caret_utf16,
+                &ch.to_string(),
+            );
+            self.text = next;
+            self.caret_utf16 = caret;
             self.punct_undo = false;
             return;
         }
-        self.text.push_str(text);
-        self.caret_utf16 = end_caret(&self.text);
+        let (next, caret) =
+            crate::phrase::replace_utf16(&self.text, self.caret_utf16, self.caret_utf16, text);
+        self.text = next;
+        self.caret_utf16 = caret;
         self.punct_undo = false;
     }
 
@@ -447,10 +455,6 @@ fn held_index(button: &str) -> Result<usize, String> {
         "middle" => Ok(2),
         other => Err(format!("Unknown mouse button: {other}")),
     }
-}
-
-fn end_caret(text: &str) -> i32 {
-    i32::try_from(text.encode_utf16().count()).unwrap_or(i32::MAX)
 }
 
 #[cfg(test)]

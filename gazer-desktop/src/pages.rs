@@ -5,9 +5,10 @@
 
 use std::path::PathBuf;
 
+use gazer_core::compose_board::{stamp_compose, ComposeLive};
 use gazer_core::page::{
-    layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, NavHistory, PageCell,
-    PageDocument, PageGrid,
+    layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, NavHistory, PageDocument,
+    PageGrid,
 };
 
 #[derive(Clone)]
@@ -46,6 +47,12 @@ pub struct PageStack {
     open: Vec<LivePage>,
     error: Option<String>,
     crumbs: NavHistory<PageSnap>,
+    compose_caret: i32,
+    compose_predictions: Vec<String>,
+    compose_topic: String,
+    compose_actions: bool,
+    compose_history: bool,
+    compose_history_lines: Vec<String>,
 }
 
 impl PageStack {
@@ -68,6 +75,12 @@ impl PageStack {
             open: Vec::new(),
             error: None,
             crumbs: NavHistory::default(),
+            compose_caret: 0,
+            compose_predictions: Vec::new(),
+            compose_topic: "starter-everyday".to_string(),
+            compose_actions: false,
+            compose_history: false,
+            compose_history_lines: Vec::new(),
         };
         match load_filled("main") {
             Ok(doc) => {
@@ -278,12 +291,50 @@ impl PageStack {
         }
     }
 
-    fn stamp_phrase(&mut self, phrase: &str) {
-        let Some(page) = self.page_mut("compose") else {
-            return;
+    pub fn set_compose_live(
+        &mut self,
+        caret: i32,
+        predictions: Vec<String>,
+        topic: &str,
+        board_actions: bool,
+        history: bool,
+        history_lines: Vec<String>,
+    ) {
+        self.compose_caret = caret;
+        self.compose_predictions = predictions;
+        if !topic.is_empty() {
+            self.compose_topic = topic.to_string();
+        }
+        self.compose_actions = board_actions;
+        self.compose_history = history;
+        self.compose_history_lines = history_lines;
+    }
+
+    pub fn open_document(&mut self, mut doc: PageDocument) {
+        fill_document(&mut doc);
+        let shown = if doc.show_layers.is_empty() {
+            vec![1]
+        } else {
+            doc.show_layers.clone()
         };
-        if let Some(cell) = find_cell(&mut page.doc.grids, "phrase") {
-            cell.leaf.label = phrase.to_string();
+        if let Some(index) = self.open.iter().position(|page| page.doc.id == doc.id) {
+            self.open.remove(index);
+        }
+        self.open.push(LivePage { doc, shown });
+    }
+
+    fn stamp_phrase(&mut self, phrase: &str) {
+        let live = ComposeLive {
+            phrase,
+            caret_utf16: self.compose_caret,
+            predictions: &self.compose_predictions,
+            topic_id: &self.compose_topic,
+            board_actions: self.compose_actions,
+            history_open: self.compose_history,
+            history: &self.compose_history_lines,
+        };
+        if let Some(page) = self.page_mut("compose") {
+            stamp_compose(&mut page.doc, &live);
         }
     }
 
@@ -420,18 +471,6 @@ fn shift_scroll(grids: &mut [PageGrid], delta: i32) {
         }
         shift_scroll(&mut grid.sub_grids, delta);
     }
-}
-
-fn find_cell<'a>(grids: &'a mut [PageGrid], id: &str) -> Option<&'a mut PageCell> {
-    for grid in grids {
-        if let Some(cell) = grid.cells.iter_mut().find(|cell| cell.leaf.id == id) {
-            return Some(cell);
-        }
-        if let Some(cell) = find_cell(&mut grid.sub_grids, id) {
-            return Some(cell);
-        }
-    }
-    None
 }
 
 fn layers_visible(item: &[i32], shown: &[i32]) -> bool {

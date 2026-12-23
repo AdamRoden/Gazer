@@ -206,6 +206,23 @@ fn word_char(unit: u16) -> bool {
         || char::from_u32(u32::from(unit)).is_some_and(|ch| ch.is_alphabetic() || ch.is_numeric())
 }
 
+/// Move the caret with a Speak arrow / Home / End key.
+pub fn move_phrase_caret(text: &str, caret_utf16: i32, command: &str) -> Option<i32> {
+    let dir = match command {
+        "arrowLeft" => gazer_core::CaretMove::Left,
+        "arrowRight" => gazer_core::CaretMove::Right,
+        "home" => gazer_core::CaretMove::Home,
+        "end" => gazer_core::CaretMove::End,
+        _ => return None,
+    };
+    Some(gazer_core::move_caret(text, caret_utf16, dir))
+}
+
+/// Place the caret from a 0–1 gaze position on the phrase display.
+pub fn caret_from_ratio(text: &str, ratio: f32) -> i32 {
+    gazer_core::caret_at_ratio(text, ratio)
+}
+
 /// Scalar index at a UTF-16 offset. A mid-character offset snaps to the next scalar.
 pub fn char_index_at_utf16(text: &str, utf16: i32) -> usize {
     let target = usize::try_from(utf16.max(0)).unwrap_or(0);
@@ -222,8 +239,9 @@ pub fn char_index_at_utf16(text: &str, utf16: i32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_chip, apply_live_key, char_index_at_utf16, live_key, open_span, punct_mark_holds,
-        replace_utf16, utf16_index_at_char, LiveKey, PhraseState,
+        apply_chip, apply_live_key, caret_from_ratio, char_index_at_utf16, live_key,
+        move_phrase_caret, open_span, punct_mark_holds, replace_utf16, utf16_index_at_char,
+        LiveKey, PhraseState,
     };
 
     fn at_end(text: &str) -> PhraseState {
@@ -344,5 +362,15 @@ mod tests {
         let lower = live_key(&undone, LiveKey::Backspace).expect("capital undo");
         assert_eq!(lower.text, "hello");
         assert_eq!(lower.caret_utf16, 5);
+    }
+
+    #[test]
+    fn compose_caret_keys_and_gaze_ratio() {
+        assert_eq!(move_phrase_caret("abcd", 2, "arrowLeft"), Some(1));
+        assert_eq!(move_phrase_caret("abcd", 2, "arrowRight"), Some(3));
+        assert_eq!(move_phrase_caret("abcd", 2, "home"), Some(0));
+        assert_eq!(move_phrase_caret("abcd", 2, "end"), Some(4));
+        assert_eq!(caret_from_ratio("abcd", 0.5), 2);
+        assert_eq!(move_phrase_caret("abcd", 2, "tab"), None);
     }
 }

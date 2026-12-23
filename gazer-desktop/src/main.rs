@@ -6,6 +6,7 @@
 mod actions;
 mod assist;
 mod board;
+mod commands;
 mod dll;
 mod editor;
 mod gaze;
@@ -138,6 +139,9 @@ impl eframe::App for SpeakApp {
             self.board.load_live_page(page);
             self.surface = Surface::Speak;
         }
+        if self.board.take_open_editor() {
+            self.surface = Surface::Editor;
+        }
         if self.surface == Surface::Settings {
             if self.speak.take_head_action() == crate::settings::HeadFormAction::Recenter {
                 if let Some(head) = self.board.recenter_head() {
@@ -149,6 +153,9 @@ impl eframe::App for SpeakApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
+                let now = ui.input(|input| input.time);
+                let spans = self.speak.lint_spans(now);
+                self.board.set_lint_spans(spans);
                 let phrase = self.speak.phrase_mut();
                 self.board.ui(ui, phrase);
             });

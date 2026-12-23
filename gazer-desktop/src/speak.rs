@@ -78,6 +78,15 @@ impl SpeakPane {
         &mut self.phrase
     }
 
+    pub fn lint_spans(&mut self, now: f64) -> Vec<(i32, i32)> {
+        self.harper.poll();
+        self.sync_harper(now);
+        self.shown_lints()
+            .into_iter()
+            .map(|lint| (lint.start_utf16 as i32, lint.end_utf16 as i32))
+            .collect()
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui) {
         ui.heading("Speak");
         ui.label("Scratch surface. The Qt app is still the one that ships.");

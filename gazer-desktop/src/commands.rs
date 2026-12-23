@@ -1,0 +1,350 @@
+//! Builtin command dispatch for the egui board.
+//!
+//! Recognition lives in `gazer_core::commands`. This module runs the live
+//! side effects: settings, theme, compose, dwell, volume, and the editor.
+
+use gazer_core::page::{ActionType, PageAction, PageCell, PageDocument, PageGrid};
+use gazer_core::{is_builtin, recognizes};
+
+use crate::phrase::apply_chip;
+use crate::session::Session;
+
+/// True when the shipped catalog or a live prefix knows `name`.
+pub fn known(name: &str) -> bool {
+    recognizes(name)
+}
+
+/// True when mapping inject should not swallow `name`.
+pub fn builtin(name: &str) -> bool {
+    is_builtin(name)
+}
+
+/// Outcome the board applies after a command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandOut {
+    Note(String),
+    Quit,
+    OpenEditor,
+    Speak,
+    ClearPhrase,
+    Backspace,
+    DeleteWord,
+    Insert(String),
+    ReplacePhrase { text: String, caret: i32 },
+    Rescue,
+    RecenterHead,
+    Scroll(i32),
+    Inject,
+}
+
+/// Classify a command that is not already a `BoardEffect`.
+pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str) -> CommandOut {
+    let name = name.trim();
+    if !recognizes(name) {
+        return CommandOut::Inject;
+    }
+    match name {
+        "quitApp" => CommandOut::Quit,
+        "openPageEditor" => CommandOut::OpenEditor,
+        "rescue.reset" => CommandOut::Rescue,
+        "compose.speak" | "speech.preview" => CommandOut::Speak,
+        "compose.clear" => CommandOut::ClearPhrase,
+        "compose.backspace" => CommandOut::Backspace,
+        "compose.deleteWord" => CommandOut::DeleteWord,
+        "compose.undo" | "compose.redo" => CommandOut::Note(session.compose_history(name)),
+        "suspendDwell" => {
+            session.set_dwell_suspend(true);
+            CommandOut::Note("Dwell suspended".to_string())
+        }
+        "resumeDwell" => {
+            session.set_dwell_suspend(false);
+            CommandOut::Note("Dwell resumed".to_string())
+        }
+        "toggleDwell" | "toggleDwellSuspend" => {
+            let on = !session.dwell_suspended();
+            session.set_dwell_suspend(on);
+            CommandOut::Note(if on {
+                "Dwell suspended".to_string()
+            } else {
+                "Dwell resumed".to_string()
+            })
+        }
+        "volume.dec" | "compose.volume.dec" => CommandOut::Note(nudge_volume(-1)),
+        "volume.inc" | "compose.volume.inc" => CommandOut::Note(nudge_volume(1)),
+        "volume.mute" => CommandOut::Note(mute_volume()),
+        "volume.set" => CommandOut::Note("Volume".to_string()),
+        "headPose.recenter" => CommandOut::RecenterHead,
+        "settings.scroll.up" => CommandOut::Scroll(-96),
+        "settings.scroll.down" => CommandOut::Scroll(96),
+        other if other.starts_with("compose.acceptPrediction.") => {
+            let index = other
+                .trim_start_matches("compose.acceptPrediction.")
+                .parse::<usize>()
+                .unwrap_or(0);
+            if let Some(word) = session.prediction(index) {
+                let (text, next) = apply_chip(phrase_text, caret, &word);
+                session.remember_phrase(phrase_text);
+                CommandOut::ReplacePhrase { text, caret: next }
+            } else {
+                CommandOut::Note("No prediction".to_string())
+            }
+        }
+        other
+            if other.starts_with("soundboard.play.") || other.starts_with("soundboard.insert.") =>
+        {
+            let id = other.rsplit('.').next().unwrap_or("");
+            if let Some(text) = gazer_core::starter_phrase(session.compose_topic(), id) {
+                if other.starts_with("soundboard.insert.") {
+                    CommandOut::Insert(text.to_string())
+                } else {
+                    crate::tts::speak(text);
+                    CommandOut::Note(text.to_string())
+                }
+            } else {
+                CommandOut::Note(other.to_string())
+            }
+        }
+        other if other.starts_with("soundboard.topic.") => {
+            let id = other.trim_start_matches("soundboard.topic.");
+            session.set_compose_topic(id);
+            CommandOut::Note(id.to_string())
+        }
+        "soundboard.newTopic" | "soundboard.loadStarters" => {
+            session.set_compose_topic("starter-everyday");
+            CommandOut::Note("Everyday".to_string())
+        }
+        "compose.toggleBoardActions" => {
+            session.toggle_board_actions();
+            CommandOut::Note("Actions".to_string())
+        }
+        "compose.openHistory" => {
+            session.set_history_open(true);
+            CommandOut::Note("History".to_string())
+        }
+        "compose.openVoices" | "compose.openStyles" | "compose.openTags" | "compose.pin" => {
+            CommandOut::Note(name.to_string())
+        }
+        other if other.starts_with("history.speak.") => {
+            let index = other
+                .trim_start_matches("history.speak.")
+                .parse::<usize>()
+                .unwrap_or(0);
+            if let Some(text) = session.spoken_line(index) {
+                crate::tts::speak(&text);
+                CommandOut::Note(text)
+            } else {
+                CommandOut::Note("No history".to_string())
+            }
+        }
+        "compose.open" => CommandOut::Note("Speak".to_string()),
+        other => match session.setting(other) {
+            Ok(note) => {
+                if session.take_recenter() {
+                    CommandOut::RecenterHead
+                } else if session.take_open_editor() {
+                    CommandOut::OpenEditor
+                } else if let Some(delta) = session.take_scroll() {
+                    CommandOut::Scroll(delta)
+                } else {
+                    CommandOut::Note(note)
+                }
+            }
+            Err(error) => CommandOut::Note(error),
+        },
+    }
+}
+
+/// Build a live numpad page for `settings.edit.<key>`.
+pub fn numpad_page(key: &str, buffer: &str) -> PageDocument {
+    let mut doc = PageDocument::default();
+    doc.id = "settings_numpad".to_string();
+    doc.name = format!("Edit {key}");
+    doc.show_layers = vec![1];
+    let mut grid = PageGrid::default();
+    grid.id = "board".to_string();
+    grid.rows = 5;
+    grid.columns = 4;
+    grid.desktop_mode = true;
+    let keys = [
+        ("n_clear", "Clear", "settings.numpad.clear", 0, 0),
+        ("n_value", buffer, "", 0, 1),
+        ("n_back", "⌫", "settings.numpad.backspace", 0, 3),
+        ("n_7", "7", "settings.numpad.digit.7", 1, 0),
+        ("n_8", "8", "settings.numpad.digit.8", 1, 1),
+        ("n_9", "9", "settings.numpad.digit.9", 1, 2),
+        ("n_minus", "−", "settings.numpad.minus", 1, 3),
+        ("n_4", "4", "settings.numpad.digit.4", 2, 0),
+        ("n_5", "5", "settings.numpad.digit.5", 2, 1),
+        ("n_6", "6", "settings.numpad.digit.6", 2, 2),
+        ("n_reset", "Reset", "settings.numpad.reset", 2, 3),
+        ("n_1", "1", "settings.numpad.digit.1", 3, 0),
+        ("n_2", "2", "settings.numpad.digit.2", 3, 1),
+        ("n_3", "3", "settings.numpad.digit.3", 3, 2),
+        ("n_cancel", "Cancel", "settings.numpad.cancel", 3, 3),
+        ("n_0", "0", "settings.numpad.digit.0", 4, 0),
+        ("n_dot", ".", "settings.numpad.period", 4, 1),
+        ("n_save", "Save", "settings.numpad.save", 4, 2),
+    ];
+    for (id, label, command, row, col) in keys {
+        grid.cells.push(command_cell(id, label, command, row, col));
+    }
+    if let Some(value) = grid.cells.iter_mut().find(|cell| cell.leaf.id == "n_value") {
+        value.leaf.role = "value".to_string();
+        value.col_span = 2;
+        value.leaf.actions.clear();
+    }
+    doc.grids.push(grid);
+    doc
+}
+
+/// Build a live color page for `settings.edit.color.<key>`.
+pub fn color_page(key: &str, hex: &str) -> PageDocument {
+    let mut doc = PageDocument::default();
+    doc.id = "settings_color".to_string();
+    doc.name = format!("Color {key}");
+    doc.show_layers = vec![1];
+    let mut grid = PageGrid::default();
+    grid.id = "board".to_string();
+    grid.rows = 4;
+    grid.columns = 4;
+    grid.desktop_mode = true;
+    let swatches = [
+        ("#1E97F3", 0, 0),
+        ("#0B57D0", 0, 1),
+        ("#81C995", 0, 2),
+        ("#FDD663", 0, 3),
+        ("#F28B82", 1, 0),
+        ("#FFFFFF", 1, 1),
+        ("#202124", 1, 2),
+        ("#99FF473D", 1, 3),
+    ];
+    for (index, (color, row, col)) in swatches.iter().enumerate() {
+        let mut cell = command_cell(
+            &format!("sw_{index}"),
+            "",
+            &format!("settings.color.palette.{index}"),
+            *row,
+            *col,
+        );
+        cell.leaf.role = "swatch".to_string();
+        cell.leaf.caption = (*color).to_string();
+        cell.leaf.style.background = (*color).to_string();
+        grid.cells.push(cell);
+    }
+    grid.cells
+        .push(command_cell("hex", hex, "settings.color.editHex", 2, 0));
+    grid.cells
+        .push(command_cell("save", "Save", "settings.color.save", 3, 1));
+    grid.cells.push(command_cell(
+        "cancel",
+        "Cancel",
+        "settings.color.cancel",
+        3,
+        2,
+    ));
+    doc.grids.push(grid);
+    doc
+}
+
+fn command_cell(id: &str, label: &str, command: &str, row: i32, col: i32) -> PageCell {
+    let mut cell = PageCell::default();
+    cell.leaf.id = id.to_string();
+    cell.leaf.label = label.to_string();
+    if !command.is_empty() {
+        cell.leaf.actions.push(PageAction {
+            ty: ActionType::Command,
+            command: command.to_string(),
+            ..PageAction::default()
+        });
+    }
+    cell.row = row;
+    cell.col = col;
+    cell
+}
+
+fn nudge_volume(dir: i32) -> String {
+    send_volume_key(if dir < 0 { 0xAE } else { 0xAF });
+    if dir < 0 {
+        "Volume down".to_string()
+    } else {
+        "Volume up".to_string()
+    }
+}
+
+fn mute_volume() -> String {
+    send_volume_key(0xAD);
+    "Volume mute".to_string()
+}
+
+#[cfg(windows)]
+fn send_volume_key(vk: u8) {
+    const KEYEVENTF_KEYUP: u32 = 0x0002;
+    unsafe {
+        keybd_event(vk, 0, 0, 0);
+        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
+    }
+}
+
+#[cfg(windows)]
+#[link(name = "user32")]
+extern "system" {
+    fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
+}
+
+#[cfg(not(windows))]
+fn send_volume_key(_vk: u8) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gazer_core::commands_in_xml;
+    use std::fs;
+    use std::path::PathBuf;
+
+    #[test]
+    fn every_layout_command_is_recognized() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/layouts");
+        let mut missing = Vec::new();
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("xml") {
+                continue;
+            }
+            let xml = fs::read_to_string(&path).unwrap();
+            for name in commands_in_xml(&xml) {
+                if !known(&name) {
+                    missing.push(name);
+                }
+            }
+        }
+        assert!(missing.is_empty(), "unknown: {missing:?}");
+    }
+
+    #[test]
+    fn classify_covers_dwell_theme_and_compose() {
+        let mut session = Session::blank();
+        assert_eq!(
+            classify(&mut session, "", 0, "suspendDwell"),
+            CommandOut::Note("Dwell suspended".to_string())
+        );
+        assert!(session.dwell_suspended());
+        let theme = classify(&mut session, "", 0, "theme.light");
+        assert!(matches!(theme, CommandOut::Note(_)));
+        assert_eq!(
+            gazer_core::setting_prop(session.settings_doc(), "theme.light"),
+            Some(true)
+        );
+        session.set_predictions(vec!["hello".to_string()]);
+        match classify(&mut session, "he", 2, "compose.acceptPrediction.0") {
+            CommandOut::ReplacePhrase { text, .. } => assert!(text.contains("hello")),
+            other => panic!("{other:?}"),
+        }
+        session.remember_spoken("Hello there");
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.openHistory"),
+            CommandOut::Note("History".to_string())
+        );
+        assert!(session.history_open());
+        assert_eq!(session.spoken_line(0).as_deref(), Some("Hello there"));
+    }
+}
