@@ -721,9 +721,7 @@ mod windows_tts {
             "Add-Type -AssemblyName System.Speech; [Console]::InputEncoding = [Text.UTF8Encoding]::new(); $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {rate}; $s.Volume = {volume};"
         );
         if !voice.is_empty() {
-            script.push_str(&format!(
-                " try {{ $s.SelectVoice('{voice}') }} catch {{}};"
-            ));
+            script.push_str(&format!(" try {{ $s.SelectVoice('{voice}') }} catch {{}};"));
         }
         script.push_str(" $s.Speak([Console]::In.ReadToEnd())");
         let spawned = std::process::Command::new("powershell")
