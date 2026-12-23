@@ -16,6 +16,7 @@ const CONNECTION_FAILED: i32 = 5;
 const TIMED_OUT: i32 = 6;
 const FIELD_INTERACTIVE: i32 = 1;
 const VALID: i32 = 1;
+#[cfg(windows)]
 const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
 
 #[repr(C)]
@@ -302,14 +303,14 @@ impl Session {
         let fns = match load_fns(module) {
             Some(fns) => fns,
             None => {
-                unsafe { FreeLibrary(module) };
+                unsafe { free_library(module) };
                 return None;
             }
         };
         let mut api = std::ptr::null_mut();
         let created = unsafe { (fns.api_create)(&mut api, std::ptr::null(), std::ptr::null()) };
         if created != NO_ERROR || api.is_null() {
-            unsafe { FreeLibrary(module) };
+            unsafe { free_library(module) };
             return None;
         }
         let mut urls: Vec<String> = Vec::new();
@@ -318,7 +319,7 @@ impl Session {
         let Some(url) = urls.first() else {
             let _ = listed;
             unsafe { (fns.api_destroy)(api) };
-            unsafe { FreeLibrary(module) };
+            unsafe { free_library(module) };
             set_label(shared, "Pointer");
             return None;
         };
@@ -326,7 +327,7 @@ impl Session {
             Ok(url) => url,
             Err(_) => {
                 unsafe { (fns.api_destroy)(api) };
-                unsafe { FreeLibrary(module) };
+                unsafe { free_library(module) };
                 return None;
             }
         };
@@ -335,7 +336,7 @@ impl Session {
             unsafe { (fns.device_create)(api, url.as_ptr(), FIELD_INTERACTIVE, &mut device) };
         if opened != NO_ERROR || device.is_null() {
             unsafe { (fns.api_destroy)(api) };
-            unsafe { FreeLibrary(module) };
+            unsafe { free_library(module) };
             set_label(shared, "Pointer");
             return None;
         }
@@ -368,7 +369,7 @@ impl Drop for Session {
                 (self.fns.api_destroy)(self.api);
             }
             if !self.module.is_null() {
-                FreeLibrary(self.module);
+                free_library(self.module);
             }
         }
     }
@@ -424,6 +425,11 @@ fn find_dll() -> Option<PathBuf> {
 }
 
 fn load_library(path: &std::path::Path) -> Option<*mut c_void> {
+    load_library_impl(path)
+}
+
+#[cfg(windows)]
+fn load_library_impl(path: &std::path::Path) -> Option<*mut c_void> {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = path
         .as_os_str()
@@ -444,14 +450,30 @@ fn load_library(path: &std::path::Path) -> Option<*mut c_void> {
     }
 }
 
+#[cfg(not(windows))]
+fn load_library_impl(_path: &std::path::Path) -> Option<*mut c_void> {
+    None
+}
+
+#[cfg(not(windows))]
+unsafe fn free_library(_module: *mut c_void) -> i32 {
+    1
+}
+
 fn set_label(shared: &Shared, label: &str) {
     *shared.label.lock().unwrap_or_else(|err| err.into_inner()) = label.to_string();
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn LoadLibraryExW(name: *const u16, file: *mut c_void, flags: u32) -> *mut c_void;
     fn FreeLibrary(module: *mut c_void) -> i32;
+}
+
+#[cfg(windows)]
+unsafe fn free_library(module: *mut c_void) -> i32 {
+    FreeLibrary(module)
 }
 
 #[cfg(test)]

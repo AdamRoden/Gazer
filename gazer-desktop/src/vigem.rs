@@ -40,7 +40,7 @@ impl Drop for Pad {
             (self.target_free)(self.target);
             (self.disconnect)(self.client);
             (self.free)(self.client);
-            FreeLibrary(self.module);
+            free_library(self.module);
         }
     }
 }
@@ -169,19 +169,19 @@ struct Api {
 fn connect() -> Result<Pad, String> {
     let module = load_dll()?;
     let Some(api) = load_api(module) else {
-        unsafe { FreeLibrary(module) };
+        unsafe { free_library(module) };
         return Err("ViGEm symbol is missing".to_string());
     };
     let client = unsafe { (api.alloc)() };
     if client.is_null() {
-        unsafe { FreeLibrary(module) };
+        unsafe { free_library(module) };
         return Err("ViGEm alloc failed".to_string());
     }
     let connected = unsafe { (api.connect)(client) };
     if connected != OK {
         unsafe {
             (api.free)(client);
-            FreeLibrary(module);
+            free_library(module);
         }
         return Err(format!("ViGEm is not connected ({connected:#x})"));
     }
@@ -193,7 +193,7 @@ fn connect() -> Result<Pad, String> {
             }
             (api.disconnect)(client);
             (api.free)(client);
-            FreeLibrary(module);
+            free_library(module);
         }
         return Err("ViGEm is not connected".to_string());
     }
@@ -246,7 +246,7 @@ fn load_dll() -> Result<*mut std::ffi::c_void, String> {
         .encode_utf16()
         .chain(std::iter::once(0))
         .collect();
-    let module = unsafe { LoadLibraryW(name.as_ptr()) };
+    let module = unsafe { load_library_w(name.as_ptr()) };
     if module.is_null() {
         Err("ViGEm is not connected (ViGEmClient.dll not found)".to_string())
     } else {
@@ -279,17 +279,50 @@ fn candidates() -> Vec<PathBuf> {
 }
 
 fn load_library(path: &std::path::Path) -> *mut std::ffi::c_void {
+    load_library_impl(path)
+}
+
+#[cfg(windows)]
+fn load_library_impl(path: &std::path::Path) -> *mut std::ffi::c_void {
     use std::os::windows::ffi::OsStrExt;
     let wide: Vec<u16> = path
         .as_os_str()
         .encode_wide()
         .chain(std::iter::once(0))
         .collect();
-    unsafe { LoadLibraryW(wide.as_ptr()) }
+    unsafe { load_library_w(wide.as_ptr()) }
 }
 
-#[link(name = "kernel32")]
-extern "system" {
-    fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
-    fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
+#[cfg(not(windows))]
+fn load_library_impl(_path: &std::path::Path) -> *mut std::ffi::c_void {
+    std::ptr::null_mut()
+}
+
+#[cfg(windows)]
+unsafe fn load_library_w(name: *const u16) -> *mut std::ffi::c_void {
+    win_load::LoadLibraryW(name)
+}
+
+#[cfg(not(windows))]
+unsafe fn load_library_w(_name: *const u16) -> *mut std::ffi::c_void {
+    std::ptr::null_mut()
+}
+
+#[cfg(windows)]
+unsafe fn free_library(module: *mut std::ffi::c_void) -> i32 {
+    win_load::FreeLibrary(module)
+}
+
+#[cfg(not(windows))]
+unsafe fn free_library(_module: *mut std::ffi::c_void) -> i32 {
+    1
+}
+
+#[cfg(windows)]
+mod win_load {
+    #[link(name = "kernel32")]
+    extern "system" {
+        pub fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
+        pub fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
+    }
 }

@@ -708,6 +708,7 @@ pub fn load_api_key() -> String {
     }
     #[cfg(not(windows))]
     {
+        let _ = crate::paths::eleven_secret();
         String::new()
     }
 }
@@ -804,13 +805,7 @@ mod windows_tts {
     }
 
     pub fn load_api_key() -> String {
-        let Some(appdata) = std::env::var_os("APPDATA") else {
-            return String::new();
-        };
-        let path = std::path::Path::new(&appdata)
-            .join("Gazer")
-            .join("secrets")
-            .join("eleven.dpapi");
+        let path = crate::paths::eleven_secret();
         let Ok(blob) = std::fs::read(&path) else {
             return String::new();
         };

@@ -6,7 +6,7 @@ use std::ffi::{c_void, CString};
 
 pub fn symbol<T: Copy>(module: *mut c_void, name: &str) -> Option<T> {
     let c_name = CString::new(name).ok()?;
-    let ptr = unsafe { GetProcAddress(module, c_name.as_ptr()) };
+    let ptr = proc_address(module, c_name.as_ptr());
     if ptr.is_null() {
         return None;
     }
@@ -18,6 +18,17 @@ pub fn symbol<T: Copy>(module: *mut c_void, name: &str) -> Option<T> {
     }
 }
 
+#[cfg(windows)]
+fn proc_address(module: *mut c_void, name: *const i8) -> *mut c_void {
+    unsafe { GetProcAddress(module, name) }
+}
+
+#[cfg(not(windows))]
+fn proc_address(_module: *mut c_void, _name: *const i8) -> *mut c_void {
+    std::ptr::null_mut()
+}
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetProcAddress(module: *mut c_void, name: *const i8) -> *mut c_void;

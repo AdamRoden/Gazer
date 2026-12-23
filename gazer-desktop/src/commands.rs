@@ -25,6 +25,7 @@ pub enum CommandOut {
     Note(String),
     Quit,
     OpenEditor,
+    OpenSettings,
     Speak,
     ClearPhrase,
     Backspace,
@@ -72,6 +73,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
             CommandOut::AssistTool(other.to_string())
         }
         "openPageEditor" => CommandOut::OpenEditor,
+        "openSettings" => CommandOut::OpenSettings,
         "rescue.reset" => CommandOut::Rescue,
         "compose.speak" | "speech.preview" => CommandOut::Speak,
         "compose.clear" => CommandOut::ClearPhrase,
@@ -333,11 +335,10 @@ mod tests {
     use super::*;
     use gazer_core::commands_in_xml;
     use std::fs;
-    use std::path::PathBuf;
 
     #[test]
     fn every_layout_command_is_recognized() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/layouts");
+        let dir = crate::paths::layouts_dir();
         let mut missing = Vec::new();
         for entry in fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

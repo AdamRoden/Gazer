@@ -1,7 +1,8 @@
-//! Scratch Speak surface for the Qt-to-egui move.
+//! Borderless overlay that runs the active dock and board.
 //!
 //! The shipped Windows app is still Qt. This binary calls the shared crates
-//! directly, with no cxx bridge.
+//! directly, with no cxx bridge. The tools drawer stays hidden until the tray,
+//! a CLI flag, a second-instance wake, or a board action opens it.
 
 mod actions;
 mod assist;
@@ -15,25 +16,41 @@ mod harper;
 mod head;
 mod icons;
 mod inject;
+mod instance;
 mod lexicon;
 mod overlay;
 mod overlays;
 mod pages;
+mod paths;
 mod phrase;
 mod session;
 mod settings;
 mod speak;
 mod theme;
+mod tray;
 mod tts;
 mod vigem;
 
 use eframe::egui;
+
+use crate::instance::Command;
+use crate::tray::TrayEvent;
 
 fn main() -> eframe::Result {
     if std::env::args().any(|arg| arg == "--guard") {
         guard::watch();
         return Ok(());
     }
+    let startup = instance::command_from_args(std::env::args());
+    let host = match instance::claim(startup) {
+        Ok(host) => host,
+        Err(error) if instance::is_already_running(&error) => return Ok(()),
+        Err(error) => {
+            eprintln!("{error}");
+            return Ok(());
+        }
+    };
+    let _ = paths::crash_dir();
     guard::spawn();
     let (width, height) = overlay::primary_points();
     let options = eframe::NativeOptions {
@@ -43,13 +60,14 @@ fn main() -> eframe::Result {
             .with_inner_size([width, height])
             .with_decorations(false)
             .with_transparent(true)
-            .with_always_on_top(),
+            .with_always_on_top()
+            .with_taskbar(false),
         ..Default::default()
     };
     eframe::run_native(
         "Gazer",
         options,
-        Box::new(|_cc| Ok(Box::new(SpeakApp::new()))),
+        Box::new(move |_cc| Ok(Box::new(SpeakApp::new(startup, host)))),
     )
 }
 
@@ -66,20 +84,80 @@ struct SpeakApp {
     surface: Surface,
     editor: editor::PageEditor,
     overlay: overlay::Overlay,
+    tools_open: bool,
+    tray: tray::Tray,
+    host: instance::Host,
 }
 
 impl SpeakApp {
-    fn new() -> Self {
+    fn new(startup: Command, host: instance::Host) -> Self {
         let speak = speak::SpeakPane::open();
         let mut board = board::BoardView::load_dock();
         board.apply_desktop(speak.desktop());
-        Self {
+        let mut overlay = overlay::Overlay::new();
+        overlay.set_capture(capture_mode(&board));
+        let mut app = Self {
             speak,
             board,
             surface: Surface::Speak,
             editor: editor::PageEditor::open(),
-            overlay: overlay::Overlay::new(),
+            overlay,
+            tools_open: false,
+            tray: tray::Tray::start(),
+            host,
+        };
+        app.apply_command(startup);
+        app
+    }
+
+    fn apply_command(&mut self, command: Command) {
+        match command {
+            Command::Show => {}
+            Command::Tools => {
+                self.tools_open = true;
+                self.surface = Surface::Speak;
+            }
+            Command::Editor => {
+                self.tools_open = true;
+                self.surface = Surface::Editor;
+            }
+            Command::Settings => {
+                self.tools_open = true;
+                self.surface = Surface::Settings;
+            }
+            Command::ToggleSuspend => self.board.toggle_dwell_suspend(),
         }
+    }
+
+    fn apply_tray(&mut self, event: TrayEvent, ctx: &egui::Context) {
+        match event {
+            TrayEvent::ToggleSuspend => self.board.toggle_dwell_suspend(),
+            TrayEvent::ToggleTools => {
+                self.tools_open = !self.tools_open;
+                if self.tools_open {
+                    self.surface = Surface::Speak;
+                }
+            }
+            TrayEvent::OpenEditor => {
+                self.tools_open = true;
+                self.surface = Surface::Editor;
+            }
+            TrayEvent::OpenSettings => {
+                self.tools_open = true;
+                self.surface = Surface::Settings;
+            }
+            TrayEvent::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+        }
+    }
+
+    fn drain_events(&mut self, ctx: &egui::Context) {
+        while let Some(event) = self.tray.try_recv() {
+            self.apply_tray(event, ctx);
+        }
+        while let Some(command) = self.host.try_recv() {
+            self.apply_command(command);
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
 }
 
@@ -95,53 +173,65 @@ impl eframe::App for SpeakApp {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        self.drain_events(ui.ctx());
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) && self.tools_open {
+            self.tools_open = false;
         }
-        let editor = self.surface == Surface::Editor;
-        let mut tools_window = egui::Window::new("Gazer")
-            .default_pos([16.0, 16.0])
-            .default_width(if editor { 980.0 } else { 440.0 })
-            .resizable(true);
-        if editor {
-            tools_window = tools_window.min_width(860.0).min_height(560.0);
-        }
-        let tools = tools_window.show(ui.ctx(), |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .selectable_label(self.surface == Surface::Speak, "Speak")
-                    .clicked()
-                {
-                    self.surface = Surface::Speak;
-                }
-                if ui
-                    .selectable_label(self.surface == Surface::Editor, "Editor")
-                    .clicked()
-                {
-                    self.surface = Surface::Editor;
-                }
-                if ui
-                    .selectable_label(self.surface == Surface::Settings, "Settings")
-                    .clicked()
-                {
-                    self.surface = Surface::Settings;
-                }
-                if ui.button("Close").clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        let mut tools_rect = None;
+        if self.tools_open {
+            let editor = self.surface == Surface::Editor;
+            let mut tools_window = egui::Window::new("Gazer")
+                .default_pos([16.0, 16.0])
+                .default_width(if editor { 980.0 } else { 440.0 })
+                .resizable(true);
+            if editor {
+                tools_window = tools_window.min_width(860.0).min_height(560.0);
+            }
+            let tools = tools_window.show(ui.ctx(), |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(self.surface == Surface::Speak, "Speak")
+                        .clicked()
+                    {
+                        self.surface = Surface::Speak;
+                    }
+                    if ui
+                        .selectable_label(self.surface == Surface::Editor, "Editor")
+                        .clicked()
+                    {
+                        self.surface = Surface::Editor;
+                    }
+                    if ui
+                        .selectable_label(self.surface == Surface::Settings, "Settings")
+                        .clicked()
+                    {
+                        self.surface = Surface::Settings;
+                    }
+                    if ui.button("Close").clicked() {
+                        self.tools_open = false;
+                    }
+                });
+                match self.surface {
+                    Surface::Speak => self.speak.ui(ui),
+                    Surface::Editor => self.editor.ui(ui),
+                    Surface::Settings => self.speak.settings_ui(ui),
                 }
             });
-            match self.surface {
-                Surface::Speak => self.speak.ui(ui),
-                Surface::Editor => self.editor.ui(ui),
-                Surface::Settings => self.speak.settings_ui(ui),
+            if let Some(tools) = tools {
+                tools_rect = Some(tools.response.rect.expand(8.0));
             }
-        });
+        }
         if let Some(page) = self.editor.take_live_page() {
             self.board.load_live_page(page);
-            self.surface = Surface::Speak;
+            self.tools_open = false;
         }
         if self.board.take_open_editor() {
+            self.tools_open = true;
             self.surface = Surface::Editor;
+        }
+        if self.board.take_open_settings() {
+            self.tools_open = true;
+            self.surface = Surface::Settings;
         }
         if self.surface == Surface::Settings {
             if self.speak.take_head_action() == crate::settings::HeadFormAction::Recenter {
@@ -150,6 +240,7 @@ impl eframe::App for SpeakApp {
                 }
             }
             self.board.apply_desktop(self.speak.desktop());
+            self.overlay.set_capture(capture_mode(&self.board));
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -161,10 +252,14 @@ impl eframe::App for SpeakApp {
                 self.board.ui(ui, phrase);
             });
         let mut visible = Vec::new();
-        if let Some(tools) = tools {
-            visible.push(tools.response.rect.expand(8.0));
+        if let Some(rect) = tools_rect {
+            visible.push(rect);
         }
         visible.extend(self.board.painted().iter().copied());
         self.overlay.apply(&visible, ui.ctx().pixels_per_point());
     }
+}
+
+fn capture_mode(board: &board::BoardView) -> overlay::CaptureMode {
+    overlay::CaptureMode::from_setting(&board.screen_capture())
 }
