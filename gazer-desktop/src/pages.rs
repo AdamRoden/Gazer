@@ -333,7 +333,7 @@ impl PageStack {
             history_open: self.compose_history,
             history: &self.compose_history_lines,
         };
-        if let Some(page) = self.page_mut("compose") {
+        if let Some(page) = self.open.iter_mut().find(|page| page.doc.id == "compose") {
             stamp_compose(&mut page.doc, &live);
         }
     }
