@@ -110,6 +110,24 @@ impl Session {
         &self.desktop
     }
 
+    pub fn settings_doc(&self) -> &Value {
+        &self.doc
+    }
+
+    pub fn locked(&self, bind: &str) -> bool {
+        let key = bind.trim();
+        if key.is_empty() {
+            return false;
+        }
+        let lock_key =
+            if key.starts_with("mod.") && !key.ends_with(".locked") && !key.ends_with(".down") {
+                format!("{key}.locked")
+            } else {
+                key.to_string()
+            };
+        lock_key.ends_with(".locked") && self.prop(&lock_key)
+    }
+
     pub fn set_frame(&mut self, shift: bool, win: bool, left: bool, middle: bool, right: bool) {
         self.frame = Frame {
             shift,
@@ -130,8 +148,8 @@ impl Session {
             "settings.dwell.custom" => {
                 self.preset().is_none() && self.doc.get("dwellSequence").is_some()
             }
-            "mod.shift" => self.frame.shift,
-            "mod.win" => self.frame.win,
+            "mod.shift" | "mod.shift.locked" => self.frame.shift,
+            "mod.win" | "mod.win.locked" => self.frame.win,
             "mouse.leftHold" => self.frame.left,
             "mouse.middleHold" => self.frame.middle,
             "mouse.rightHold" => self.frame.right,

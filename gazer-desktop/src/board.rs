@@ -14,14 +14,15 @@ use gazer_core::mapping::{load_mapping_file, MappingProfile};
 use crate::actions::{self, Mods, Phrase, Pointer};
 use crate::gaze::{self, Tracker};
 use crate::head::Drive;
-use crate::icons::Icons;
+use crate::icons::{self, Icons};
 use crate::inject;
 use crate::pages::PageStack;
 use crate::session::Session;
+use crate::theme::{contrast_on, mix, Rgba, Theme};
 
 use gazer_core::page::{
-    hit_board_scene, hit_gaze_scene, layout_scene, BoardLayout, BoardRect, BoardScreen,
-    BoardSurface, BoardTarget, PageDocument,
+    hit_board_scene, hit_gaze_scene, layout_scene, resolved_corners, resolved_edges, BoardLayout,
+    BoardRect, BoardScreen, BoardSurface, BoardTarget, PageDocument,
 };
 
 pub struct BoardView {
@@ -146,14 +147,16 @@ impl BoardView {
         }
         let gaze_id = self.gaze.id.clone();
         self.painted.clear();
+        let theme = Theme::from_settings(self.session.settings_doc());
         paint_layout(
-            ui,
+            ui.ctx(),
             &painter,
             viewport.min,
             &layout,
             &gaze_id,
             tick,
             &self.session,
+            &theme,
             &mut self.icons,
             &mut self.painted,
         );
@@ -480,22 +483,25 @@ fn live_target(target: &BoardTarget, dwell_suspended: bool) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn paint_layout(
-    ui: &egui::Ui,
+    ctx: &egui::Context,
     painter: &egui::Painter,
     origin: egui::Pos2,
     layout: &BoardLayout,
     gaze_id: &str,
     tick: GazeTick,
     session: &Session,
+    theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
 ) {
     for page_id in page_paint_order(layout) {
         paint_page_layer(
-            ui, painter, origin, layout, &page_id, false, gaze_id, tick, session, icons, painted,
+            ctx, painter, origin, layout, &page_id, false, gaze_id, tick, session, theme, icons,
+            painted,
         );
         paint_page_layer(
-            ui, painter, origin, layout, &page_id, true, gaze_id, tick, session, icons, painted,
+            ctx, painter, origin, layout, &page_id, true, gaze_id, tick, session, theme, icons,
+            painted,
         );
     }
 }
@@ -518,7 +524,7 @@ fn page_paint_order(layout: &BoardLayout) -> Vec<String> {
 
 #[allow(clippy::too_many_arguments)]
 fn paint_page_layer(
-    ui: &egui::Ui,
+    ctx: &egui::Context,
     painter: &egui::Painter,
     origin: egui::Pos2,
     layout: &BoardLayout,
@@ -527,13 +533,15 @@ fn paint_page_layer(
     gaze_id: &str,
     tick: GazeTick,
     session: &Session,
+    theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
 ) {
+    let canvas = page_canvas(layout, page_id, theme);
     for surface in &layout.surfaces {
         if surface.page_id == page_id && surface.shell == shell {
             painted.push(surface_rect(origin, surface));
-            paint_surface(painter, origin, surface);
+            paint_surface(painter, origin, surface, theme, canvas, 1.0);
         }
     }
     for target in &layout.targets {
@@ -541,30 +549,27 @@ fn paint_page_layer(
             continue;
         }
         painted.push(chip_rect(origin, target));
-        let mut label = if target.setting_key.is_empty() {
+        let label = if target.setting_key.is_empty() {
             target.label.clone()
         } else {
             session.label(&target.setting_key)
         };
-        if !target.bind.is_empty() && session.prop(&target.bind) {
-            label = format!("● {label}");
-        }
+        let active = !target.bind.is_empty() && session.prop(&target.bind);
+        let locked = session.locked(&target.bind);
         paint_target(
+            ctx,
             painter,
             origin,
             target,
             1.0,
             fill_for(gaze_id, &aim_key(target), tick),
             &label,
+            theme,
+            canvas,
+            active,
+            locked,
+            icons,
         );
-        if !target.icon.is_empty() {
-            let icon_painter = match target.clip {
-                Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, 1.0)),
-                None => painter.clone(),
-            };
-            let chip = chip_rect(origin, target);
-            paint_icon(ui.ctx(), &icon_painter, icons, target, chip, 1.0);
-        }
     }
 }
 
@@ -638,105 +643,832 @@ fn clip_rect_scaled(origin: egui::Pos2, clip: BoardRect, scale: f32) -> egui::Re
     )
 }
 
-fn paint_surface(painter: &egui::Painter, origin: egui::Pos2, surface: &BoardSurface) {
-    paint_surface_scaled(painter, origin, surface, 1.0);
+fn page_canvas(layout: &BoardLayout, page_id: &str, theme: &Theme) -> Rgba {
+    layout
+        .surfaces
+        .iter()
+        .find(|surface| surface.page_id == page_id && surface.grid_id.is_empty())
+        .map(|surface| theme.page_canvas(&surface.background))
+        .unwrap_or(theme.bg_main)
 }
 
-fn paint_surface_scaled(
+fn paint_surface(
     painter: &egui::Painter,
     origin: egui::Pos2,
     surface: &BoardSurface,
+    theme: &Theme,
+    canvas: Rgba,
     scale: f32,
 ) {
-    let painter = match surface.clip {
-        Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
-        None => painter.clone(),
-    };
-    let rect = surface_rect_scaled(origin, surface, scale);
-    let radius = corner_radius(surface.radius.as_ref()) * scale;
-    if !surface.background.is_empty() {
-        painter.rect_filled(rect, radius, fill_color(&surface.background));
-    }
-    let thickness = surface
-        .thickness
-        .as_ref()
-        .and_then(|box_| box_.values.first().copied())
-        .unwrap_or(0.0) as f32
-        * scale;
-    if thickness > 0.0 {
-        painter.rect_stroke(
-            rect,
-            radius,
-            egui::Stroke::new(thickness, fill_color(&surface.border_color)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    paint_chrome(
+        painter,
+        origin,
+        surface.clip,
+        surface_rect_scaled(origin, surface, scale),
+        &surface.background,
+        &surface.border_color,
+        surface.radius.as_ref(),
+        surface.thickness.as_ref(),
+        surface.blur,
+        theme,
+        canvas,
+        false,
+        false,
+        true,
+        scale,
+    );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_target(
+    ctx: &egui::Context,
     painter: &egui::Painter,
     origin: egui::Pos2,
     target: &BoardTarget,
     scale: f32,
     progress: f32,
     caption: &str,
+    theme: &Theme,
+    canvas: Rgba,
+    active: bool,
+    locked: bool,
+    icons: &mut Icons,
 ) {
     let painter = match target.clip {
         Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
         None => painter.clone(),
     };
     let rect = chip_rect_scaled(origin, target, scale);
-    let radius = 8.0 * scale;
-    painter.rect_filled(rect, radius, fill_color(&target.background));
-    if progress > 0.0 {
-        let alpha = (progress * 120.0).clamp(0.0, 120.0) as u8;
-        painter.rect_filled(rect, radius, egui::Color32::from_white_alpha(alpha));
-    }
-    painter.rect_stroke(
-        rect,
-        radius,
-        egui::Stroke::new(1.0, egui::Color32::from_white_alpha(40)),
-        egui::StrokeKind::Inside,
-    );
-    if !caption.is_empty() {
-        let at = if target.icon.is_empty() {
-            rect.center()
+    let role = target.role.trim().to_ascii_lowercase();
+    let on = active && !target.bind.is_empty();
+    let fill = theme.resolve_fill(&target.background, canvas, false, on || locked);
+    let mut fg = theme.readable_foreground(fill, &target.foreground, canvas);
+    if on || locked {
+        fg = if crate::theme::contrast_ratio(theme.accent, fill) >= 4.5 {
+            theme.accent
         } else {
-            rect.center() + egui::vec2(0.0, rect.height() * 0.22)
+            contrast_on(fill)
         };
-        painter.text(
-            at,
-            egui::Align2::CENTER_CENTER,
-            caption,
-            egui::FontId::proportional((14.0 * scale).max(8.0)),
-            text_color(&target.foreground),
-        );
+    }
+    match role.as_str() {
+        "slider" => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                false,
+                false,
+                scale,
+            );
+            paint_slider(&painter, rect, theme, caption, scale);
+        }
+        "scrollbar" => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                false,
+                false,
+                scale,
+            );
+            paint_scrollbar(&painter, rect, theme, &target.caption, scale);
+        }
+        "tab" => paint_tab(
+            &painter, rect, target, caption, theme, canvas, on, progress, scale,
+        ),
+        "swatch" | "swatchrect" => {
+            paint_swatch(
+                &painter,
+                rect,
+                target,
+                theme,
+                canvas,
+                on,
+                role == "swatchrect",
+                scale,
+            );
+        }
+        "label" | "value" | "display" | "face" => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                false,
+                false,
+                scale,
+            );
+            paint_chip_content(
+                ctx, &painter, icons, target, rect, caption, fg, theme, scale, false,
+            );
+        }
+        "toggle" => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                on || locked,
+                true,
+                scale,
+            );
+            paint_toggle(
+                &painter,
+                rect,
+                caption,
+                fg,
+                theme,
+                canvas,
+                on || locked,
+                scale,
+            );
+        }
+        "choice" => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                on,
+                true,
+                scale,
+            );
+            let content = rect.with_max_x(rect.right() - control_mark(rect));
+            paint_chip_content(
+                ctx, &painter, icons, target, content, caption, fg, theme, scale, false,
+            );
+            paint_choice_radio(&painter, rect, theme, on, scale);
+        }
+        _ => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                on || locked,
+                target.interactive,
+                scale,
+            );
+            paint_chip_content(
+                ctx, &painter, icons, target, rect, caption, fg, theme, scale, false,
+            );
+        }
+    }
+    if progress > 0.0 {
+        let corners = corner_radius(target.radius.as_ref(), rect, scale);
+        let mut wash = theme
+            .resolve_token(&target.progress_color, canvas)
+            .unwrap_or(theme.progress);
+        wash.a = ((f32::from(wash.a) * progress).clamp(0.0, 255.0)) as u8;
+        painter.rect_filled(rect, corners, color32(wash));
+    }
+    if locked {
+        paint_lock_radio(&painter, rect, theme.accent, scale);
     }
 }
 
-fn corner_radius(radius: Option<&gazer_core::page::PageBox>) -> f32 {
-    radius
-        .and_then(|box_| box_.values.first().copied())
-        .unwrap_or(8.0) as f32
+#[allow(clippy::too_many_arguments)]
+fn paint_chrome(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    clip: Option<BoardRect>,
+    rect: egui::Rect,
+    background: &str,
+    border: &str,
+    radius: Option<&gazer_core::page::PageBox>,
+    thickness: Option<&gazer_core::page::PageBox>,
+    blur: Option<f64>,
+    theme: &Theme,
+    canvas: Rgba,
+    hovered: bool,
+    active: bool,
+    interactive: bool,
+    scale: f32,
+) {
+    let painter = match clip {
+        Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
+        None => painter.clone(),
+    };
+    let corners = corner_radius(radius, rect, scale);
+    let mut fill = theme.resolve_fill(background, canvas, hovered, active);
+    if background.trim().is_empty() && interactive {
+        fill = theme.resolve_fill("", canvas, hovered, active);
+    }
+    if let Some(radius) = blur.filter(|value| *value > 0.0) {
+        fill = frost_fill(fill, canvas, radius);
+    }
+    if fill.a > 0 {
+        painter.rect_filled(rect, corners, color32(fill));
+    }
+    let mut edges = resolved_edges(thickness, if interactive { 1.0 } else { 0.0 });
+    let mut stroke = theme.resolve_token(border, canvas).unwrap_or(theme.border);
+    if active {
+        stroke = theme.accent_hover;
+        if edges[0] < 1.5 {
+            edges = [1.5, 1.5, 1.5, 1.5];
+        }
+    } else if interactive && thickness.is_none() && background.trim().is_empty() {
+        stroke = theme.border.with_alpha(theme.border.a.clamp(28, 70));
+    }
+    paint_edges(&painter, rect, corners, edges, stroke, scale);
 }
 
-fn paint_icon(
+fn frost_fill(fill: Rgba, canvas: Rgba, blur: f64) -> Rgba {
+    let amount = (blur / 64.0).clamp(0.0, 1.0);
+    let base = if fill.a == 0 { canvas } else { fill };
+    let lifted = mix(base, Rgba::rgb(255, 255, 255), 0.08 + 0.10 * amount);
+    let alpha = ((f64::from(base.a) / 255.0) * (0.72 + 0.18 * amount) * 255.0)
+        .round()
+        .clamp(40.0, 230.0) as u8;
+    lifted.with_alpha(alpha.max(base.a.saturating_sub(20)))
+}
+
+fn paint_edges(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    corners: egui::CornerRadius,
+    edges: [f64; 4],
+    color: Rgba,
+    scale: f32,
+) {
+    if color.a == 0 {
+        return;
+    }
+    let top = (edges[0] as f32 * scale).max(0.0);
+    let right = (edges[1] as f32 * scale).max(0.0);
+    let bottom = (edges[2] as f32 * scale).max(0.0);
+    let left = (edges[3] as f32 * scale).max(0.0);
+    if top <= 0.0 && right <= 0.0 && bottom <= 0.0 && left <= 0.0 {
+        return;
+    }
+    let uniform =
+        (top - right).abs() < 0.05 && (top - bottom).abs() < 0.05 && (top - left).abs() < 0.05;
+    if uniform {
+        painter.rect_stroke(
+            rect,
+            corners,
+            egui::Stroke::new(top, color32(color)),
+            egui::StrokeKind::Inside,
+        );
+        return;
+    }
+    let stroke = |width: f32| egui::Stroke::new(width, color32(color));
+    if top > 0.0 {
+        painter.line_segment([rect.left_top(), rect.right_top()], stroke(top));
+    }
+    if right > 0.0 {
+        painter.line_segment([rect.right_top(), rect.right_bottom()], stroke(right));
+    }
+    if bottom > 0.0 {
+        painter.line_segment([rect.left_bottom(), rect.right_bottom()], stroke(bottom));
+    }
+    if left > 0.0 {
+        painter.line_segment([rect.left_top(), rect.left_bottom()], stroke(left));
+    }
+}
+
+fn corner_radius(
+    radius: Option<&gazer_core::page::PageBox>,
+    rect: egui::Rect,
+    scale: f32,
+) -> egui::CornerRadius {
+    let raw = resolved_corners(radius, 8.0);
+    let max = (rect.width().min(rect.height()) * 0.5).max(0.0);
+    let fit = |value: f64| ((value as f32) * scale).clamp(0.0, max).round() as u8;
+    egui::CornerRadius {
+        nw: fit(raw[0]),
+        ne: fit(raw[1]),
+        se: fit(raw[2]),
+        sw: fit(raw[3]),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_chip_content(
     ctx: &egui::Context,
     painter: &egui::Painter,
     icons: &mut Icons,
     target: &BoardTarget,
-    chip: egui::Rect,
+    rect: egui::Rect,
+    caption: &str,
+    fg: Rgba,
+    theme: &Theme,
+    scale: f32,
+    _row: bool,
+) {
+    let style = target.text_style.trim().to_ascii_lowercase();
+    if style == "section" {
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(rect.left() + 10.0 * scale, rect.center().y),
+            egui::vec2(4.0 * scale, 14.0 * scale),
+        );
+        painter.rect_filled(bar, 2.0, color32(theme.accent));
+        paint_fitted_text(
+            painter,
+            rect.with_min_x(rect.left() + 16.0 * scale),
+            caption,
+            13.0 * scale,
+            10.0 * scale,
+            color32(theme.text),
+            true,
+            false,
+        );
+        return;
+    }
+    let placement = live_placement(target, rect);
+    let has_icon = !target.icon.is_empty();
+    let has_label = !caption.is_empty();
+    if has_icon {
+        let tint = if target.icon_tint.trim().is_empty() {
+            fg
+        } else {
+            theme
+                .resolve_token(&target.icon_tint, theme.bg_main)
+                .unwrap_or(fg)
+        };
+        let icon = icons::icon_rect(rect, &placement, has_label, scale);
+        icons.paint(ctx, painter, &target.icon, icon, tint);
+    }
+    if has_label {
+        let text_box = icons::label_rect(rect, &placement, has_icon, scale);
+        let (start, min, bold, mono) = type_metrics(&style, scale);
+        paint_fitted_text(
+            painter,
+            text_box,
+            caption,
+            start,
+            min,
+            color32(
+                if style == "caption" && target.foreground.trim().is_empty() {
+                    theme.text_secondary
+                } else {
+                    fg
+                },
+            ),
+            bold,
+            mono,
+        );
+        if !target.caption.is_empty() && target.caption != caption {
+            let cap = egui::Rect::from_min_max(
+                egui::pos2(text_box.left(), text_box.center().y + 2.0 * scale),
+                text_box.max,
+            );
+            paint_fitted_text(
+                painter,
+                cap,
+                &target.caption,
+                12.0 * scale,
+                9.0 * scale,
+                color32(theme.text_secondary),
+                false,
+                false,
+            );
+        } else if !target.caption.is_empty() && caption == target.label {
+            let cap = egui::Rect::from_min_max(
+                egui::pos2(rect.left() + 6.0 * scale, rect.bottom() - 18.0 * scale),
+                egui::pos2(rect.right() - 6.0 * scale, rect.bottom() - 4.0 * scale),
+            );
+            paint_fitted_text(
+                painter,
+                cap,
+                &target.caption,
+                12.0 * scale,
+                9.0 * scale,
+                color32(theme.text_secondary),
+                false,
+                false,
+            );
+        }
+    } else if !target.caption.is_empty() {
+        paint_fitted_text(
+            painter,
+            rect.shrink(6.0 * scale),
+            &target.caption,
+            12.0 * scale,
+            9.0 * scale,
+            color32(theme.text_secondary),
+            false,
+            false,
+        );
+    }
+}
+
+fn live_placement(target: &BoardTarget, rect: egui::Rect) -> String {
+    if target.icon.is_empty() {
+        return String::new();
+    }
+    if target.label.is_empty() {
+        return "center".to_string();
+    }
+    let style = target.text_style.trim().to_ascii_lowercase();
+    if style == "row" || style == "title" {
+        return "left".to_string();
+    }
+    if rect.height() >= 52.0 && rect.width() >= 40.0 {
+        "above".to_string()
+    } else {
+        "left".to_string()
+    }
+}
+
+fn type_metrics(style: &str, scale: f32) -> (f32, f32, bool, bool) {
+    match style {
+        "caption" => (12.0 * scale, 9.0 * scale, false, false),
+        "body" => (18.0 * scale, 11.0 * scale, false, false),
+        "subtitle" => (20.0 * scale, 11.0 * scale, true, false),
+        "title" | "heading" => (24.0 * scale, 12.0 * scale, true, false),
+        "key" => (22.0 * scale, 10.0 * scale, false, false),
+        "mono" => (16.0 * scale, 10.0 * scale, false, true),
+        "section" => (13.0 * scale, 10.0 * scale, true, false),
+        _ => (14.0 * scale, 10.0 * scale, true, false),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_fitted_text(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    text: &str,
+    start: f32,
+    min: f32,
+    color: egui::Color32,
+    _bold: bool,
+    mono: bool,
+) {
+    if text.is_empty() || rect.width() < 2.0 || rect.height() < 2.0 {
+        return;
+    }
+    let font_id = |size: f32| {
+        if mono {
+            egui::FontId::monospace(size)
+        } else {
+            egui::FontId::proportional(size)
+        }
+    };
+    let px = fit_font_px(start, min, text, rect.width(), rect.height(), |size| {
+        let galley = painter.layout(text.to_owned(), font_id(size), color, rect.width());
+        (galley.size().x, galley.size().y)
+    });
+    let galley = painter.layout(text.to_owned(), font_id(px), color, rect.width());
+    let pos = egui::pos2(
+        rect.center().x - galley.size().x * 0.5,
+        rect.center().y - galley.size().y * 0.5,
+    );
+    painter.galley(pos, galley, color);
+}
+
+/// Shrink `start` until wrapped text fits in the box, matching Qt `fitFontPx`.
+pub(crate) fn fit_font_px(
+    start: f32,
+    min: f32,
+    _text: &str,
+    width: f32,
+    height: f32,
+    mut measure: impl FnMut(f32) -> (f32, f32),
+) -> f32 {
+    let min = min.max(1.0);
+    let mut lo = min;
+    let mut hi = start.max(min);
+    let fits = |size: f32, measure: &mut dyn FnMut(f32) -> (f32, f32)| {
+        let (w, h) = measure(size);
+        w <= width + 0.5 && h <= height + 0.5
+    };
+    if fits(hi, &mut measure) {
+        return hi;
+    }
+    for _ in 0..12 {
+        let mid = (lo + hi) * 0.5;
+        if fits(mid, &mut measure) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo.max(min)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_toggle(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    label: &str,
+    fg: Rgba,
+    theme: &Theme,
+    canvas: Rgba,
+    on: bool,
     scale: f32,
 ) {
-    let icon_rect = if target.label.is_empty() {
-        chip.shrink(10.0 * scale)
+    let pad = 10.0 * scale;
+    let mut h = (rect.height() * 0.42).clamp(14.0 * scale, 22.0 * scale);
+    if rect.height() < h + 8.0 * scale {
+        h = (rect.height() - 8.0 * scale).max(8.0 * scale);
+    }
+    let mut w = h * 1.8;
+    let max_track = (rect.width() - pad * 2.0 - 8.0 * scale).max(0.0);
+    if w > max_track {
+        w = max_track;
+        h = w / 1.8;
+    }
+    let track = egui::Rect::from_min_size(
+        egui::pos2(rect.right() - pad - w, rect.center().y - h * 0.5),
+        egui::vec2(w, h),
+    );
+    let fill = if on {
+        theme.accent
     } else {
-        chip.with_max_y(chip.center().y)
+        mix(canvas, Rgba::rgb(255, 255, 255), 0.2)
     };
-    icons.paint(ctx, painter, &target.icon, icon_rect);
+    painter.rect_filled(track, h * 0.5, color32(fill));
+    let d = (h - 6.0 * scale).max(8.0 * scale);
+    let x = if on {
+        track.right() - d - 3.0 * scale
+    } else {
+        track.left() + 3.0 * scale
+    };
+    painter.rect_filled(
+        egui::Rect::from_min_size(egui::pos2(x, track.center().y - d * 0.5), egui::vec2(d, d)),
+        d * 0.5,
+        color32(contrast_on(fill)),
+    );
+    if !label.is_empty() {
+        let text = rect
+            .with_max_x(track.left() - 8.0 * scale)
+            .shrink(4.0 * scale);
+        paint_fitted_text(
+            painter,
+            text,
+            label,
+            13.0 * scale,
+            10.0 * scale,
+            color32(fg),
+            true,
+            false,
+        );
+    }
+}
+
+fn paint_choice_radio(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    theme: &Theme,
+    on: bool,
+    scale: f32,
+) {
+    let d = (rect.width().min(rect.height()) * 0.28).clamp(12.0 * scale, 22.0 * scale);
+    if rect.width() < d + 16.0 * scale {
+        return;
+    }
+    let outer = egui::Rect::from_center_size(
+        egui::pos2(rect.right() - d * 0.5 - 10.0 * scale, rect.center().y),
+        egui::vec2(d, d),
+    );
+    let ring = if on {
+        theme.accent
+    } else {
+        theme.text_secondary
+    };
+    painter.circle_stroke(
+        outer.center(),
+        d * 0.5,
+        egui::Stroke::new(1.6 * scale, color32(ring)),
+    );
+    if on {
+        painter.circle_filled(outer.center(), d * 0.22, color32(ring));
+    }
+}
+
+fn paint_lock_radio(painter: &egui::Painter, rect: egui::Rect, color: Rgba, scale: f32) {
+    let d = (rect.width().min(rect.height()) * 0.22).clamp(8.0 * scale, 16.0 * scale);
+    let center = egui::pos2(
+        rect.right() - d * 0.5 - 3.5 * scale,
+        rect.top() + d * 0.5 + 3.5 * scale,
+    );
+    painter.circle_stroke(
+        center,
+        d * 0.5,
+        egui::Stroke::new(1.3 * scale, color32(color)),
+    );
+    painter.circle_filled(center, d * 0.22, color32(color));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_swatch(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    target: &BoardTarget,
+    theme: &Theme,
+    canvas: Rgba,
+    on: bool,
+    rounded: bool,
+    scale: f32,
+) {
+    let fill = theme
+        .resolve_token(&target.background, canvas)
+        .unwrap_or(theme.accent);
+    let ink = contrast_on(fill);
+    if rounded {
+        let pad = (rect.width().min(rect.height()) * 0.06).clamp(1.5 * scale, 5.0 * scale);
+        let well = rect.shrink(pad);
+        let rad = (well.width().min(well.height()) * 0.28).clamp(3.0 * scale, 10.0 * scale);
+        painter.rect_filled(well, rad, color32(fill));
+        painter.rect_stroke(
+            well,
+            rad,
+            egui::Stroke::new(if on { 2.4 * scale } else { 1.0 * scale }, color32(ink)),
+            egui::StrokeKind::Inside,
+        );
+    } else {
+        let pad = (rect.width().min(rect.height()) * 0.14).clamp(4.0 * scale, 16.0 * scale);
+        let d = (rect.width().min(rect.height()) - 2.0 * pad).max(8.0 * scale);
+        painter.circle_filled(rect.center(), d * 0.5, color32(fill));
+        painter.circle_stroke(
+            rect.center(),
+            d * 0.5,
+            egui::Stroke::new(if on { 2.4 * scale } else { 1.0 * scale }, color32(ink)),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_tab(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    target: &BoardTarget,
+    caption: &str,
+    theme: &Theme,
+    canvas: Rgba,
+    selected: bool,
+    progress: f32,
+    scale: f32,
+) {
+    let fill = theme.resolve_fill(&target.background, canvas, false, selected);
+    if selected {
+        painter.rect_filled(
+            rect.shrink(4.0 * scale),
+            corner_radius(target.radius.as_ref(), rect, scale),
+            color32(fill),
+        );
+    }
+    let fg = if selected {
+        theme.readable_foreground(fill, &target.foreground, canvas)
+    } else {
+        theme.text_secondary
+    };
+    paint_fitted_text(
+        painter,
+        rect.shrink(8.0 * scale),
+        caption,
+        14.0 * scale,
+        11.0 * scale,
+        color32(fg),
+        selected,
+        false,
+    );
+    let bar_t = if selected { 1.0 } else { progress };
+    if bar_t > 0.01 {
+        let max_w = (rect.width() - 36.0 * scale).max(24.0 * scale);
+        let bar_w = max_w * bar_t;
+        let bar = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.bottom() - 7.0 * scale),
+            egui::vec2(bar_w, if selected { 3.0 * scale } else { 2.0 * scale }),
+        );
+        painter.rect_filled(bar, 1.5 * scale, color32(theme.accent));
+    }
+}
+
+fn paint_slider(painter: &egui::Painter, rect: egui::Rect, theme: &Theme, label: &str, scale: f32) {
+    let t = label
+        .trim()
+        .trim_end_matches('%')
+        .parse::<f32>()
+        .ok()
+        .map(|n| (n / 100.0).clamp(0.0, 1.0))
+        .unwrap_or(0.0);
+    let track_h = (rect.height() * 0.42).clamp(10.0 * scale, 22.0 * scale);
+    let track = egui::Rect::from_center_size(
+        rect.center(),
+        egui::vec2(rect.width() - 12.0 * scale, track_h),
+    );
+    painter.rect_filled(track, track_h * 0.5, color32(theme.bg_main));
+    let mut filled = track;
+    filled.set_right(track.left() + track.width() * t);
+    painter.rect_filled(filled, track_h * 0.5, color32(theme.accent));
+    let thumb_x = track.left() + track.width() * t;
+    painter.circle_filled(
+        egui::pos2(thumb_x, track.center().y),
+        track_h * 0.55,
+        color32(theme.bg_main),
+    );
+    painter.circle_stroke(
+        egui::pos2(thumb_x, track.center().y),
+        track_h * 0.55,
+        egui::Stroke::new(2.0 * scale, egui::Color32::WHITE),
+    );
+}
+
+fn paint_scrollbar(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    theme: &Theme,
+    caption: &str,
+    scale: f32,
+) {
+    let parts: Vec<i32> = caption
+        .split(',')
+        .filter_map(|part| part.trim().parse().ok())
+        .collect();
+    let (offset, visible, total) = if parts.len() >= 3 {
+        (parts[0], parts[1], parts[2])
+    } else {
+        (0, 1, 1)
+    };
+    let t = if total <= visible {
+        0.0
+    } else {
+        (offset as f32 / (total - visible) as f32).clamp(0.0, 1.0)
+    };
+    let w = (rect.width() * 0.42).clamp(10.0 * scale, 28.0 * scale);
+    let inset = (rect.height() * 0.04).clamp(6.0 * scale, 12.0 * scale);
+    let track = egui::Rect::from_center_size(
+        rect.center(),
+        egui::vec2(w, (rect.height() - inset * 2.0).max(w)),
+    );
+    let frac = if total <= 0 || visible <= 0 {
+        1.0
+    } else {
+        (visible as f32 / total as f32).clamp(0.0, 1.0)
+    };
+    let thumb_h = (track.height() * frac).clamp((w * 1.8).max(28.0 * scale), track.height());
+    let thumb = egui::Rect::from_min_size(
+        egui::pos2(track.left(), track.top() + (track.height() - thumb_h) * t),
+        egui::vec2(track.width(), thumb_h),
+    );
+    painter.rect_filled(track, w * 0.5, color32(theme.bg_main));
+    painter.rect_filled(thumb, w * 0.5, color32(theme.accent));
+}
+
+fn control_mark(rect: egui::Rect) -> f32 {
+    (rect.width() * 0.22)
+        .min(rect.height() * 0.85)
+        .clamp(28.0, 56.0)
+}
+
+fn color32(color: Rgba) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
 }
 
 /// Draw a page into `viewport`, scaled to fit, with the same surfaces and chips as the live board.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_preview(
     ctx: &egui::Context,
     painter: &egui::Painter,
@@ -766,49 +1498,53 @@ pub(crate) fn paint_preview(
         0.0,
         egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
     );
-    for shell in [false, true] {
-        for surface in layout.surfaces.iter().filter(|s| s.shell == shell) {
-            paint_surface_scaled(painter, origin, surface, scale);
-        }
-        for target in layout.targets.iter().filter(|t| t.shell == shell) {
-            paint_target(painter, origin, target, scale, 0.0, &target.label);
-            if !target.icon.is_empty() {
-                let icon_painter = match target.clip {
-                    Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
-                    None => painter.clone(),
-                };
-                let chip = chip_rect_scaled(origin, target, scale);
-                paint_icon(ctx, &icon_painter, icons, target, chip, scale);
+    let theme = Theme::default();
+    for page_id in page_paint_order(&layout) {
+        let canvas = page_canvas(&layout, &page_id, &theme);
+        for shell in [false, true] {
+            for surface in layout
+                .surfaces
+                .iter()
+                .filter(|s| s.page_id == page_id && s.shell == shell)
+            {
+                paint_surface(painter, origin, surface, &theme, canvas, scale);
+            }
+            for target in layout
+                .targets
+                .iter()
+                .filter(|t| t.page_id == page_id && t.shell == shell)
+            {
+                paint_preview_target(ctx, painter, origin, target, scale, &theme, canvas, icons);
             }
         }
     }
 }
 
-fn fill_color(token: &str) -> egui::Color32 {
-    parse_color(token).unwrap_or(egui::Color32::from_rgba_unmultiplied(0, 0, 0, 170))
-}
-
-fn text_color(token: &str) -> egui::Color32 {
-    parse_color(token).unwrap_or(egui::Color32::WHITE)
-}
-
-fn parse_color(token: &str) -> Option<egui::Color32> {
-    let hex = token.trim().trim_start_matches('#');
-    let value = u32::from_str_radix(hex, 16).ok()?;
-    match hex.len() {
-        6 => Some(egui::Color32::from_rgb(
-            (value >> 16) as u8,
-            (value >> 8) as u8,
-            value as u8,
-        )),
-        8 => Some(egui::Color32::from_rgba_unmultiplied(
-            (value >> 16) as u8,
-            (value >> 8) as u8,
-            value as u8,
-            (value >> 24) as u8,
-        )),
-        _ => None,
-    }
+#[allow(clippy::too_many_arguments)]
+fn paint_preview_target(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    target: &BoardTarget,
+    scale: f32,
+    theme: &Theme,
+    canvas: Rgba,
+    icons: &mut Icons,
+) {
+    paint_target(
+        ctx,
+        painter,
+        origin,
+        target,
+        scale,
+        0.0,
+        &target.label,
+        theme,
+        canvas,
+        false,
+        false,
+        icons,
+    );
 }
 
 #[cfg(test)]
@@ -937,5 +1673,37 @@ mod tests {
             .collect();
         assert!(ids.contains(&"paused"));
         assert!(!ids.contains(&"live"));
+    }
+
+    #[test]
+    fn per_corner_and_per_edge_boxes_convert() {
+        let radius = gazer_core::page::PageBox {
+            values: vec![900.0, 900.0, 0.0, 0.0],
+        };
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
+        let corners = corner_radius(Some(&radius), rect, 1.0);
+        assert_eq!(corners.nw, 50);
+        assert_eq!(corners.ne, 50);
+        assert_eq!(corners.se, 0);
+        assert_eq!(corners.sw, 0);
+        let edges = gazer_core::page::resolved_edges(
+            Some(&gazer_core::page::PageBox {
+                values: vec![4.0, 1.0, 0.0, 2.0],
+            }),
+            1.0,
+        );
+        assert_eq!(edges, [4.0, 1.0, 0.0, 2.0]);
+    }
+
+    #[test]
+    fn fit_to_box_shrinks_until_the_label_fits() {
+        let px = fit_font_px(24.0, 10.0, "Settings", 40.0, 16.0, |size| {
+            (size * 8.0, size * 1.2)
+        });
+        assert!(px < 24.0);
+        assert!(px >= 10.0);
+        assert!(px * 8.0 <= 40.5);
+        let roomy = fit_font_px(18.0, 10.0, "OK", 80.0, 40.0, |size| (size * 2.0, size));
+        assert_eq!(roomy, 18.0);
     }
 }

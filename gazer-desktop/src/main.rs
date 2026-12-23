@@ -21,6 +21,7 @@ mod phrase;
 mod session;
 mod settings;
 mod speak;
+mod theme;
 mod tts;
 mod vigem;
 
