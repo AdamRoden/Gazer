@@ -123,10 +123,6 @@ impl Mods {
         self.state.is_locked(key)
     }
 
-    pub fn any_held(&self) -> bool {
-        self.state.any_held()
-    }
-
     pub fn apply_edges(edges: Vec<ModEdge>) -> Result<(), String> {
         for edge in edges {
             if edge.down {
