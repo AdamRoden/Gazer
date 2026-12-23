@@ -3,7 +3,9 @@
 //! Frames are a little-endian `u32` length plus UTF-8, matching the Qt action
 //! pipe. Commands are `show`, `editor`, `settings`, and `toggle-suspend`.
 
-use std::sync::mpsc::{self, Receiver};
+#[cfg(not(windows))]
+use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
 
 const MAX_PAYLOAD: u32 = 1024 * 1024;
 pub const ACK: &[u8] = b"ok\n";
@@ -102,6 +104,8 @@ pub struct Host {
 
 impl Host {
     pub fn try_recv(&self) -> Option<Command> {
+        #[cfg(windows)]
+        let _ = &self.inner;
         self.commands.try_recv().ok()
     }
 }

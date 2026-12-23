@@ -3,7 +3,9 @@
 //! Windows uses a message-only window, `Shell_NotifyIconW`, and `RegisterHotKey`
 //! with `VK_PAUSE`. Other platforms keep a no-op stub.
 
-use std::sync::mpsc::{self, Receiver};
+#[cfg(not(windows))]
+use std::sync::mpsc;
+use std::sync::mpsc::Receiver;
 
 /// Menu and hotkey events delivered to the overlay.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +29,8 @@ impl Tray {
     }
 
     pub fn try_recv(&self) -> Option<TrayEvent> {
+        #[cfg(windows)]
+        let _ = &self.inner;
         self.events.try_recv().ok()
     }
 }
