@@ -26,6 +26,7 @@ pub enum CommandOut {
     Quit,
     OpenEditor,
     OpenSettings,
+    OpenPage(String),
     Speak,
     ClearPhrase,
     Backspace,
@@ -164,7 +165,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
                 CommandOut::Note("No history".to_string())
             }
         }
-        "compose.open" => CommandOut::Note("Speak".to_string()),
+        "compose.open" => CommandOut::OpenPage("compose".to_string()),
         other => match session.setting(other) {
             Ok(note) => {
                 if session.take_recenter() {
@@ -381,5 +382,9 @@ mod tests {
         );
         assert!(session.history_open());
         assert_eq!(session.spoken_line(0).as_deref(), Some("Hello there"));
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.open"),
+            CommandOut::OpenPage("compose".to_string())
+        );
     }
 }

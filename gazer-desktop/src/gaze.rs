@@ -32,7 +32,6 @@ struct Shared {
     mouse_only: AtomicBool,
     latest: Mutex<Option<(f64, f64)>>,
     head: Mutex<Option<gazer_core::Pose>>,
-    label: Mutex<String>,
 }
 
 pub struct Tracker {
@@ -48,7 +47,6 @@ impl Tracker {
             mouse_only: AtomicBool::new(false),
             latest: Mutex::new(None),
             head: Mutex::new(None),
-            label: Mutex::new("Pointer".to_string()),
         });
         let worker = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -84,14 +82,6 @@ impl Tracker {
             .lock()
             .unwrap_or_else(|err| err.into_inner())
     }
-
-    pub fn label(&self) -> String {
-        self.shared
-            .label
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .clone()
-    }
 }
 
 impl Drop for Tracker {
@@ -109,15 +99,13 @@ pub fn viewport_point(nx: f64, ny: f64, width: f64, height: f64) -> (f64, f64) {
 }
 
 fn run(shared: Arc<Shared>) {
-    let Some(mut session) = Session::open(&shared) else {
+    let Some(mut session) = Session::open() else {
         return;
     };
     shared.running.store(true, Ordering::Relaxed);
-    set_label(&shared, "Tobii");
     let user = Arc::as_ptr(&shared) as *mut c_void;
     let subscribed = unsafe { (session.fns.subscribe)(session.device, on_gaze, user) };
     if subscribed != NO_ERROR {
-        set_label(&shared, "Pointer");
         shared.running.store(false, Ordering::Relaxed);
         return;
     }
@@ -165,7 +153,6 @@ fn reconnect(session: &Session, shared: &Shared) -> bool {
         }
         thread::sleep(Duration::from_millis(100));
     }
-    set_label(shared, "Pointer");
     false
 }
 
@@ -297,7 +284,7 @@ struct Session {
 }
 
 impl Session {
-    fn open(shared: &Shared) -> Option<Self> {
+    fn open() -> Option<Self> {
         let path = find_dll()?;
         let module = load_library(&path)?;
         let fns = match load_fns(module) {
@@ -320,7 +307,6 @@ impl Session {
             let _ = listed;
             unsafe { (fns.api_destroy)(api) };
             unsafe { free_library(module) };
-            set_label(shared, "Pointer");
             return None;
         };
         let url = match CString::new(url.clone()) {
@@ -337,7 +323,6 @@ impl Session {
         if opened != NO_ERROR || device.is_null() {
             unsafe { (fns.api_destroy)(api) };
             unsafe { free_library(module) };
-            set_label(shared, "Pointer");
             return None;
         }
         Some(Self {
@@ -458,10 +443,6 @@ fn load_library_impl(_path: &std::path::Path) -> Option<*mut c_void> {
 #[cfg(not(windows))]
 unsafe fn free_library(_module: *mut c_void) -> i32 {
     1
-}
-
-fn set_label(shared: &Shared, label: &str) {
-    *shared.label.lock().unwrap_or_else(|err| err.into_inner()) = label.to_string();
 }
 
 #[cfg(windows)]

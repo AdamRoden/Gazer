@@ -176,6 +176,9 @@ pub struct BoardSurface {
 pub struct BoardLayout {
     pub surfaces: Vec<BoardSurface>,
     pub targets: Vec<BoardTarget>,
+    /// Page background tokens used as the contrast canvas. Qt paints no box for
+    /// `<Page background>`; the token is style inheritance and fill contrast only.
+    pub page_canvases: Vec<(String, String)>,
 }
 
 /// One thing a dwell or click does, in authored order.
@@ -328,54 +331,12 @@ pub fn layout_scene(
         );
     }
     let mut layout = paint.finish();
-    if page.style.has_any() && !page.style.background.is_empty() {
-        if let Some(rect) = layout_union(&layout) {
-            layout.surfaces.insert(
-                0,
-                BoardSurface {
-                    page_id: page.id.clone(),
-                    grid_id: String::new(),
-                    rect,
-                    background: page.style.background.clone(),
-                    border_color: page.style.border.clone(),
-                    radius: page.style.radius.clone(),
-                    thickness: page.style.thickness.clone(),
-                    shell: false,
-                    clip: None,
-                    occludes: false,
-                    blur: page.style.blur,
-                    drawer_motion: false,
-                    auto_close: page.auto_close,
-                },
-            );
-        }
+    if !page.style.background.is_empty() {
+        layout
+            .page_canvases
+            .push((page.id.clone(), page.style.background.clone()));
     }
     layout
-}
-
-fn layout_union(layout: &BoardLayout) -> Option<BoardRect> {
-    let mut union: Option<BoardRect> = None;
-    let mut add = |rect: BoardRect| {
-        if rect.is_empty() {
-            return;
-        }
-        union = Some(match union {
-            Some(current) => BoardRect {
-                x: current.x.min(rect.x),
-                y: current.y.min(rect.y),
-                w: (current.x + current.w).max(rect.x + rect.w) - current.x.min(rect.x),
-                h: (current.y + current.h).max(rect.y + rect.h) - current.y.min(rect.y),
-            },
-            None => rect,
-        });
-    };
-    for surface in &layout.surfaces {
-        add(surface.rect);
-    }
-    for target in &layout.targets {
-        add(target.rect);
-    }
-    union
 }
 
 #[derive(Default)]
@@ -409,6 +370,7 @@ impl Paint {
         BoardLayout {
             surfaces: self.rest_surfaces,
             targets: self.rest,
+            page_canvases: Vec::new(),
         }
     }
 }
@@ -432,7 +394,7 @@ pub fn hit_board_scene<'a>(
     x: f64,
     y: f64,
 ) -> Option<&'a BoardTarget> {
-    hit_scene(surfaces, targets, x, y, false)
+    hit_scene(surfaces, targets, x, y, false, None)
 }
 
 /// Like [`hit_gaze`], with the same covering-grid occlusion as [`hit_board_scene`].
@@ -442,7 +404,20 @@ pub fn hit_gaze_scene<'a>(
     x: f64,
     y: f64,
 ) -> Option<&'a BoardTarget> {
-    hit_scene(surfaces, targets, x, y, true)
+    hit_gaze_scene_engaged(surfaces, targets, x, y, None)
+}
+
+/// Gaze hit. While scanning, a zone uses `dwell`. Once `engaged_id` matches that
+/// zone (`id` or `page_id:id`), the hit is the convex hull of `dwell ∪ visual`,
+/// covering the chip, the dwell box, and the gap between them. Cells keep `dwell`.
+pub fn hit_gaze_scene_engaged<'a>(
+    surfaces: &[BoardSurface],
+    targets: &'a [BoardTarget],
+    x: f64,
+    y: f64,
+    engaged_id: Option<&str>,
+) -> Option<&'a BoardTarget> {
+    hit_scene(surfaces, targets, x, y, true, engaged_id)
 }
 
 fn hit_scene<'a>(
@@ -451,6 +426,7 @@ fn hit_scene<'a>(
     x: f64,
     y: f64,
     gaze: bool,
+    engaged_id: Option<&str>,
 ) -> Option<&'a BoardTarget> {
     let cover = covering_surface(surfaces, x, y);
     let stack = page_stack_order(targets, surfaces);
@@ -458,8 +434,12 @@ fn hit_scene<'a>(
         if !target.interactive || buried_by_cover(target, cover, &stack) {
             return false;
         }
-        let hit = if gaze { target.dwell } else { target.rect };
-        if !hit.contains(x, y) {
+        let hit = if gaze {
+            gaze_hits(target, x, y, engaged_id)
+        } else {
+            target.rect.contains(x, y)
+        };
+        if !hit {
             return false;
         }
         match target.clip {
@@ -467,6 +447,163 @@ fn hit_scene<'a>(
             _ => true,
         }
     })
+}
+
+fn gaze_hits(target: &BoardTarget, x: f64, y: f64, engaged_id: Option<&str>) -> bool {
+    if zone_engaged(target, engaged_id) {
+        return point_in_poly(x, y, &accumulate_polygon(target));
+    }
+    target.dwell.contains(x, y)
+}
+
+fn zone_engaged(target: &BoardTarget, engaged_id: Option<&str>) -> bool {
+    if !target.grid_id.is_empty() {
+        return false;
+    }
+    let Some(engaged) = engaged_id.filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    engaged == target.id || engaged == format!("{}:{}", target.page_id, target.id)
+}
+
+/// Convex hull of a zone's dwell box and visual rect. Cells stay on `dwell`.
+fn accumulate_polygon(target: &BoardTarget) -> Vec<(f64, f64)> {
+    if !target.grid_id.is_empty() {
+        return rect_poly(target.dwell);
+    }
+    let visual = target.rect;
+    if visual.is_empty() || rects_equal(visual, target.dwell) {
+        return rect_poly(if target.dwell.is_empty() {
+            visual
+        } else {
+            target.dwell
+        });
+    }
+    let mut pts = Vec::with_capacity(8);
+    push_rect_corners(&mut pts, target.dwell);
+    push_rect_corners(&mut pts, visual);
+    let hull = convex_hull(pts);
+    if hull.is_empty() {
+        rect_poly(union_rect(target.dwell, visual))
+    } else {
+        hull
+    }
+}
+
+fn rects_equal(a: BoardRect, b: BoardRect) -> bool {
+    (a.x - b.x).abs() < 1e-9
+        && (a.y - b.y).abs() < 1e-9
+        && (a.w - b.w).abs() < 1e-9
+        && (a.h - b.h).abs() < 1e-9
+}
+
+fn union_rect(a: BoardRect, b: BoardRect) -> BoardRect {
+    if a.is_empty() {
+        return b;
+    }
+    if b.is_empty() {
+        return a;
+    }
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    BoardRect {
+        x,
+        y,
+        w: (a.x + a.w).max(b.x + b.w) - x,
+        h: (a.y + a.h).max(b.y + b.h) - y,
+    }
+}
+
+fn rect_poly(rect: BoardRect) -> Vec<(f64, f64)> {
+    if rect.is_empty() {
+        return Vec::new();
+    }
+    vec![
+        (rect.x, rect.y),
+        (rect.x + rect.w, rect.y),
+        (rect.x + rect.w, rect.y + rect.h),
+        (rect.x, rect.y + rect.h),
+    ]
+}
+
+fn push_rect_corners(pts: &mut Vec<(f64, f64)>, rect: BoardRect) {
+    if rect.is_empty() {
+        return;
+    }
+    pts.extend(rect_poly(rect));
+}
+
+fn convex_hull(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    pts.retain(|p| p.0.is_finite() && p.1.is_finite());
+    if pts.len() <= 1 {
+        return pts;
+    }
+    pts.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
+    pts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+    if pts.len() <= 2 {
+        return pts;
+    }
+    let mut lower = Vec::new();
+    for p in &pts {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], *p) <= 0.0 {
+            lower.pop();
+        }
+        lower.push(*p);
+    }
+    let mut upper = Vec::new();
+    for p in pts.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], *p) <= 0.0 {
+            upper.pop();
+        }
+        upper.push(*p);
+    }
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
+}
+
+fn cross(o: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+}
+
+fn point_in_poly(x: f64, y: f64, poly: &[(f64, f64)]) -> bool {
+    if poly.len() < 3 {
+        return false;
+    }
+    let mut winding = 0;
+    for i in 0..poly.len() {
+        let a = poly[i];
+        let b = poly[(i + 1) % poly.len()];
+        if on_segment(a, b, x, y) {
+            return true;
+        }
+        if a.1 <= y {
+            if b.1 > y && cross(a, b, (x, y)) > 0.0 {
+                winding += 1;
+            }
+        } else if b.1 <= y && cross(a, b, (x, y)) < 0.0 {
+            winding -= 1;
+        }
+    }
+    winding != 0
+}
+
+fn on_segment(a: (f64, f64), b: (f64, f64), x: f64, y: f64) -> bool {
+    let cross_z = (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0);
+    if cross_z.abs() > 1e-7 {
+        return false;
+    }
+    let dot = (x - a.0) * (b.0 - a.0) + (y - a.1) * (b.1 - a.1);
+    if dot < -1e-7 {
+        return false;
+    }
+    let len2 = (b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1);
+    dot <= len2 + 1e-7
 }
 
 fn covering_surface(surfaces: &[BoardSurface], x: f64, y: f64) -> Option<&BoardSurface> {
@@ -1501,13 +1638,20 @@ mod tests {
         for file in ["main.xml", "compose.xml", "main_settings_host.xml"] {
             let page = load_layout(file);
             let layout = layout_scene(&page, screen(), &page.show_layers, &|_| false, false);
-            assert!(
-                layout
-                    .surfaces
-                    .iter()
-                    .any(|surface| surface.grid_id == "board" || surface.page_id == "main"),
-                "{file} emitted no grid surface"
-            );
+            if file == "main.xml" {
+                assert!(
+                    layout.surfaces.is_empty(),
+                    "main.xml layer 1 paints chips, not a page box"
+                );
+            } else {
+                assert!(
+                    layout
+                        .surfaces
+                        .iter()
+                        .any(|surface| surface.grid_id == "board"),
+                    "{file} emitted no grid surface"
+                );
+            }
             let mut seen_shell = false;
             for surface in &layout.surfaces {
                 if surface.shell {
@@ -1691,15 +1835,25 @@ mod tests {
             Some([900.0, 900.0, 0.0, 0.0])
         );
         assert_eq!(show.blur, Some(15.0));
-        let page = dock
-            .surfaces
-            .iter()
-            .find(|surface| surface.grid_id.is_empty() && surface.page_id == "main")
-            .unwrap();
-        assert_eq!(page.background, "#aa000000");
-        assert_eq!(page.blur, Some(15.0));
+        assert!(
+            dock.surfaces
+                .iter()
+                .all(|surface| !surface.grid_id.is_empty()),
+            "main.xml must not emit a painted page background"
+        );
         assert_eq!(
-            page.radius.as_ref().map(|radius| radius.values.as_slice()),
+            dock.page_canvases
+                .iter()
+                .find(|(id, _)| id == "main")
+                .map(|(_, token)| token.as_str()),
+            Some("#aa000000")
+        );
+        assert_eq!(main.style.blur, Some(15.0));
+        assert_eq!(
+            main.style
+                .radius
+                .as_ref()
+                .map(|radius| radius.values.as_slice()),
             Some(&[16.0][..])
         );
 
@@ -1783,5 +1937,91 @@ mod tests {
             .targets
             .iter()
             .any(|target| target.background == "teal70"));
+    }
+
+    #[test]
+    fn main_layer_one_emits_no_page_background_surface() {
+        let main = load_layout("main.xml");
+        let dock = layout_scene(&main, screen(), &[1], &|_| false, false);
+        assert!(
+            dock.surfaces.is_empty(),
+            "layer 1 dock chips sit on the desktop; Page background is canvas only"
+        );
+        assert_eq!(
+            dock.page_canvases,
+            vec![("main".to_string(), "#aa000000".to_string())]
+        );
+    }
+
+    #[test]
+    fn engaged_dock_chips_hit_the_visual_and_the_gap() {
+        let main = load_layout("main.xml");
+        let dock = layout_scene(&main, screen(), &[1], &|_| false, false);
+        for id in ["show", "sleep", "rescue"] {
+            let chip = by_id(&dock.targets, id);
+            let dwell_pt = (
+                chip.dwell.x + chip.dwell.w * 0.5,
+                chip.dwell.y + chip.dwell.h * 0.5,
+            );
+            let visual_pt = (
+                chip.rect.x + chip.rect.w * 0.5,
+                chip.rect.y + chip.rect.h * 0.5,
+            );
+            let gap_pt = (
+                chip.rect.x + chip.rect.w * 0.5,
+                (chip.rect.y + chip.rect.h + chip.dwell.y) * 0.5,
+            );
+            assert!(
+                chip.dwell.y > chip.rect.y + chip.rect.h,
+                "{id} dwell should sit below the visual chip"
+            );
+
+            assert_eq!(
+                hit_gaze_scene(&dock.surfaces, &dock.targets, dwell_pt.0, dwell_pt.1)
+                    .map(|hit| hit.id.as_str()),
+                Some(id),
+                "{id} dwell must hit while scanning"
+            );
+            assert!(
+                hit_gaze_scene(&dock.surfaces, &dock.targets, visual_pt.0, visual_pt.1).is_none(),
+                "{id} visual must miss while scanning"
+            );
+            assert!(
+                hit_gaze_scene(&dock.surfaces, &dock.targets, gap_pt.0, gap_pt.1).is_none(),
+                "{id} gap must miss while scanning"
+            );
+
+            let engaged = Some(id);
+            assert_eq!(
+                hit_gaze_scene_engaged(
+                    &dock.surfaces,
+                    &dock.targets,
+                    dwell_pt.0,
+                    dwell_pt.1,
+                    engaged
+                )
+                .map(|hit| hit.id.as_str()),
+                Some(id),
+                "{id} dwell must hit when engaged"
+            );
+            assert_eq!(
+                hit_gaze_scene_engaged(
+                    &dock.surfaces,
+                    &dock.targets,
+                    visual_pt.0,
+                    visual_pt.1,
+                    engaged
+                )
+                .map(|hit| hit.id.as_str()),
+                Some(id),
+                "{id} visual must hit when engaged"
+            );
+            assert_eq!(
+                hit_gaze_scene_engaged(&dock.surfaces, &dock.targets, gap_pt.0, gap_pt.1, engaged)
+                    .map(|hit| hit.id.as_str()),
+                Some(id),
+                "{id} gap must hit when engaged"
+            );
+        }
     }
 }

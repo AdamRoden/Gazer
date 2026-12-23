@@ -94,28 +94,6 @@ impl PageStack {
         self.error.as_deref()
     }
 
-    pub fn layers_label(&self) -> String {
-        let Some(root) = &self.root else {
-            return String::new();
-        };
-        let layers = root
-            .shown
-            .iter()
-            .map(i32::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        if self.open.is_empty() {
-            return layers;
-        }
-        let names = self
-            .open
-            .iter()
-            .map(|page| page.doc.id.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("{layers} · {names}")
-    }
-
     pub fn layout(
         &mut self,
         screen: BoardScreen,
@@ -132,10 +110,12 @@ impl PageStack {
             let piece = layout_scene(&page.doc, screen, &page.shown, props, dwell_suspended);
             all.surfaces.extend(piece.surfaces);
             all.targets.extend(piece.targets);
+            all.page_canvases.extend(piece.page_canvases);
         }
         let master = layout_scene(&root.doc, screen, &root.shown, props, dwell_suspended);
         all.surfaces.extend(master.surfaces);
         all.targets.extend(master.targets);
+        all.page_canvases.extend(master.page_canvases);
         all
     }
 
@@ -157,10 +137,12 @@ impl PageStack {
             let piece = layout_scene(&page.doc, screen, &page.shown, props, dwell_suspended);
             all.surfaces.extend(piece.surfaces);
             all.targets.extend(piece.targets);
+            all.page_canvases.extend(piece.page_canvases);
         }
         let master = layout_scene(&root.doc, screen, root_shown, props, dwell_suspended);
         all.surfaces.extend(master.surfaces);
         all.targets.extend(master.targets);
+        all.page_canvases.extend(master.page_canvases);
         all
     }
 
@@ -620,5 +602,28 @@ mod tests {
             stack.go_back().unwrap_err(),
             "No page breadcrumb to go back to"
         );
+    }
+
+    #[test]
+    fn compose_open_loads_the_speak_page() {
+        let mut stack = PageStack::load_main();
+        stack.open_page("compose").unwrap();
+        let layout = stack.layout(screen(), "", &|_| false, false);
+        assert!(layout
+            .targets
+            .iter()
+            .any(|target| target.page_id == "compose"));
+        assert_eq!(
+            layout
+                .page_canvases
+                .iter()
+                .find(|(id, _)| id == "main")
+                .map(|(_, token)| token.as_str()),
+            Some("#aa000000")
+        );
+        assert!(layout
+            .surfaces
+            .iter()
+            .all(|surface| surface.page_id != "main" || !surface.grid_id.is_empty()));
     }
 }

@@ -17,6 +17,7 @@ use crate::gaze::{self, Tracker};
 use crate::head::Drive;
 use crate::icons::{self, Icons};
 use crate::inject;
+use crate::overlay::PaintedRegion;
 use crate::pages::PageStack;
 use crate::session::Session;
 use crate::theme::{contrast_on, mix, Rgba, Theme};
@@ -24,12 +25,12 @@ use crate::theme::{contrast_on, mix, Rgba, Theme};
 use gazer_core::page::{
     activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
     dispatch_decision, drawer_finished, drawer_scale, effects_of, hides_until_progress,
-    hit_board_scene, hit_gaze_scene, hover_shown, key_gravity_pick, layout_scene, map_drawer_rect,
-    progress_fill_slice, radial_ring_geom, resolved_corners, resolved_edges, uses_rapid_dwell,
-    ActionLoopBank, ActionSequence, ActionType, ActionWait, ArmKind, ArmedPointer, AutoClosePhase,
-    BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DispatchDecision,
-    DragPhase, DrawerPhase, DwellPhaseBank, DwellStateMachine, KeyGravityCell, KeyGravityQuery,
-    MoveMode, PageAction, PageDocument, HOVER_DELAY_MS,
+    hit_board_scene, hit_gaze_scene_engaged, hover_shown, key_gravity_pick, layout_scene,
+    map_drawer_rect, progress_fill_slice, radial_ring_geom, resolved_corners, resolved_edges,
+    uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, ArmKind,
+    ArmedPointer, AutoClosePhase, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface,
+    BoardTarget, DispatchDecision, DragPhase, DrawerPhase, DwellPhaseBank, DwellStateMachine,
+    KeyGravityCell, KeyGravityQuery, MoveMode, PageAction, PageDocument, HOVER_DELAY_MS,
 };
 
 enum ActionRun {
@@ -40,10 +41,9 @@ enum ActionRun {
 
 pub struct BoardView {
     stack: PageStack,
-    status: String,
     gaze: DwellStateMachine,
     tracker: Tracker,
-    painted: Vec<egui::Rect>,
+    painted: Vec<PaintedRegion>,
     profile: MappingProfile,
     icons: Icons,
     pointer: Pointer,
@@ -84,7 +84,6 @@ impl BoardView {
         tracker.set_tracker_pref(session.desktop().tracker_pref);
         Self {
             stack: PageStack::load_main(),
-            status: "Dock".to_string(),
             gaze: DwellStateMachine::default(),
             tracker,
             painted: Vec::new(),
@@ -137,11 +136,6 @@ impl BoardView {
     pub fn toggle_dwell_suspend(&mut self) {
         let on = !self.session.dwell_suspended();
         self.session.set_dwell_suspend(on);
-        self.status = if on {
-            "Dwell suspended".to_string()
-        } else {
-            "Dwell resumed".to_string()
-        };
     }
 
     pub fn screen_capture(&self) -> String {
@@ -162,17 +156,7 @@ impl BoardView {
     }
 
     pub fn load_live_page(&mut self, page: PageDocument) {
-        let name = if page.name.trim().is_empty() {
-            page.id.clone()
-        } else {
-            page.name.clone()
-        };
         self.stack.load_live_page(page);
-        self.status = if name.is_empty() {
-            "Live test".to_string()
-        } else {
-            name
-        };
         self.gaze.reset();
         self.cancel_sequence();
         self.loops.stop_all();
@@ -235,7 +219,6 @@ impl BoardView {
         let width = hit.rect.w.max(1.0);
         let ratio = ((x - hit.rect.x) / width) as f32;
         phrase.caret_utf16 = crate::phrase::caret_from_ratio(&phrase.text, ratio);
-        self.status = "Caret".to_string();
     }
 
     fn run_command(
@@ -271,6 +254,17 @@ impl BoardView {
             CommandOut::OpenSettings => {
                 self.open_settings = true;
                 notes.push("Settings".to_string());
+                false
+            }
+            CommandOut::OpenPage(id) => {
+                match self.stack.open_page(&id) {
+                    Ok(()) => notes.push(if id == "compose" {
+                        "Speak".to_string()
+                    } else {
+                        id
+                    }),
+                    Err(error) => notes.push(error),
+                }
                 false
             }
             CommandOut::Speak => {
@@ -348,8 +342,11 @@ impl BoardView {
         let screen = board_screen(viewport);
         if let Some(error) = self.stack.error() {
             self.painted.clear();
-            self.painted
-                .push(paint_status(&painter, response.rect.left_top(), error));
+            self.painted.push(PaintedRegion::rect(paint_status(
+                &painter,
+                response.rect.left_top(),
+                error,
+            )));
             return;
         }
         let phrase_text = phrase.text.clone();
@@ -419,11 +416,27 @@ impl BoardView {
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
         self.drive_assist(viewport, sample, now_ms);
         let overlay_owns = self.assist.owns_gaze();
+        let engaged_id = {
+            let hovered = self.gaze.hovered_item_id();
+            if !hovered.is_empty()
+                && (self.gaze.is_scan_grace_complete() || self.gaze.progress() > 0.0)
+            {
+                Some(hovered.to_string())
+            } else {
+                None
+            }
+        };
         let hit_index = sample.and_then(|(x, y, valid)| {
             if !valid || overlay_owns {
                 return None;
             }
-            let geometric = hit_gaze_scene(&layout.surfaces, &layout.targets, x, y)?;
+            let geometric = hit_gaze_scene_engaged(
+                &layout.surfaces,
+                &layout.targets,
+                x,
+                y,
+                engaged_id.as_deref(),
+            )?;
             if !live_target(geometric, self.session.dwell_suspended()) && !phrase_display(geometric)
             {
                 return None;
@@ -554,17 +567,6 @@ impl BoardView {
             self.tracker.head(),
             &theme,
         );
-        let status = paint_status(
-            &painter,
-            response.rect.left_top(),
-            &format!(
-                "{} · {} · layers {}",
-                self.status,
-                self.tracker.label(),
-                self.stack.layers_label(),
-            ),
-        );
-        self.painted.push(status);
         self.paint_assist(ui, &painter, viewport, snap.progress);
         if response.clicked() {
             if self.assist.splash.active() {
@@ -588,7 +590,7 @@ impl BoardView {
         }
     }
 
-    pub fn painted(&self) -> &[egui::Rect] {
+    pub fn painted(&self) -> &[PaintedRegion] {
         &self.painted
     }
 
@@ -601,14 +603,12 @@ impl BoardView {
             if let Some((x, y)) = self.aim_pixels() {
                 let events = self.pointer_arm.release_at(x, y);
                 let _ = inject::apply_pointer_events(&events);
-                self.status = "Drag release".to_string();
             }
             return false;
         }
         if !hit.phases.is_empty() {
             self.phases
                 .on_activated(&aim_key(hit), hit.phases.len() as i32);
-            self.status = hit.label.clone();
             return false;
         }
         if hit.action_loop {
@@ -622,11 +622,6 @@ impl BoardView {
             if !started {
                 self.sequence_cancel_if(&hit.page_id, &hit.id);
             }
-            self.status = if started {
-                format!("{} · loop", hit.label)
-            } else {
-                hit.label.clone()
-            };
             return false;
         }
         let actions = if hit.actions.is_empty() {
@@ -637,7 +632,7 @@ impl BoardView {
         if actions.is_empty() {
             return self.run_effects(hit, phrase, &hit.effects);
         }
-        self.start_sequence(actions, &hit.page_id, &hit.id, phrase, &hit.label)
+        self.start_sequence(actions, &hit.page_id, &hit.id, phrase)
     }
 
     fn start_sequence(
@@ -646,16 +641,13 @@ impl BoardView {
         page_id: &str,
         target_id: &str,
         phrase: &mut Phrase,
-        label: &str,
     ) -> bool {
         if dispatch_decision(&self.sequence, page_id, target_id) == DispatchDecision::CancelOnly {
             self.cancel_sequence();
-            self.status = label.to_string();
             return false;
         }
         self.cancel_sequence();
         self.sequence.begin(actions, page_id, target_id);
-        self.status = label.to_string();
         self.pump_sequence(phrase)
     }
 
@@ -689,9 +681,6 @@ impl BoardView {
             for action in &step {
                 match self.run_action(action, phrase, &mut notes) {
                     ActionRun::Wait => {
-                        if !notes.is_empty() {
-                            self.status = notes.join(" · ");
-                        }
                         return quit;
                     }
                     ActionRun::Quit => quit = true,
@@ -710,9 +699,7 @@ impl BoardView {
         if self.sequence.aborted() {
             self.finish_cancelled();
         }
-        if !notes.is_empty() {
-            self.status = notes.join(" · ");
-        }
+        let _ = notes;
         quit
     }
 
@@ -997,13 +984,7 @@ impl BoardView {
                 Err(error) => notes.push(error),
             }
         }
-        if !notes.is_empty() {
-            self.status = if hit.label.is_empty() {
-                notes.join(" · ")
-            } else {
-                format!("{} · {}", hit.label, notes.join(" · "))
-            };
-        }
+        let _ = notes;
         quit
     }
 
@@ -1039,7 +1020,7 @@ impl BoardView {
         }
         let due = self.loops.due(self.now_ms);
         for (page, target, actions) in due {
-            let _ = self.start_sequence(actions, &page, &target, phrase, &target);
+            let _ = self.start_sequence(actions, &page, &target, phrase);
         }
     }
 
@@ -1098,7 +1079,7 @@ impl BoardView {
         };
         let page_id = page_id.to_string();
         let target_id = target_id.to_string();
-        let _ = self.start_sequence(actions, &page_id, &target_id, phrase, key);
+        let _ = self.start_sequence(actions, &page_id, &target_id, phrase);
     }
 
     fn cancel_sequence(&mut self) {
@@ -1226,6 +1207,7 @@ impl BoardView {
         dwell_progress: f64,
     ) {
         let theme = Theme::from_settings(self.session.settings_doc());
+        let mut assist_painted = Vec::new();
         crate::overlays::paint(
             ui,
             painter,
@@ -1234,11 +1216,13 @@ impl BoardView {
             &theme,
             &mut self.icons,
             self.session.show_magnifier(),
-            &mut self.painted,
+            &mut assist_painted,
             self.now_ms,
             self.last_aim,
             dwell_progress,
         );
+        self.painted
+            .extend(assist_painted.into_iter().map(PaintedRegion::rect));
     }
 
     fn run_assist_tool(&mut self, name: &str) -> String {
@@ -1619,7 +1603,7 @@ fn paint_layout(
     session: &Session,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<PaintedRegion>,
 ) {
     for page_id in page_paint_order(layout) {
         paint_page_layer(
@@ -1644,6 +1628,9 @@ fn page_paint_order(layout: &BoardLayout) -> Vec<String> {
     for target in &layout.targets {
         note(&target.page_id);
     }
+    for (page_id, _) in &layout.page_canvases {
+        note(page_id);
+    }
     order
 }
 
@@ -1659,13 +1646,13 @@ fn paint_page_layer(
     session: &Session,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<PaintedRegion>,
 ) {
     let canvas = page_canvas(layout, page_id, theme);
     let opacity = look.opacity_for(page_id);
     for surface in &layout.surfaces {
         if surface.page_id == page_id && surface.shell == shell {
-            painted.push(surface_rect(origin, surface));
+            painted.push(painted_surface(origin, surface));
             paint_surface(painter, origin, surface, theme, canvas, 1.0, opacity);
         }
     }
@@ -1681,7 +1668,7 @@ fn paint_page_layer(
         if hides_until_progress(target.rect, target.dwell) && !show_progress {
             continue;
         }
-        painted.push(chip_rect(origin, target));
+        painted.push(painted_chip(origin, target));
         let mut live = target.clone();
         let role = target.role.trim().to_ascii_lowercase();
         if role == "swatch" || role == "swatchrect" {
@@ -1733,6 +1720,18 @@ fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Re
     rect
 }
 
+fn painted_chip(origin: egui::Pos2, target: &BoardTarget) -> PaintedRegion {
+    PaintedRegion::rounded(
+        chip_rect(origin, target),
+        corner_points(target.radius.as_ref(), chip_rect(origin, target), 1.0),
+    )
+}
+
+fn painted_surface(origin: egui::Pos2, surface: &BoardSurface) -> PaintedRegion {
+    let rect = surface_rect(origin, surface);
+    PaintedRegion::rounded(rect, corner_points(surface.radius.as_ref(), rect, 1.0))
+}
+
 fn chip_rect(origin: egui::Pos2, target: &BoardTarget) -> egui::Rect {
     chip_rect_scaled(origin, target, 1.0)
 }
@@ -1764,10 +1763,10 @@ fn clip_rect_scaled(origin: egui::Pos2, clip: BoardRect, scale: f32) -> egui::Re
 
 fn page_canvas(layout: &BoardLayout, page_id: &str, theme: &Theme) -> Rgba {
     layout
-        .surfaces
+        .page_canvases
         .iter()
-        .find(|surface| surface.page_id == page_id && surface.grid_id.is_empty())
-        .map(|surface| theme.page_canvas(&surface.background))
+        .find(|(id, _)| id == page_id)
+        .map(|(_, token)| theme.page_canvas(token))
         .unwrap_or(theme.bg_main)
 }
 
@@ -2110,14 +2109,13 @@ fn paint_chrome(
     );
 }
 
-fn frost_fill(fill: Rgba, canvas: Rgba, blur: f64) -> Rgba {
-    let amount = (blur / 64.0).clamp(0.0, 1.0);
-    let base = if fill.a == 0 { canvas } else { fill };
-    let lifted = mix(base, Rgba::rgb(255, 255, 255), 0.08 + 0.10 * amount);
-    let alpha = ((f64::from(base.a) / 255.0) * (0.72 + 0.18 * amount) * 255.0)
-        .round()
-        .clamp(40.0, 230.0) as u8;
-    lifted.with_alpha(alpha.max(base.a.saturating_sub(20)))
+fn frost_fill(fill: Rgba, canvas: Rgba, _blur: f64) -> Rgba {
+    // Qt glass tints the blurred desktop with the authored fill.
+    if fill.a == 0 {
+        canvas
+    } else {
+        fill
+    }
 }
 
 fn paint_edges(
@@ -2169,15 +2167,24 @@ fn corner_radius(
     rect: egui::Rect,
     scale: f32,
 ) -> egui::CornerRadius {
+    let pts = corner_points(radius, rect, scale);
+    egui::CornerRadius {
+        nw: pts[0].round() as u8,
+        ne: pts[1].round() as u8,
+        se: pts[2].round() as u8,
+        sw: pts[3].round() as u8,
+    }
+}
+
+fn corner_points(
+    radius: Option<&gazer_core::page::PageBox>,
+    rect: egui::Rect,
+    scale: f32,
+) -> [f32; 4] {
     let raw = resolved_corners(radius, 8.0);
     let max = (rect.width().min(rect.height()) * 0.5).max(0.0);
-    let fit = |value: f64| ((value as f32) * scale).clamp(0.0, max).round() as u8;
-    egui::CornerRadius {
-        nw: fit(raw[0]),
-        ne: fit(raw[1]),
-        se: fit(raw[2]),
-        sw: fit(raw[3]),
-    }
+    let fit = |value: f64| ((value as f32) * scale).clamp(0.0, max);
+    [fit(raw[0]), fit(raw[1]), fit(raw[2]), fit(raw[3])]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2849,8 +2856,11 @@ fn paint_progress(
         )
         .intersect(rect);
         if fill_rect.width() > 0.0 && fill_rect.height() > 0.0 {
-            painter.rect_filled(
-                fill_rect,
+            // Clip the rounded chip to the fill slice so fillup never squares
+            // off `radius="900,900,0,0"` top corners.
+            let clipped = painter.with_clip_rect(fill_rect);
+            clipped.rect_filled(
+                rect,
                 corner_radius(target.radius.as_ref(), rect, scale),
                 color32(fill_color),
             );
@@ -3209,6 +3219,8 @@ mod tests {
         assert_eq!(corners.ne, 50);
         assert_eq!(corners.se, 0);
         assert_eq!(corners.sw, 0);
+        let frost = frost_fill(Rgba::rgba(0, 0, 0, 0x99), Rgba::rgb(10, 10, 11), 15.0);
+        assert_eq!(frost, Rgba::rgba(0, 0, 0, 0x99));
         let edges = gazer_core::page::resolved_edges(
             Some(&gazer_core::page::PageBox {
                 values: vec![4.0, 1.0, 0.0, 2.0],
