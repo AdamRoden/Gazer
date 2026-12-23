@@ -156,15 +156,19 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
 
 /// Build a live numpad page for `settings.edit.<key>`.
 pub fn numpad_page(key: &str, buffer: &str) -> PageDocument {
-    let mut doc = PageDocument::default();
-    doc.id = "settings_numpad".to_string();
-    doc.name = format!("Edit {key}");
-    doc.show_layers = vec![1];
-    let mut grid = PageGrid::default();
-    grid.id = "board".to_string();
-    grid.rows = 5;
-    grid.columns = 4;
-    grid.desktop_mode = true;
+    let mut doc = PageDocument {
+        id: "settings_numpad".to_string(),
+        name: format!("Edit {key}"),
+        show_layers: vec![1],
+        ..PageDocument::default()
+    };
+    let mut grid = PageGrid {
+        id: "board".to_string(),
+        rows: 5,
+        columns: 4,
+        desktop_mode: true,
+        ..PageGrid::default()
+    };
     let keys = [
         ("n_clear", "Clear", "settings.numpad.clear", 0, 0),
         ("n_value", buffer, "", 0, 1),
@@ -199,15 +203,19 @@ pub fn numpad_page(key: &str, buffer: &str) -> PageDocument {
 
 /// Build a live color page for `settings.edit.color.<key>`.
 pub fn color_page(key: &str, hex: &str) -> PageDocument {
-    let mut doc = PageDocument::default();
-    doc.id = "settings_color".to_string();
-    doc.name = format!("Color {key}");
-    doc.show_layers = vec![1];
-    let mut grid = PageGrid::default();
-    grid.id = "board".to_string();
-    grid.rows = 4;
-    grid.columns = 4;
-    grid.desktop_mode = true;
+    let mut doc = PageDocument {
+        id: "settings_color".to_string(),
+        name: format!("Color {key}"),
+        show_layers: vec![1],
+        ..PageDocument::default()
+    };
+    let mut grid = PageGrid {
+        id: "board".to_string(),
+        rows: 4,
+        columns: 4,
+        desktop_mode: true,
+        ..PageGrid::default()
+    };
     let swatches = [
         ("#1E97F3", 0, 0),
         ("#0B57D0", 0, 1),
