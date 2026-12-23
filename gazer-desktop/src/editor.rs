@@ -280,10 +280,7 @@ impl PageEditor {
             response.rect,
             page,
             &self.shown,
-            BoardScreen {
-                width: PREVIEW_WIDTH,
-                height: PREVIEW_HEIGHT,
-            },
+            BoardScreen::new(PREVIEW_WIDTH, PREVIEW_HEIGHT),
             &mut self.icons,
         );
     }
