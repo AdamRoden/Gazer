@@ -638,6 +638,7 @@ mod tests {
             ..SpeakSettings::default()
         };
         let desktop = DesktopSettings {
+            dwell_sequence: vec![1200],
             scan_grace_ms: 220,
             tracker_pref: 1,
             ..DesktopSettings::default()
