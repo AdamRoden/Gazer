@@ -95,40 +95,48 @@ impl eframe::App for SpeakApp {
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        let tools = egui::Window::new("Gazer")
+        let editor = self.surface == Surface::Editor;
+        let mut tools_window = egui::Window::new("Gazer")
             .default_pos([16.0, 16.0])
-            .default_width(440.0)
-            .resizable(true)
-            .show(ui.ctx(), |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(self.surface == Surface::Speak, "Speak")
-                        .clicked()
-                    {
-                        self.surface = Surface::Speak;
-                    }
-                    if ui
-                        .selectable_label(self.surface == Surface::Editor, "Editor")
-                        .clicked()
-                    {
-                        self.surface = Surface::Editor;
-                    }
-                    if ui
-                        .selectable_label(self.surface == Surface::Settings, "Settings")
-                        .clicked()
-                    {
-                        self.surface = Surface::Settings;
-                    }
-                    if ui.button("Close").clicked() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
-                match self.surface {
-                    Surface::Speak => self.speak.ui(ui),
-                    Surface::Editor => self.editor.ui(ui),
-                    Surface::Settings => self.speak.settings_ui(ui),
+            .default_width(if editor { 980.0 } else { 440.0 })
+            .resizable(true);
+        if editor {
+            tools_window = tools_window.min_width(860.0).min_height(560.0);
+        }
+        let tools = tools_window.show(ui.ctx(), |ui| {
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(self.surface == Surface::Speak, "Speak")
+                    .clicked()
+                {
+                    self.surface = Surface::Speak;
+                }
+                if ui
+                    .selectable_label(self.surface == Surface::Editor, "Editor")
+                    .clicked()
+                {
+                    self.surface = Surface::Editor;
+                }
+                if ui
+                    .selectable_label(self.surface == Surface::Settings, "Settings")
+                    .clicked()
+                {
+                    self.surface = Surface::Settings;
+                }
+                if ui.button("Close").clicked() {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
+            match self.surface {
+                Surface::Speak => self.speak.ui(ui),
+                Surface::Editor => self.editor.ui(ui),
+                Surface::Settings => self.speak.settings_ui(ui),
+            }
+        });
+        if let Some(page) = self.editor.take_live_page() {
+            self.board.load_live_page(page);
+            self.surface = Surface::Speak;
+        }
         if self.surface == Surface::Settings {
             if self.speak.take_head_action() == crate::settings::HeadFormAction::Recenter {
                 if let Some(head) = self.board.recenter_head() {

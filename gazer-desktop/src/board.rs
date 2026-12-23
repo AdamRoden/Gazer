@@ -19,7 +19,7 @@ use crate::inject;
 use crate::pages::PageStack;
 use crate::session::Session;
 
-use gazer_core::page::{hit_board, hit_gaze, BoardScreen, BoardTarget};
+use gazer_core::page::{hit_board, hit_gaze, layout_page, BoardScreen, BoardTarget, PageDocument};
 
 pub struct BoardView {
     stack: PageStack,
@@ -53,6 +53,21 @@ impl BoardView {
             head: Drive::load(),
             session,
         }
+    }
+
+    pub fn load_live_page(&mut self, page: PageDocument) {
+        let name = if page.name.trim().is_empty() {
+            page.id.clone()
+        } else {
+            page.name.clone()
+        };
+        self.stack.load_live_page(page);
+        self.status = if name.is_empty() {
+            "Live test".to_string()
+        } else {
+            name
+        };
+        self.gaze = GazeClock::default();
     }
 
     pub fn apply_desktop(&mut self, desktop: &gazer_core::DesktopSettings) {
@@ -139,18 +154,13 @@ impl BoardView {
                 &painter,
                 viewport.min,
                 target,
+                1.0,
                 fill_for(&gaze_id, &aim_key(target), tick),
                 &label,
             );
             if !target.icon.is_empty() {
                 let chip = chip_rect(viewport.min, target);
-                let icon_rect = if target.label.is_empty() {
-                    chip.shrink(10.0)
-                } else {
-                    chip.with_max_y(chip.center().y)
-                };
-                self.icons
-                    .paint(ui.ctx(), &painter, &target.icon, icon_rect);
+                paint_icon(ui.ctx(), &painter, &mut self.icons, target, chip, 1.0);
             }
         }
         let status = paint_status(
@@ -493,9 +503,13 @@ fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Re
 }
 
 fn chip_rect(origin: egui::Pos2, target: &BoardTarget) -> egui::Rect {
+    chip_rect_scaled(origin, target, 1.0)
+}
+
+fn chip_rect_scaled(origin: egui::Pos2, target: &BoardTarget, scale: f32) -> egui::Rect {
     egui::Rect::from_min_size(
-        origin + egui::vec2(target.rect.x as f32, target.rect.y as f32),
-        egui::vec2(target.rect.w as f32, target.rect.h as f32),
+        origin + egui::vec2(target.rect.x as f32 * scale, target.rect.y as f32 * scale),
+        egui::vec2(target.rect.w as f32 * scale, target.rect.h as f32 * scale),
     )
 }
 
@@ -503,18 +517,20 @@ fn paint_target(
     painter: &egui::Painter,
     origin: egui::Pos2,
     target: &BoardTarget,
+    scale: f32,
     progress: f32,
     caption: &str,
 ) {
-    let rect = chip_rect(origin, target);
-    painter.rect_filled(rect, 8.0, fill_color(&target.background));
+    let rect = chip_rect_scaled(origin, target, scale);
+    let radius = 8.0 * scale;
+    painter.rect_filled(rect, radius, fill_color(&target.background));
     if progress > 0.0 {
         let alpha = (progress * 120.0).clamp(0.0, 120.0) as u8;
-        painter.rect_filled(rect, 8.0, egui::Color32::from_white_alpha(alpha));
+        painter.rect_filled(rect, radius, egui::Color32::from_white_alpha(alpha));
     }
     painter.rect_stroke(
         rect,
-        8.0,
+        radius,
         egui::Stroke::new(1.0, egui::Color32::from_white_alpha(40)),
         egui::StrokeKind::Inside,
     );
@@ -528,9 +544,57 @@ fn paint_target(
             at,
             egui::Align2::CENTER_CENTER,
             caption,
-            egui::FontId::proportional(14.0),
+            egui::FontId::proportional((14.0 * scale).max(8.0)),
             text_color(&target.foreground),
         );
+    }
+}
+
+fn paint_icon(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    icons: &mut Icons,
+    target: &BoardTarget,
+    chip: egui::Rect,
+    scale: f32,
+) {
+    let icon_rect = if target.label.is_empty() {
+        chip.shrink(10.0 * scale)
+    } else {
+        chip.with_max_y(chip.center().y)
+    };
+    icons.paint(ctx, painter, &target.icon, icon_rect);
+}
+
+/// Draw a page into `viewport`, scaled to fit, with the same chips as the live board.
+pub(crate) fn paint_preview(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    viewport: egui::Rect,
+    page: &PageDocument,
+    shown: &[i32],
+    screen: BoardScreen,
+    icons: &mut Icons,
+) {
+    let targets = layout_page(page, screen, shown);
+    let scale = ((viewport.width() as f64 / screen.width)
+        .min(viewport.height() as f64 / screen.height)) as f32;
+    let fitted = egui::vec2(screen.width as f32 * scale, screen.height as f32 * scale);
+    let origin = egui::pos2(
+        viewport.min.x + (viewport.width() - fitted.x) * 0.5,
+        viewport.min.y + (viewport.height() - fitted.y) * 0.5,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_size(origin, fitted),
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+    );
+    for target in &targets {
+        paint_target(painter, origin, target, scale, 0.0, &target.label);
+        if !target.icon.is_empty() {
+            let chip = chip_rect_scaled(origin, target, scale);
+            paint_icon(ctx, painter, icons, target, chip, scale);
+        }
     }
 }
 
