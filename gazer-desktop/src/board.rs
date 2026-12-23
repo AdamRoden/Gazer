@@ -22,12 +22,20 @@ use crate::theme::{contrast_on, mix, Rgba, Theme};
 
 use gazer_core::page::{
     activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
-    drawer_finished, drawer_scale, hides_until_progress, hit_board_scene, hit_gaze_scene,
-    hover_shown, key_gravity_pick, layout_scene, map_drawer_rect, progress_fill_slice,
-    radial_ring_geom, resolved_corners, resolved_edges, uses_rapid_dwell, AutoClosePhase,
-    BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DrawerPhase, DwellStateMachine,
-    KeyGravityCell, KeyGravityQuery, PageDocument, HOVER_DELAY_MS,
+    dispatch_decision, drawer_finished, drawer_scale, effects_of, hides_until_progress,
+    hit_board_scene, hit_gaze_scene, hover_shown, key_gravity_pick, layout_scene, map_drawer_rect,
+    progress_fill_slice, radial_ring_geom, resolved_corners, resolved_edges, uses_rapid_dwell,
+    ActionLoopBank, ActionSequence, ActionType, ActionWait, ArmKind, ArmedPointer, AutoClosePhase,
+    BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DispatchDecision,
+    DragPhase, DrawerPhase, DwellPhaseBank, DwellStateMachine, KeyGravityCell, KeyGravityQuery,
+    MoveMode, PageAction, PageDocument, HOVER_DELAY_MS,
 };
+
+enum ActionRun {
+    Continue,
+    Wait,
+    Quit,
+}
 
 pub struct BoardView {
     stack: PageStack,
@@ -51,6 +59,16 @@ pub struct BoardView {
     last_root_shown: Vec<i32>,
     idle_started_ms: i64,
     idle_running: bool,
+    sequence: ActionSequence,
+    loops: ActionLoopBank,
+    phases: DwellPhaseBank,
+    pointer_arm: ArmedPointer,
+    arm_source: String,
+    last_hover: String,
+    now_ms: i64,
+    speak_wait: bool,
+    phase_src: HashMap<String, Vec<Vec<PageAction>>>,
+    key_holds: Vec<(String, i64)>,
 }
 
 impl BoardView {
@@ -80,6 +98,16 @@ impl BoardView {
             last_root_shown: Vec::new(),
             idle_started_ms: 0,
             idle_running: false,
+            sequence: ActionSequence::default(),
+            loops: ActionLoopBank::default(),
+            phases: DwellPhaseBank::default(),
+            pointer_arm: ArmedPointer::default(),
+            arm_source: String::new(),
+            last_hover: String::new(),
+            now_ms: 0,
+            speak_wait: false,
+            phase_src: HashMap::new(),
+            key_holds: Vec::new(),
         }
     }
 
@@ -96,6 +124,9 @@ impl BoardView {
             name
         };
         self.gaze.reset();
+        self.cancel_sequence();
+        self.loops.stop_all();
+        let _ = self.mods.release_all();
         self.flash_id.clear();
         self.dismiss_shown = None;
         self.drawer_phase = DrawerPhase::Idle;
@@ -125,8 +156,14 @@ impl BoardView {
         }
         let phrase_text = phrase.text.clone();
         self.session.set_frame(
-            phrase.shift,
-            self.mods.down("LWin"),
+            phrase.shift || self.mods.down("shift"),
+            self.mods.locked("shift"),
+            self.mods.down("ctrl"),
+            self.mods.locked("ctrl"),
+            self.mods.down("alt"),
+            self.mods.locked("alt"),
+            self.mods.down("win"),
+            self.mods.locked("win"),
             self.pointer.holding("left"),
             self.pointer.holding("middle"),
             self.pointer.holding("right"),
@@ -134,8 +171,18 @@ impl BoardView {
         self.session.set_expanded(self.stack.expanded());
         let now = ui.input(|input| input.time);
         let now_ms = (now * 1000.0) as i64;
+        self.now_ms = now_ms;
+        self.mods.set_now(now_ms);
+        let _ = self.mods.tick_timeouts();
+        self.tick_key_holds();
         self.tick_drawer(now_ms);
         self.tick_auto_close(now_ms);
+        if self.session.dwell_suspended() {
+            let _ = self.mods.release_all();
+            let _ = inject::apply_pointer_events(&self.pointer_arm.cancel());
+            self.cancel_sequence();
+            self.loops.stop_all();
+        }
         let session = &self.session;
         let mut layout = if let Some(shown) = &self.dismiss_shown {
             self.stack.layout_with_root_shown(
@@ -154,6 +201,19 @@ impl BoardView {
             )
         };
         apply_drawer_motion(&mut layout, self.drawer_scale_now(now_ms));
+        self.phase_src.clear();
+        for target in &layout.targets {
+            if !target.phases.is_empty() {
+                self.phase_src.insert(
+                    aim_key(target),
+                    target
+                        .phases
+                        .iter()
+                        .map(|phase| phase.actions.clone())
+                        .collect(),
+                );
+            }
+        }
         self.drive_assist();
         self.head.tick(&self.tracker, &self.profile, now);
         crate::guard::beat();
@@ -189,6 +249,18 @@ impl BoardView {
             }
         }
         let valid = sample.map(|(_, _, valid)| valid).unwrap_or(false);
+        if item_id != self.last_hover {
+            if !self.last_hover.is_empty() {
+                self.commit_phase(&self.last_hover.clone(), phrase);
+            }
+            if item_id.is_empty() {
+                self.loops.clear_all_engage_latches();
+            }
+            self.last_hover = item_id.clone();
+        }
+        self.tick_sequence(phrase);
+        self.tick_armed_pointer(sample, &item_id, phrase);
+        self.tick_loops(phrase);
         if blocked {
             self.gaze.leave();
         }
@@ -205,7 +277,7 @@ impl BoardView {
             {
                 self.flash_id = snap.hovered_id.clone();
                 self.flash_started_ms = now_ms;
-                if self.activate(hit, phrase) {
+                if self.activate_target(hit, phrase) {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -225,6 +297,9 @@ impl BoardView {
             || flash_on
             || self.drawer_phase != DrawerPhase::Idle
             || !fade_ids.is_empty()
+            || self.sequence.is_waiting()
+            || self.loops.any_active()
+            || self.pointer_arm.armed()
         {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
@@ -278,7 +353,7 @@ impl BoardView {
             if !live_target(hit, self.session.dwell_suspended()) {
                 return;
             }
-            if self.activate(hit, phrase) {
+            if self.activate_target(hit, phrase) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
@@ -288,11 +363,302 @@ impl BoardView {
         &self.painted
     }
 
-    fn activate(&mut self, hit: &BoardTarget, phrase: &mut Phrase) -> bool {
-        use gazer_core::page::BoardEffect;
+    fn activate_target(&mut self, hit: &BoardTarget, phrase: &mut Phrase) -> bool {
+        if self.pointer_arm.drag_phase() == DragPhase::Pressed {
+            if let Some((x, y)) = self.aim_pixels() {
+                let events = self.pointer_arm.release_at(x, y);
+                let _ = inject::apply_pointer_events(&events);
+                self.status = "Drag release".to_string();
+            }
+            return false;
+        }
+        if !hit.phases.is_empty() {
+            self.phases
+                .on_activated(&aim_key(hit), hit.phases.len() as i32);
+            self.status = hit.label.clone();
+            return false;
+        }
+        if hit.action_loop {
+            let started = self.loops.toggle(
+                &hit.page_id,
+                &hit.id,
+                hit.actions.clone(),
+                &hit.bind,
+                self.now_ms,
+            );
+            if !started {
+                self.sequence_cancel_if(&hit.page_id, &hit.id);
+            }
+            self.status = if started {
+                format!("{} · loop", hit.label)
+            } else {
+                hit.label.clone()
+            };
+            return false;
+        }
+        let actions = if hit.actions.is_empty() {
+            Vec::new()
+        } else {
+            hit.actions.clone()
+        };
+        if actions.is_empty() {
+            return self.run_effects(hit, phrase, &hit.effects);
+        }
+        self.start_sequence(actions, &hit.page_id, &hit.id, phrase, &hit.label)
+    }
+
+    fn start_sequence(
+        &mut self,
+        actions: Vec<PageAction>,
+        page_id: &str,
+        target_id: &str,
+        phrase: &mut Phrase,
+        label: &str,
+    ) -> bool {
+        if dispatch_decision(&self.sequence, page_id, target_id) == DispatchDecision::CancelOnly {
+            self.cancel_sequence();
+            self.status = label.to_string();
+            return false;
+        }
+        self.cancel_sequence();
+        self.sequence.begin(actions, page_id, target_id);
+        self.status = label.to_string();
+        self.pump_sequence(phrase)
+    }
+
+    fn pump_sequence(&mut self, phrase: &mut Phrase) -> bool {
+        let mut quit = false;
+        let mut notes = Vec::new();
+        loop {
+            if self.sequence.tick(self.now_ms) {
+                continue;
+            }
+            let mut step = Vec::new();
+            if !self.sequence.pop_step(self.now_ms, &mut step) {
+                break;
+            }
+            if step
+                .first()
+                .is_some_and(|action| action.ty == ActionType::ShowLayers)
+            {
+                if step.iter().any(|action| action.breadcrumb) {
+                    self.stack.push_breadcrumb();
+                }
+                let page_id = self.sequence.source_page_id().to_string();
+                for action in &step {
+                    let effect = BoardEffect::ShowLayers(action.layers.clone());
+                    if let Err(error) = self.stack.effect(&effect, &page_id) {
+                        notes.push(error);
+                    }
+                }
+                continue;
+            }
+            for action in &step {
+                match self.run_action(action, phrase, &mut notes) {
+                    ActionRun::Wait => {
+                        if !notes.is_empty() {
+                            self.status = notes.join(" · ");
+                        }
+                        return quit;
+                    }
+                    ActionRun::Quit => quit = true,
+                    ActionRun::Continue => {}
+                }
+            }
+        }
+        if self.sequence.idle() && !self.sequence.aborted() {
+            let page = self.sequence.source_page_id().to_string();
+            let target = self.sequence.target_id().to_string();
+            self.sequence.complete();
+            if !page.is_empty() {
+                self.loops.notify_pass_finished(&page, &target, self.now_ms);
+            }
+        }
+        if self.sequence.aborted() {
+            self.finish_cancelled();
+        }
+        if !notes.is_empty() {
+            self.status = notes.join(" · ");
+        }
+        quit
+    }
+
+    fn run_action(
+        &mut self,
+        action: &PageAction,
+        phrase: &mut Phrase,
+        notes: &mut Vec<String>,
+    ) -> ActionRun {
+        if action.breadcrumb
+            && matches!(
+                action.ty,
+                ActionType::Nav | ActionType::HostPage | ActionType::ShowLayers
+            )
+        {
+            self.stack.push_breadcrumb();
+        }
+        if action.ty == ActionType::GoBack {
+            if let Err(error) = self.stack.go_back() {
+                notes.push(error);
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::Ahk {
+            match inject::run_ahk(&action.ahk_source) {
+                Ok(note) if !note.is_empty() => notes.push(note),
+                Ok(_) => {}
+                Err(error) => notes.push(error),
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::LeftDrag {
+            if self.pointer_arm.armed() {
+                let events = self.pointer_arm.cancel();
+                let _ = inject::apply_pointer_events(&events);
+                notes.push("Drag cancel".to_string());
+            } else {
+                self.pointer_arm.arm(ArmKind::LeftDrag);
+                self.arm_source = format!(
+                    "{}:{}",
+                    self.sequence.source_page_id(),
+                    self.sequence.target_id()
+                );
+                notes.push("Drag".to_string());
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::Move
+            && matches!(action.move_mode, MoveMode::Absolute | MoveMode::Relative)
+        {
+            let x = action.move_x.value.round() as i32;
+            let y = action.move_y.value.round() as i32;
+            let result = if action.move_mode == MoveMode::Relative {
+                inject::move_by(x, y)
+            } else {
+                inject::move_to(x, y)
+            };
+            if let Err(error) = result {
+                notes.push(error);
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::Move && action.move_mode == MoveMode::Gaze {
+            self.pointer_arm.arm(ArmKind::Move);
+            self.arm_source = format!(
+                "{}:{}",
+                self.sequence.source_page_id(),
+                self.sequence.target_id()
+            );
+            self.sequence.start_wait(action);
+            notes.push("Gaze move".to_string());
+            return ActionRun::Wait;
+        }
+        if action.ty == ActionType::MoveAndClick {
+            self.pointer_arm
+                .arm_click(&action.button, action.click_kind);
+            self.arm_source = format!(
+                "{}:{}",
+                self.sequence.source_page_id(),
+                self.sequence.target_id()
+            );
+            self.sequence.start_wait(action);
+            notes.push("Gaze click".to_string());
+            return ActionRun::Wait;
+        }
+        if action.ty == ActionType::Speak {
+            let text = if action.speak_text.is_empty() {
+                phrase.text.clone()
+            } else {
+                action.speak_text.clone()
+            };
+            actions::speak(&text);
+            notes.push("Speaking".to_string());
+            if crate::tts::busy() {
+                self.speak_wait = true;
+                self.sequence.start_wait(action);
+                return ActionRun::Wait;
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::Send && action.send_duration_ms > 0 {
+            let key = action.send_key.clone();
+            let _ = inject::key_down(&key);
+            self.key_holds.push((
+                key.clone(),
+                self.now_ms
+                    .saturating_add(i64::from(action.send_duration_ms)),
+            ));
+            notes.push(key);
+            return ActionRun::Continue;
+        }
+        let page_id = self.sequence.source_page_id().to_string();
+        let effects = effects_of(&page_id, std::slice::from_ref(action));
+        if effects.is_empty() {
+            return ActionRun::Continue;
+        }
+        let dummy = BoardTarget {
+            id: self.sequence.target_id().to_string(),
+            label: String::new(),
+            rect: BoardRect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            interactive: true,
+            background: String::new(),
+            foreground: String::new(),
+            dwell: BoardRect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            scan_ms: None,
+            activation: None,
+            page_id,
+            effects: effects.clone(),
+            icon: String::new(),
+            bind: String::new(),
+            setting_key: String::new(),
+            clip: None,
+            suspend_exempt: false,
+            shell: false,
+            border_color: String::new(),
+            radius: None,
+            thickness: None,
+            blur: None,
+            caption: String::new(),
+            role: String::new(),
+            text_style: String::new(),
+            icon_tint: String::new(),
+            icon_placement: String::new(),
+            progress_color: String::new(),
+            grid_id: String::new(),
+            progress_style: None,
+            dwell_grace: None,
+            drawer_motion: false,
+            auto_close: false,
+            actions: Vec::new(),
+            phases: Vec::new(),
+            action_loop: false,
+        };
+        if self.run_effects(&dummy, phrase, &effects) {
+            ActionRun::Quit
+        } else {
+            ActionRun::Continue
+        }
+    }
+
+    fn run_effects(
+        &mut self,
+        hit: &BoardTarget,
+        phrase: &mut Phrase,
+        effects: &[BoardEffect],
+    ) -> bool {
         let mut notes = Vec::new();
         let mut quit = false;
-        for effect in &hit.effects {
+        for effect in effects {
             let ran = match effect {
                 BoardEffect::Speak => {
                     actions::speak(&phrase.text);
@@ -320,6 +686,13 @@ impl BoardView {
                 | BoardEffect::GoBack
                 | BoardEffect::Host(_)
                 | BoardEffect::Scroll(_) => {
+                    if matches!(
+                        effect,
+                        BoardEffect::CloseAll | BoardEffect::CloseSelf | BoardEffect::CloseOthers
+                    ) {
+                        let _ = self.mods.release_all();
+                        self.loops.stop_all();
+                    }
                     if let Err(error) = self.stack.effect(effect, &hit.page_id) {
                         notes.push(error);
                     }
@@ -329,6 +702,14 @@ impl BoardView {
                     let point = self.aim_pixels();
                     actions::at_gaze(&mut self.pointer, effect, point)
                 }
+                BoardEffect::LeftDrag { .. } => {
+                    self.pointer_arm.arm(ArmKind::LeftDrag);
+                    Ok(Some("Drag".to_string()))
+                }
+                BoardEffect::Ahk(source) => match inject::run_ahk(source) {
+                    Ok(note) => Ok(if note.is_empty() { None } else { Some(note) }),
+                    Err(error) => Err(error),
+                },
                 BoardEffect::ClearPhrase
                 | BoardEffect::Backspace
                 | BoardEffect::DeleteWord
@@ -363,12 +744,138 @@ impl BoardView {
                 Err(error) => notes.push(error),
             }
         }
-        self.status = if notes.is_empty() {
-            hit.label.clone()
-        } else {
-            format!("{} · {}", hit.label, notes.join(" · "))
-        };
+        if !notes.is_empty() {
+            self.status = if hit.label.is_empty() {
+                notes.join(" · ")
+            } else {
+                format!("{} · {}", hit.label, notes.join(" · "))
+            };
+        }
         quit
+    }
+
+    fn tick_key_holds(&mut self) {
+        let now = self.now_ms;
+        let mut keep = Vec::new();
+        for (key, until) in self.key_holds.drain(..) {
+            if now >= until {
+                let _ = inject::key_up(&key);
+                let _ = self.mods.release_one_shot();
+            } else {
+                keep.push((key, until));
+            }
+        }
+        self.key_holds = keep;
+    }
+
+    fn tick_sequence(&mut self, phrase: &mut Phrase) {
+        if (self.speak_wait || self.sequence.wait() == ActionWait::Speak) && !crate::tts::busy() {
+            self.speak_wait = false;
+            if self.sequence.note_speak_finished() {
+                let _ = self.pump_sequence(phrase);
+            }
+        }
+        if self.sequence.tick(self.now_ms) {
+            let _ = self.pump_sequence(phrase);
+        }
+    }
+
+    fn tick_loops(&mut self, phrase: &mut Phrase) {
+        if !self.sequence.idle() {
+            return;
+        }
+        let due = self.loops.due(self.now_ms);
+        for (page, target, actions) in due {
+            let _ = self.start_sequence(actions, &page, &target, phrase, &target);
+        }
+    }
+
+    fn tick_armed_pointer(
+        &mut self,
+        sample: Option<(f64, f64, bool)>,
+        item_id: &str,
+        phrase: &mut Phrase,
+    ) {
+        if self.pointer_arm.drag_phase() == DragPhase::Pressed {
+            if let Some((x, y)) = self.aim_pixels() {
+                let events = self.pointer_arm.follow(x, y);
+                let _ = inject::apply_pointer_events(&events);
+            }
+            return;
+        }
+        if !self.pointer_arm.armed() {
+            return;
+        }
+        let Some((_, _, true)) = sample else {
+            return;
+        };
+        if !item_id.is_empty() && item_id == self.arm_source {
+            return;
+        }
+        let Some((x, y)) = self.aim_pixels() else {
+            return;
+        };
+        let kind = self.pointer_arm.kind();
+        let events = self.pointer_arm.place(x, y);
+        let _ = inject::apply_pointer_events(&events);
+        if kind == Some(ArmKind::LeftDrag) {
+            return;
+        }
+        self.sequence.note_gaze_moved();
+        if self.sequence.note_gaze_disarmed() {
+            let _ = self.pump_sequence(phrase);
+        } else if self.sequence.aborted() {
+            self.finish_cancelled();
+        }
+        self.arm_source.clear();
+    }
+
+    fn commit_phase(&mut self, key: &str, phrase: &mut Phrase) {
+        let Some(index) = self.phases.take_commit(key) else {
+            return;
+        };
+        let Some(phases) = self.phase_src.get(key).cloned() else {
+            return;
+        };
+        let Some(actions) = phases.get(index as usize).cloned() else {
+            return;
+        };
+        let Some((page_id, target_id)) = key.split_once(':') else {
+            return;
+        };
+        let page_id = page_id.to_string();
+        let target_id = target_id.to_string();
+        let _ = self.start_sequence(actions, &page_id, &target_id, phrase, key);
+    }
+
+    fn cancel_sequence(&mut self) {
+        if self.sequence.idle()
+            && self.sequence.held_buttons().is_empty()
+            && !self.sequence.aborted()
+        {
+            return;
+        }
+        let waiting_gaze = self.sequence.wait() == ActionWait::GazeMove;
+        self.finish_cancelled();
+        if waiting_gaze {
+            let events = self.pointer_arm.cancel();
+            let _ = inject::apply_pointer_events(&events);
+        }
+    }
+
+    fn sequence_cancel_if(&mut self, page_id: &str, target_id: &str) {
+        if self.sequence.matches_target(page_id, target_id) {
+            self.cancel_sequence();
+        }
+    }
+
+    fn finish_cancelled(&mut self) {
+        let held = self.sequence.held_buttons().to_vec();
+        self.sequence.cancel();
+        for button in held {
+            let _ = self.pointer.set_held(&button, false);
+        }
+        self.speak_wait = false;
     }
 
     fn drive_assist(&mut self) {
@@ -530,6 +1037,16 @@ impl BoardView {
     }
 }
 
+impl Drop for BoardView {
+    fn drop(&mut self) {
+        let _ = self.mods.release_all();
+        let events = self.pointer_arm.cancel();
+        let _ = inject::apply_pointer_events(&events);
+        self.loops.stop_all();
+        self.sequence.cancel();
+    }
+}
+
 fn shipped_profile() -> MappingProfile {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/mappings/default.json");
     load_mapping_file(&path).unwrap_or(MappingProfile {
@@ -589,7 +1106,7 @@ fn apply_dwell_for(gaze: &mut DwellStateMachine, target: &BoardTarget, session: 
     gaze.set_scan_grace_ms(scan);
     gaze.set_invalid_grace_ms(grace);
     gaze.set_dwell_sequence(&steps);
-    gaze.set_rescan_after_step(false);
+    gaze.set_rescan_after_step(!target.phases.is_empty());
 }
 
 fn bias_character(

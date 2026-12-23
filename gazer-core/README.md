@@ -29,6 +29,8 @@ The Qt app still loads and saves boards with `PageLoader` and `PageWriter`. A mi
 
 `page::layout_page` places the visible layer of one page on a screen. `page::layout_scene` also emits grid and page surfaces. `desktopMode` uses `BoardScreen.work_area` when it is set. `page::hit_board` returns the front interactive painted rect. `page::hit_gaze` uses the dwell box, which can sit off the screen. `hit_board_scene` / `hit_gaze_scene` skip targets buried by a covering grid on a page in front. Shell targets sit in front of the other cells. A scrolling grid still shares its slot and clips sliced cells.
 
+`page::sequence` holds the action runner (`ActionSequence`, timed `Wait`, `actionLoop`, dwell phases), `ModifierState` (`Up` → `Down` → `Locked` → `Up`), `ArmedPointer` (gaze move/click and two-point `LeftDrag`), and `NavHistory` for `GoBack`. These machines are deterministic; the desktop injects keys and pointer events.
+
 ## Mapping profiles
 
 `mapping::load_mapping_json` and `mapping::load_mapping_file` read a command profile into the same steps `MappingLoader` builds. A command name maps to an ordered list of outputs (`keyTap`, `keyCombo`, `text`, mouse steps, `gamepadButton`, `gamepadAxis`). A missing `schemaVersion` is 1. A value of the wrong JSON type is ignored, matching `QJsonValue` `toString` / `toInt` / `toDouble`. Non-array commands and non-object steps are skipped.

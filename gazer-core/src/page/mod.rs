@@ -11,6 +11,7 @@ pub mod dwell;
 mod edit;
 mod geom;
 mod load;
+pub mod sequence;
 mod types;
 mod write;
 
@@ -25,9 +26,16 @@ pub use dwell::{
     MIN_FLASH_MS, PAGE_FADE_OPACITY,
 };
 pub use geom::{
-    hit_board, hit_board_scene, hit_gaze, hit_gaze_scene, layout_page, layout_scene, layout_with,
-    BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, TypedText,
+    effects_of, hit_board, hit_board_scene, hit_gaze, hit_gaze_scene, layout_page, layout_scene,
+    layout_with, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget,
+    TypedText,
 };
 pub use load::{load_page_file, load_page_xml};
+pub use sequence::{
+    action_wait_kind, dispatch_decision, ActionLoopBank, ActionSequence, ActionWait, ArmKind,
+    ArmedPointer, DispatchDecision, DragPhase, DwellPhaseBank, ModEdge, ModHold, ModifierState,
+    NavHistory, NavMark, PointerEvent, SequenceItem, LOOP_FIRST_DELAY_MS, LOOP_MAX_MS,
+    LOOP_NEXT_DELAY_MS, NAV_HISTORY_CAP,
+};
 pub use types::*;
 pub use write::write_page_xml;

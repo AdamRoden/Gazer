@@ -462,12 +462,15 @@ pub fn configure(config: SpeechConfig) {
     let _ = host().tx.send(Command::Configure(config));
 }
 
+static SPEAKING: AtomicU64 = AtomicU64::new(0);
+
 pub fn speak(text: &str) {
     let text = text.trim();
     if text.is_empty() {
         return;
     }
     let gen = host().gen.fetch_add(1, Ordering::SeqCst) + 1;
+    SPEAKING.store(gen, Ordering::SeqCst);
     stop_playback();
     let _ = host().tx.send(Command::Speak {
         gen,
@@ -477,8 +480,13 @@ pub fn speak(text: &str) {
 
 pub fn cancel() {
     let gen = host().gen.fetch_add(1, Ordering::SeqCst) + 1;
+    SPEAKING.store(0, Ordering::SeqCst);
     stop_playback();
     let _ = host().tx.send(Command::Cancel { gen });
+}
+
+pub fn busy() -> bool {
+    SPEAKING.load(Ordering::SeqCst) != 0
 }
 
 fn current_config() -> SpeechConfig {
@@ -500,6 +508,9 @@ fn worker(rx: Receiver<Command>) {
                     continue;
                 }
                 speak_now(&text, &config, gen);
+                if gen == host().gen.load(Ordering::SeqCst) {
+                    SPEAKING.store(0, Ordering::SeqCst);
+                }
             }
         }
     }

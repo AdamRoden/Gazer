@@ -20,10 +20,17 @@ struct Assist {
 
 struct Frame {
     shift: bool,
+    shift_locked: bool,
+    ctrl: bool,
+    ctrl_locked: bool,
+    alt: bool,
+    alt_locked: bool,
     win: bool,
+    win_locked: bool,
     left: bool,
     middle: bool,
     right: bool,
+    any_mod: bool,
 }
 
 #[derive(PartialEq)]
@@ -86,10 +93,17 @@ impl Session {
             },
             frame: Frame {
                 shift: false,
+                shift_locked: false,
+                ctrl: false,
+                ctrl_locked: false,
+                alt: false,
+                alt_locked: false,
                 win: false,
+                win_locked: false,
                 left: false,
                 middle: false,
                 right: false,
+                any_mod: false,
             },
             doc,
             raw,
@@ -128,13 +142,34 @@ impl Session {
         lock_key.ends_with(".locked") && self.prop(&lock_key)
     }
 
-    pub fn set_frame(&mut self, shift: bool, win: bool, left: bool, middle: bool, right: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_frame(
+        &mut self,
+        shift: bool,
+        shift_locked: bool,
+        ctrl: bool,
+        ctrl_locked: bool,
+        alt: bool,
+        alt_locked: bool,
+        win: bool,
+        win_locked: bool,
+        left: bool,
+        middle: bool,
+        right: bool,
+    ) {
         self.frame = Frame {
             shift,
+            shift_locked,
+            ctrl,
+            ctrl_locked,
+            alt,
+            alt_locked,
             win,
+            win_locked,
             left,
             middle,
             right,
+            any_mod: shift || ctrl || alt || win,
         };
     }
 
@@ -148,8 +183,19 @@ impl Session {
             "settings.dwell.custom" => {
                 self.preset().is_none() && self.doc.get("dwellSequence").is_some()
             }
-            "mod.shift" | "mod.shift.locked" => self.frame.shift,
-            "mod.win" | "mod.win.locked" => self.frame.win,
+            "mod.any" => self.frame.any_mod,
+            "mod.shift" => self.frame.shift,
+            "mod.shift.down" => self.frame.shift && !self.frame.shift_locked,
+            "mod.shift.locked" => self.frame.shift_locked,
+            "mod.ctrl" => self.frame.ctrl,
+            "mod.ctrl.down" => self.frame.ctrl && !self.frame.ctrl_locked,
+            "mod.ctrl.locked" => self.frame.ctrl_locked,
+            "mod.alt" => self.frame.alt,
+            "mod.alt.down" => self.frame.alt && !self.frame.alt_locked,
+            "mod.alt.locked" => self.frame.alt_locked,
+            "mod.win" => self.frame.win,
+            "mod.win.down" => self.frame.win && !self.frame.win_locked,
+            "mod.win.locked" => self.frame.win_locked,
             "mouse.leftHold" => self.frame.left,
             "mouse.middleHold" => self.frame.middle,
             "mouse.rightHold" => self.frame.right,
@@ -536,10 +582,17 @@ mod tests {
             },
             frame: Frame {
                 shift: false,
+                shift_locked: false,
+                ctrl: false,
+                ctrl_locked: false,
+                alt: false,
+                alt_locked: false,
                 win: false,
+                win_locked: false,
                 left: false,
                 middle: false,
                 right: false,
+                any_mod: false,
             },
             doc: Value::Object(serde_json::Map::new()),
             raw: String::new(),
@@ -570,10 +623,17 @@ mod tests {
             },
             frame: Frame {
                 shift: false,
+                shift_locked: false,
+                ctrl: false,
+                ctrl_locked: false,
+                alt: false,
+                alt_locked: false,
                 win: false,
+                win_locked: false,
                 left: false,
                 middle: false,
                 right: false,
+                any_mod: false,
             },
             doc: Value::Object(serde_json::Map::new()),
             raw: String::new(),
