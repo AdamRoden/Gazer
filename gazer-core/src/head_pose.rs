@@ -196,9 +196,6 @@ impl HeadConfig {
         if let Some(Value::Bool(enabled)) = object.get("headPoseEnabled") {
             self.enabled = *enabled;
         }
-        if let Some(Value::Bool(origin_set)) = object.get("headPoseOriginSet") {
-            self.origin_set = *origin_set;
-        }
         if let Some(origin) = object.get("headPoseOrigin").and_then(Value::as_object) {
             self.origin = Pose {
                 yaw: number(origin.get("yaw")),
@@ -213,6 +210,9 @@ impl HeadConfig {
                 position_valid: true,
             };
             self.origin_set = true;
+        }
+        if let Some(Value::Bool(origin_set)) = object.get("headPoseOriginSet") {
+            self.origin_set = *origin_set;
         }
         if let Some(list) = object.get("headPoseMaps").and_then(Value::as_array) {
             self.maps.clear();
