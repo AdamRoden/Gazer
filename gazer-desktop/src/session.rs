@@ -791,26 +791,82 @@ impl Session {
             .unwrap_or_default())
     }
 
+    pub fn color_draft(&self) -> Option<&str> {
+        self.editor
+            .as_ref()
+            .filter(|editor| editor.color)
+            .map(|editor| editor.buffer.as_str())
+    }
+
+    pub fn set_color_draft(&mut self, hex: &str) {
+        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.color) {
+            if editor.buffer != hex {
+                editor.buffer = hex.to_string();
+                self.editor_dirty = true;
+            }
+        }
+    }
+
+    pub fn pick_color_field(&mut self, rect: gazer_core::page::BoardRect, x: f64, y: f64) {
+        let Some(hex) = self.color_draft().map(str::to_string) else {
+            return;
+        };
+        let color =
+            crate::theme::parse_css_color(&hex).unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+        let (h, _, _, a) = crate::theme::rgb_to_hsv(color);
+        let field_x = rect.x + 2.0;
+        let field_y = rect.y + 2.0;
+        let field_w = (rect.w - 4.0).max(1.0);
+        let field_h = (rect.h - 4.0).max(1.0);
+        let handle = (field_w.min(field_h) * 0.035).clamp(7.0, 12.0);
+        let span_x = (field_w - 2.0 * handle).max(1.0);
+        let span_y = (field_h - 2.0 * handle).max(1.0);
+        let s = ((x - field_x - handle) / span_x).clamp(0.0, 1.0);
+        let v = (1.0 - (y - field_y - handle) / span_y).clamp(0.0, 1.0);
+        let next =
+            crate::theme::hsv_to_rgb(h, (s * 255.0).round() as u8, (v * 255.0).round() as u8, a);
+        self.set_color_draft(&crate::theme::hex_of(next));
+    }
+
+    pub fn pick_color_slider(&mut self, channel: &str, t: f64) {
+        let Some(hex) = self.color_draft().map(str::to_string) else {
+            return;
+        };
+        let mut color =
+            crate::theme::parse_css_color(&hex).unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+        let (_, s, v, _) = crate::theme::rgb_to_hsv(color);
+        let t = t.clamp(0.0, 1.0);
+        match channel {
+            "h" => {
+                color = crate::theme::hsv_to_rgb((t * 359.0).round() as i32, s, v, color.a);
+            }
+            "a" => {
+                color.a = (t * 255.0).round() as u8;
+            }
+            _ => return,
+        }
+        self.set_color_draft(&crate::theme::hex_of(color));
+    }
+
     fn color_command(&mut self, command: &str) -> Result<String, String> {
         if let Some(index) = command.strip_prefix("settings.color.palette.") {
-            let swatches = [
-                "#1E97F3",
-                "#0B57D0",
-                "#81C995",
-                "#FDD663",
-                "#F28B82",
-                "#FFFFFF",
-                "#202124",
-                "#99FF473D",
-            ];
             if let (Some(editor), Ok(index)) = (self.editor.as_mut(), index.parse::<usize>()) {
-                if let Some(hex) = swatches.get(index) {
-                    editor.buffer = (*hex).to_string();
+                let alpha = crate::theme::parse_css_color(&editor.buffer)
+                    .map(|color| color.a)
+                    .unwrap_or(255);
+                if let Some(color) = crate::theme::picker_palette_color(index, alpha) {
+                    editor.buffer = crate::theme::hex_of(color);
                     let note = editor.buffer.clone();
                     self.editor_dirty = true;
                     return Ok(note);
                 }
             }
+        }
+        if let Some(dir) = command.strip_prefix("settings.color.nudge.") {
+            return self.nudge_color_channel(dir);
+        }
+        if let Some(dir) = command.strip_prefix("settings.color.field.") {
+            return self.nudge_color_field(dir);
         }
         match command {
             "settings.color.cancel" | "settings.hex.cancel" => {
@@ -837,6 +893,59 @@ impl Session {
                 .unwrap_or_default()),
             _ => Ok(command.to_string()),
         }
+    }
+
+    fn nudge_color_channel(&mut self, rest: &str) -> Result<String, String> {
+        let Some(editor) = self.editor.as_mut().filter(|editor| editor.color) else {
+            return Ok(rest.to_string());
+        };
+        let (channel, dir) = if let Some(channel) = rest.strip_suffix(".inc") {
+            (channel, 1)
+        } else if let Some(channel) = rest.strip_suffix(".dec") {
+            (channel, -1)
+        } else {
+            return Ok(rest.to_string());
+        };
+        let mut color = crate::theme::parse_css_color(&editor.buffer)
+            .unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+        let (h, s, v, a) = crate::theme::rgb_to_hsv(color);
+        match channel {
+            "h" => {
+                let next = (h + dir).rem_euclid(360);
+                color = crate::theme::hsv_to_rgb(next, s, v, a);
+            }
+            "a" => {
+                let pct = ((f32::from(a) * 100.0) / 255.0).round() as i32;
+                let next = (pct + dir).clamp(0, 100);
+                color.a = ((next as f32) * 255.0 / 100.0).round() as u8;
+            }
+            _ => return Ok(rest.to_string()),
+        }
+        editor.buffer = crate::theme::hex_of(color);
+        self.editor_dirty = true;
+        Ok(editor.buffer.clone())
+    }
+
+    fn nudge_color_field(&mut self, dir: &str) -> Result<String, String> {
+        let Some(editor) = self.editor.as_mut().filter(|editor| editor.color) else {
+            return Ok(dir.to_string());
+        };
+        let mut color = crate::theme::parse_css_color(&editor.buffer)
+            .unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+        let (h, s, v, a) = crate::theme::rgb_to_hsv(color);
+        let pct = |value: u8| ((f32::from(value) * 100.0) / 255.0).round() as i32;
+        let from_pct = |value: i32| ((value.clamp(0, 100) as f32) * 255.0 / 100.0).round() as u8;
+        let (ds, dv) = match dir {
+            "up" => (0, 1),
+            "down" => (0, -1),
+            "left" => (-1, 0),
+            "right" => (1, 0),
+            _ => return Ok(dir.to_string()),
+        };
+        color = crate::theme::hsv_to_rgb(h, from_pct(pct(s) + ds), from_pct(pct(v) + dv), a);
+        editor.buffer = crate::theme::hex_of(color);
+        self.editor_dirty = true;
+        Ok(editor.buffer.clone())
     }
 
     fn refresh_from_doc(&mut self) -> Result<(), String> {
@@ -1201,5 +1310,25 @@ mod tests {
         session.setting("settings.numpad.digit.0").unwrap();
         session.setting("settings.numpad.save").unwrap();
         assert_eq!(session.label("scanGraceMs"), "200 ms");
+    }
+
+    #[test]
+    fn color_picker_uses_the_full_palette_and_keeps_alpha() {
+        let mut session = Session::blank();
+        session
+            .setting("settings.edit.color.customPrimaryColor")
+            .unwrap();
+        session.setting("settings.color.nudge.a.dec").unwrap();
+        session.setting("settings.color.palette.0").unwrap();
+        let draft = session.color_draft().unwrap().to_string();
+        assert!(draft.starts_with('#') && draft.len() == 9, "{draft}");
+        session.setting("settings.color.field.right").unwrap();
+        session.setting("settings.color.save").unwrap();
+        let saved = session
+            .settings_doc()
+            .get("customPrimaryColor")
+            .and_then(|value| value.as_str())
+            .unwrap();
+        assert!(saved.starts_with('#'));
     }
 }
