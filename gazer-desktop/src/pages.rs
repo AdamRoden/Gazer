@@ -22,6 +22,18 @@ pub struct PageStack {
 }
 
 impl PageStack {
+    pub fn load_live_page(&mut self, mut doc: PageDocument) {
+        fill_document(&mut doc);
+        let shown = if doc.show_layers.is_empty() {
+            vec![1]
+        } else {
+            doc.show_layers.clone()
+        };
+        self.root = Some(LivePage { doc, shown });
+        self.open.clear();
+        self.error = None;
+    }
+
     pub fn load_main() -> Self {
         let mut stack = Self {
             root: None,
@@ -204,6 +216,15 @@ impl PageStack {
     }
 }
 
+pub fn fill_document(doc: &mut PageDocument) {
+    let mut stack = if doc.id.is_empty() {
+        Vec::new()
+    } else {
+        vec![doc.id.clone()]
+    };
+    fill_grids(&mut doc.grids, &mut stack);
+}
+
 fn load_filled(id: &str) -> Result<PageDocument, String> {
     let mut stack = Vec::new();
     load_filled_in(id, &mut stack)
@@ -384,5 +405,18 @@ mod tests {
         let speak = stack.layout(screen(), "", &|_| false, false).targets;
         assert!(speak.iter().any(|target| target.label == "Speech"));
         assert!(speak.iter().all(|target| target.label != "Presets"));
+    }
+
+    #[test]
+    fn a_live_page_replaces_the_dock() {
+        let mut stack = PageStack::load_main();
+        let xml = r#"<Page id="live" name="Live"><Grid rows="1" columns="1"><Button id="go" label="Go"/></Grid></Page>"#;
+        let page = gazer_core::page::load_page_xml(xml).unwrap();
+        stack.load_live_page(page);
+        let targets = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(targets
+            .iter()
+            .any(|target| target.page_id == "live" && target.label == "Go"));
+        assert!(targets.iter().all(|target| target.page_id != "main"));
     }
 }
