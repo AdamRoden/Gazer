@@ -109,7 +109,7 @@ fn send_text(value: &str) -> Result<(), String> {
 }
 
 fn key_input(stroke: &Stroke, up: bool) -> KeyStroke {
-    let scan = unsafe { MapVirtualKeyW(u32::from(stroke.vk), 0) } as u16;
+    let scan = map_virtual_key(u32::from(stroke.vk)) as u16;
     let mut flags = if up { KEYUP } else { 0 };
     if stroke.extended {
         flags |= EXTENDED;
@@ -143,13 +143,11 @@ fn send_keys(inputs: &[KeyStroke]) -> Result<(), String> {
     if inputs.is_empty() {
         return Ok(());
     }
-    let sent = unsafe {
-        SendInput(
-            inputs.len() as u32,
-            inputs.as_ptr().cast(),
-            size_of::<KeyStroke>() as i32,
-        )
-    };
+    let sent = send_input(
+        inputs.len() as u32,
+        inputs.as_ptr().cast(),
+        size_of::<KeyStroke>() as i32,
+    );
     if sent == inputs.len() as u32 {
         Ok(())
     } else {
@@ -256,10 +254,10 @@ fn mouse_move(dx: i32, dy: i32, absolute: bool) -> Result<(), String> {
     if !absolute {
         return send_mouse(&[mouse_input(dx, dy, 0, MOVE)]);
     }
-    let origin_x = unsafe { GetSystemMetrics(76) };
-    let origin_y = unsafe { GetSystemMetrics(77) };
-    let width = unsafe { GetSystemMetrics(78) }.max(1);
-    let height = unsafe { GetSystemMetrics(79) }.max(1);
+    let origin_x = system_metric(76);
+    let origin_y = system_metric(77);
+    let width = system_metric(78).max(1);
+    let height = system_metric(79).max(1);
     let x = (dx - origin_x) * 65535 / (width - 1).max(1);
     let y = (dy - origin_y) * 65535 / (height - 1).max(1);
     send_mouse(&[mouse_input(x, y, 0, MOVE | ABSOLUTE)])
@@ -427,6 +425,55 @@ pub(crate) fn apply_pointer_events(
 }
 
 pub(crate) fn cursor() -> Option<(i32, i32)> {
+    cursor_pos()
+}
+
+pub(crate) fn primary_pixels() -> (i32, i32) {
+    primary_metrics()
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
+fn send_mouse(inputs: &[MouseStroke]) -> Result<(), String> {
+    let sent = send_input(
+        inputs.len() as u32,
+        inputs.as_ptr().cast(),
+        size_of::<MouseStroke>() as i32,
+    );
+    if sent == inputs.len() as u32 {
+        Ok(())
+    } else {
+        Err("SendInput failed".to_string())
+    }
+}
+
+#[cfg(windows)]
+fn send_input(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32 {
+    unsafe { SendInput(count, inputs, size) }
+}
+
+#[cfg(not(windows))]
+fn send_input(_count: u32, _inputs: *const std::ffi::c_void, _size: i32) -> u32 {
+    _count
+}
+
+#[cfg(windows)]
+fn map_virtual_key(code: u32) -> u32 {
+    unsafe { MapVirtualKeyW(code, 0) }
+}
+
+#[cfg(not(windows))]
+fn map_virtual_key(_code: u32) -> u32 {
+    0
+}
+
+#[cfg(windows)]
+fn cursor_pos() -> Option<(i32, i32)> {
     let mut point = WinPoint { x: 0, y: 0 };
     if unsafe { GetCursorPos(&mut point) } == 0 {
         None
@@ -435,31 +482,37 @@ pub(crate) fn cursor() -> Option<(i32, i32)> {
     }
 }
 
-pub(crate) fn primary_pixels() -> (i32, i32) {
-    unsafe { (GetSystemMetrics(0), GetSystemMetrics(1)) }
+#[cfg(not(windows))]
+fn cursor_pos() -> Option<(i32, i32)> {
+    None
 }
 
-#[repr(C)]
-struct WinPoint {
-    x: i32,
-    y: i32,
+#[cfg(windows)]
+fn primary_metrics() -> (i32, i32) {
+    (system_metric(0), system_metric(1))
 }
 
-fn send_mouse(inputs: &[MouseStroke]) -> Result<(), String> {
-    let sent = unsafe {
-        SendInput(
-            inputs.len() as u32,
-            inputs.as_ptr().cast(),
-            size_of::<MouseStroke>() as i32,
-        )
-    };
-    if sent == inputs.len() as u32 {
-        Ok(())
-    } else {
-        Err("SendInput failed".to_string())
+#[cfg(not(windows))]
+fn primary_metrics() -> (i32, i32) {
+    (1920, 1080)
+}
+
+#[cfg(windows)]
+fn system_metric(index: i32) -> i32 {
+    unsafe { GetSystemMetrics(index) }
+}
+
+#[cfg(not(windows))]
+fn system_metric(index: i32) -> i32 {
+    match index {
+        0 | 78 => 1920,
+        1 | 79 => 1080,
+        _ => 0,
     }
 }
 
+#[cfg(windows)]
+#[link(name = "user32")]
 extern "system" {
     fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
     fn MapVirtualKeyW(code: u32, map: u32) -> u32;

@@ -48,7 +48,7 @@ pub fn clear() {
 }
 
 fn beat_path() -> PathBuf {
-    std::env::temp_dir().join("gazer-desktop-beat")
+    crate::paths::guard_beat()
 }
 
 fn read_beat() -> Option<(u32, u128)> {
@@ -66,6 +66,7 @@ fn now_ms() -> u128 {
         .unwrap_or(0)
 }
 
+#[cfg(windows)]
 fn take_mutex() -> bool {
     let name: Vec<u16> = "Local\\GazerDesktopGuard"
         .encode_utf16()
@@ -75,6 +76,12 @@ fn take_mutex() -> bool {
     !handle.is_null() && unsafe { GetLastError() } != 183
 }
 
+#[cfg(not(windows))]
+fn take_mutex() -> bool {
+    true
+}
+
+#[cfg(windows)]
 fn alive(pid: u32) -> bool {
     let handle = unsafe { OpenProcess(0x1000, 0, pid) };
     if handle.is_null() {
@@ -84,6 +91,12 @@ fn alive(pid: u32) -> bool {
     true
 }
 
+#[cfg(not(windows))]
+fn alive(pid: u32) -> bool {
+    std::path::Path::new(&format!("/proc/{pid}")).exists()
+}
+
+#[cfg(windows)]
 fn kill(pid: u32) -> bool {
     let handle = unsafe { OpenProcess(0x0001, 0, pid) };
     if handle.is_null() {
@@ -94,6 +107,16 @@ fn kill(pid: u32) -> bool {
     ok
 }
 
+#[cfg(not(windows))]
+fn kill(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .arg(pid.to_string())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn CreateMutexW(

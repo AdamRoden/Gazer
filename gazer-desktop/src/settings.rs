@@ -40,10 +40,7 @@ pub(crate) fn settings_path_in(appdata: &Path) -> PathBuf {
 
 /// Speak and desktop keys from the roaming settings file, or the Qt defaults.
 pub(crate) fn load_speak_settings() -> SpeakLoad {
-    let Some(appdata) = std::env::var_os("APPDATA") else {
-        return fallback(SpeakFile::Missing);
-    };
-    load_from_path(&settings_path_in(Path::new(&appdata)))
+    load_from_path(&crate::paths::settings_file())
 }
 
 pub(crate) fn load_from_path(path: &Path) -> SpeakLoad {
@@ -65,10 +62,11 @@ pub(crate) fn load_from_path(path: &Path) -> SpeakLoad {
     }
 }
 
-/// Roaming `settings.json`, when AppData is set.
+/// Roaming `settings.json` under the user data directory.
 pub(crate) fn settings_file() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(settings_path_in(Path::new(&appdata)))
+    let root = crate::paths::user_root();
+    let parent = root.parent().unwrap_or(root.as_path());
+    Some(settings_path_in(parent))
 }
 
 /// Text buffers for the dictionary and the abbreviation list.
@@ -511,10 +509,9 @@ fn parse_ms_list(text: &str, fallback: Vec<i32>) -> Vec<i32> {
     }
 }
 
-/// `%AppData%\Gazer\spoken-lines.txt`. One utterance per line.
+/// User `spoken-lines.txt`. One utterance per line.
 pub(crate) fn spoken_lines_path() -> Option<PathBuf> {
-    let appdata = std::env::var_os("APPDATA")?;
-    Some(Path::new(&appdata).join("Gazer").join("spoken-lines.txt"))
+    Some(crate::paths::spoken_lines())
 }
 
 /// Load the saved lines into the shared phrase bank. Once per process.

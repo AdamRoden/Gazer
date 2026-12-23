@@ -3,8 +3,6 @@
 //! Open pages paint oldest first. The master dock is last, so it stays in front.
 //! A grid `src` is filled from that layout file, and a Host action swaps the slot.
 
-use std::path::PathBuf;
-
 use gazer_core::compose_board::{stamp_compose, ComposeLive};
 use gazer_core::page::{
     layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, NavHistory, PageDocument,
@@ -429,9 +427,7 @@ fn load_filled_in(id: &str, stack: &mut Vec<String>) -> Result<PageDocument, Str
         return Err(format!("src cycle involving {id}"));
     }
     stack.push(id.to_string());
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../resources/layouts")
-        .join(format!("{id}.xml"));
+    let path = crate::paths::layout_file(id);
     let mut doc = load_page_file(&path)?;
     fill_grids(&mut doc.grids, stack);
     stack.pop();

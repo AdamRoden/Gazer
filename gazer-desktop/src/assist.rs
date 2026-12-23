@@ -522,6 +522,16 @@ pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     if width <= 0 || height <= 0 {
         return None;
     }
+    capture_impl(x, y, width, height)
+}
+
+#[cfg(not(windows))]
+fn capture_impl(_x: i32, _y: i32, _width: i32, _height: i32) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(windows)]
+fn capture_impl(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     unsafe {
         let screen = GetDC(std::ptr::null_mut());
         if screen.is_null() {
@@ -570,6 +580,7 @@ pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     }
 }
 
+#[cfg(windows)]
 #[repr(C)]
 struct BitmapInfo {
     size: u32,
@@ -585,6 +596,7 @@ struct BitmapInfo {
     important: u32,
 }
 
+#[cfg(windows)]
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateCompatibleDC(dc: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
@@ -621,6 +633,7 @@ extern "system" {
     fn DeleteDC(dc: *mut std::ffi::c_void) -> i32;
 }
 
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn GetDC(hwnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;

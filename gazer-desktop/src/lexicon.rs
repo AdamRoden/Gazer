@@ -110,17 +110,7 @@ pub fn find_ranks_file() -> Option<PathBuf> {
 }
 
 fn ranks_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            out.push(dir.join("resources/predict/word-ranks.txt"));
-            out.push(dir.join("../resources/predict/word-ranks.txt"));
-            out.push(dir.join("../../resources/predict/word-ranks.txt"));
-            out.push(dir.join("../../../resources/predict/word-ranks.txt"));
-        }
-    }
-    out.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/predict/word-ranks.txt"));
-    out
+    vec![crate::paths::predict_ranks()]
 }
 
 fn normalize_prefix(prefix: &str) -> String {

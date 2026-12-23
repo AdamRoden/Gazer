@@ -6,7 +6,6 @@
 //! phrase. Mouse clicks, moves, and scrolls are sent. Gamepad steps wait for ViGEm.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 
 use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
@@ -72,6 +71,7 @@ pub struct BoardView {
     phase_src: HashMap<String, Vec<Vec<PageAction>>>,
     key_holds: Vec<(String, i64)>,
     open_editor: bool,
+    open_settings: bool,
     last_aim: Option<(f64, f64)>,
     lint_spans: Vec<(i32, i32)>,
     assist: AssistRuntime,
@@ -115,6 +115,7 @@ impl BoardView {
             phase_src: HashMap::new(),
             key_holds: Vec::new(),
             open_editor: false,
+            open_settings: false,
             last_aim: None,
             lint_spans: Vec::new(),
             assist: AssistRuntime::new(),
@@ -125,6 +126,35 @@ impl BoardView {
         let pending = self.open_editor;
         self.open_editor = false;
         pending
+    }
+
+    pub fn take_open_settings(&mut self) -> bool {
+        let pending = self.open_settings;
+        self.open_settings = false;
+        pending
+    }
+
+    pub fn toggle_dwell_suspend(&mut self) {
+        let on = !self.session.dwell_suspended();
+        self.session.set_dwell_suspend(on);
+        self.status = if on {
+            "Dwell suspended".to_string()
+        } else {
+            "Dwell resumed".to_string()
+        };
+    }
+
+    pub fn screen_capture(&self) -> String {
+        self.session
+            .settings_doc()
+            .get("screenCapture")
+            .and_then(|value| {
+                value
+                    .as_str()
+                    .map(str::to_string)
+                    .or_else(|| value.as_i64().map(|n| n.to_string()))
+            })
+            .unwrap_or_else(|| "all".to_string())
     }
 
     pub fn set_lint_spans(&mut self, spans: Vec<(i32, i32)>) {
@@ -236,6 +266,11 @@ impl BoardView {
             CommandOut::OpenEditor => {
                 self.open_editor = true;
                 notes.push("Editor".to_string());
+                false
+            }
+            CommandOut::OpenSettings => {
+                self.open_settings = true;
+                notes.push("Settings".to_string());
                 false
             }
             CommandOut::Speak => {
@@ -470,6 +505,7 @@ impl BoardView {
             || self.assist.owns_gaze()
             || self.session.show_magnifier()
             || self.session.show_reticle()
+            || self.session.follows_gaze()
             || self.session.look_to_scroll()
             || self.session.look_to_mouse()
             || self.session.dwell_suspended()
@@ -1356,7 +1392,7 @@ impl Drop for BoardView {
 }
 
 fn shipped_profile() -> MappingProfile {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/mappings/default.json");
+    let path = crate::paths::mapping_default();
     load_mapping_file(&path).unwrap_or(MappingProfile {
         schema_version: 1,
         id: String::new(),
@@ -3064,11 +3100,7 @@ mod tests {
 
     #[test]
     fn suspend_keeps_exempt_chips_and_blocks_the_rest() {
-        let page = gazer_core::page::load_page_file(
-            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../resources/layouts/main.xml"),
-        )
-        .unwrap();
+        let page = gazer_core::page::load_page_file(&crate::paths::layout_file("main")).unwrap();
         let layout = layout_scene(
             &page,
             BoardScreen::new(1920.0, 1080.0),
@@ -3091,11 +3123,8 @@ mod tests {
         assert!(sleep.suspend_exempt);
         assert!(live_target(sleep, true));
 
-        let keyboard = gazer_core::page::load_page_file(
-            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../resources/layouts/qwerty_main.xml"),
-        )
-        .unwrap();
+        let keyboard =
+            gazer_core::page::load_page_file(&crate::paths::layout_file("qwerty_main")).unwrap();
         let keys = layout_scene(
             &keyboard,
             BoardScreen::new(1920.0, 1080.0),

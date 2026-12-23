@@ -324,9 +324,7 @@ impl PageEditor {
     }
 
     fn load_stem(&mut self) {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../resources/layouts")
-            .join(format!("{}.xml", self.stem));
+        let path = crate::paths::layout_file(&self.stem);
         match fs::read_to_string(&path) {
             Ok(xml) => {
                 self.load_text(xml, String::new());
@@ -743,7 +741,7 @@ fn leaf_name(leaf: &PageLeaf) -> &str {
 }
 
 fn catalog() -> Vec<String> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/layouts");
+    let dir = crate::paths::layouts_dir();
     let mut names = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -769,15 +767,13 @@ pub(crate) fn reject_save(path: &Path) -> Option<String> {
         return Some("Use a full path.".to_string());
     }
     let path = lexical(path);
-    let resources = lexical(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources"));
+    let resources = lexical(&crate::paths::resource_root());
     if path.starts_with(&resources) {
         return Some("That path is inside resources/.".to_string());
     }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        let gazer = lexical(&PathBuf::from(appdata).join("Gazer"));
-        if path.starts_with(&gazer) {
-            return Some("That path is under %AppData%\\Gazer.".to_string());
-        }
+    let gazer = lexical(&crate::paths::user_root());
+    if path.starts_with(&gazer) {
+        return Some("That path is under the Gazer user folder.".to_string());
     }
     None
 }
@@ -802,9 +798,7 @@ mod tests {
     use gazer_core::page::{load_page_file, PageCell};
 
     fn shipped(stem: &str) -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../resources/layouts")
-            .join(format!("{stem}.xml"))
+        crate::paths::layouts_dir().join(format!("{stem}.xml"))
     }
 
     fn safe_user_path() -> PathBuf {
@@ -947,16 +941,10 @@ mod tests {
         assert!(reject_save(&shipped).is_some());
         assert!(reject_save(Path::new("main.xml")).is_some());
         assert!(reject_save(Path::new("")).is_some());
-        let nested = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../resources/layouts/../layouts/main.xml");
+        let nested = crate::paths::layouts_dir().join("../layouts/main.xml");
         assert!(reject_save(&nested).is_some());
-        if let Some(appdata) = std::env::var_os("APPDATA") {
-            let user = PathBuf::from(appdata)
-                .join("Gazer")
-                .join("layouts")
-                .join("main.xml");
-            assert!(reject_save(&user).is_some());
-        }
+        let user = crate::paths::user_layouts_dir().join("main.xml");
+        assert!(reject_save(&user).is_some());
         assert!(reject_save(&safe_user_path()).is_none());
     }
 }

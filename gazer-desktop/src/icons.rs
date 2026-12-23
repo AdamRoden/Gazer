@@ -144,7 +144,7 @@ fn pack(color: Rgba) -> u32 {
 }
 
 fn icon_files() -> HashMap<String, PathBuf> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/icons/svg");
+    let dir = crate::paths::icons_svg_dir();
     let mut files = HashMap::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
         return files;
