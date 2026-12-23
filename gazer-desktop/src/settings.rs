@@ -14,6 +14,9 @@ use gazer_core::{
     patch_speak_settings, speak_settings_from_json, HarperReplacement, SpeakSettings,
     HARPER_DIALECTS,
 };
+use serde_json::Value;
+
+use crate::tts::{self, SpeechConfig};
 
 /// Where the Speak keys came from. The settings are always usable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,8 +172,137 @@ fn parse_replacements(text: &str) -> Vec<HarperReplacement> {
         .collect()
 }
 
+/// Speech keys from the roaming settings file, or the Qt defaults.
+pub(crate) fn load_speech_config() -> SpeechConfig {
+    let Some(path) = settings_file() else {
+        return speech_from_json("", tts::load_api_key());
+    };
+    let text = fs::read_to_string(path).unwrap_or_default();
+    speech_from_json(&text, tts::load_api_key())
+}
+
+pub(crate) fn speech_from_json(document: &str, api_key: String) -> SpeechConfig {
+    let mut config = SpeechConfig {
+        api_key,
+        ..SpeechConfig::default()
+    };
+    let Ok(Value::Object(object)) = serde_json::from_str::<Value>(document) else {
+        config.model = tts::normalize_model_id(&config.model).to_string();
+        return config;
+    };
+    if let Some(Value::String(model)) = object.get("speechModel") {
+        config.model = model.clone();
+    }
+    if let Some(Value::String(voice)) = object.get("elevenVoiceId") {
+        config.eleven_voice_id = voice.clone();
+    }
+    if let Some(Value::String(token)) = object.get("sapiVoiceToken") {
+        config.sapi_voice_token = token.clone();
+    }
+    if let Some(speed) = object.get("speechSpeed").and_then(Value::as_f64) {
+        config.speed = speed;
+    }
+    if let Some(pitch) = object.get("speechPitch").and_then(Value::as_f64) {
+        config.pitch = pitch;
+    }
+    if let Some(volume) = object.get("speechVolume").and_then(Value::as_f64) {
+        config.volume = volume;
+    }
+    if let Some(Value::String(style)) = object.get("speechStyle") {
+        config.style = style.clone();
+    }
+    config.model = tts::normalize_model_id(&config.model).to_string();
+    if !config.speed.is_finite() || config.speed == 0.0 {
+        config.speed = 0.25;
+    }
+    config.speed = config.speed.clamp(0.25, 4.0);
+    if !config.pitch.is_finite() || config.pitch == 0.0 {
+        config.pitch = 1.0;
+    }
+    config.pitch = config.pitch.clamp(0.5, 2.0);
+    if !config.volume.is_finite() {
+        config.volume = 1.0;
+    }
+    config.volume = config.volume.clamp(1.0, 5.0);
+    config.style = tts::normalize_standing_tag(&config.style);
+    if config.style.eq_ignore_ascii_case("none") {
+        config.style.clear();
+    }
+    config
+}
+
+/// Draw the speech keys. Returns true when playback should be reconfigured.
+pub(crate) fn speech_form(ui: &mut egui::Ui, speech: &mut SpeechConfig) -> bool {
+    let mut changed = false;
+    ui.add_space(8.0);
+    ui.heading("Speech");
+    ui.label("SAPI, Eleven v4, or Eleven v4 Turbo. The API key stays in the Qt secrets file.");
+    let mut model = speech.model.clone();
+    let picked = egui::ComboBox::from_id_salt("speech-model")
+        .selected_text(&model)
+        .show_ui(ui, |ui| {
+            let mut dirty = false;
+            for name in ["sapi", "eleven_v4", "eleven_v4_turbo"] {
+                if ui
+                    .selectable_value(&mut model, name.to_string(), name)
+                    .changed()
+                {
+                    dirty = true;
+                }
+            }
+            dirty
+        })
+        .inner
+        .unwrap_or(false);
+    if picked {
+        speech.model = tts::normalize_model_id(&model).to_string();
+        changed = true;
+    }
+    ui.label("ElevenLabs voice id");
+    if ui
+        .text_edit_singleline(&mut speech.eleven_voice_id)
+        .changed()
+    {
+        changed = true;
+    }
+    ui.label("Windows voice token");
+    if ui
+        .text_edit_singleline(&mut speech.sapi_voice_token)
+        .changed()
+    {
+        changed = true;
+    }
+    ui.label("Standing style");
+    if ui.text_edit_singleline(&mut speech.style).changed() {
+        changed = true;
+    }
+    if ui
+        .add(egui::Slider::new(&mut speech.speed, 0.25..=4.0).text("Speed"))
+        .changed()
+    {
+        changed = true;
+    }
+    if ui
+        .add(egui::Slider::new(&mut speech.pitch, 0.5..=2.0).text("Pitch"))
+        .changed()
+    {
+        changed = true;
+    }
+    if ui
+        .add(egui::Slider::new(&mut speech.volume, 1.0..=5.0).text("Volume"))
+        .changed()
+    {
+        changed = true;
+    }
+    changed
+}
+
 /// Patch Speak keys into an existing document. A missing file is left missing.
-pub(crate) fn save_speak_settings(path: &Path, settings: &SpeakSettings) -> Result<(), String> {
+pub(crate) fn save_speak_settings(
+    path: &Path,
+    settings: &SpeakSettings,
+    speech: &SpeechConfig,
+) -> Result<(), String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -179,7 +311,41 @@ pub(crate) fn save_speak_settings(path: &Path, settings: &SpeakSettings) -> Resu
         Err(err) => return Err(err.to_string()),
     };
     let patched = patch_speak_settings(&text, settings)?;
+    let patched = patch_speech_settings(&patched, speech)?;
     fs::write(path, patched).map_err(|err| err.to_string())
+}
+
+fn patch_speech_settings(document: &str, speech: &SpeechConfig) -> Result<String, String> {
+    let mut value: Value = serde_json::from_str(document).map_err(|err| err.to_string())?;
+    let Some(object) = value.as_object_mut() else {
+        return Err("Settings JSON root must be an object".to_owned());
+    };
+    object.insert(
+        "speechModel".to_owned(),
+        Value::String(tts::normalize_model_id(&speech.model).to_string()),
+    );
+    object.insert(
+        "elevenVoiceId".to_owned(),
+        Value::String(speech.eleven_voice_id.clone()),
+    );
+    object.insert(
+        "sapiVoiceToken".to_owned(),
+        Value::String(speech.sapi_voice_token.clone()),
+    );
+    object.insert("speechSpeed".to_owned(), json_number(speech.speed));
+    object.insert("speechPitch".to_owned(), json_number(speech.pitch));
+    object.insert("speechVolume".to_owned(), json_number(speech.volume));
+    object.insert(
+        "speechStyle".to_owned(),
+        Value::String(speech.style.clone()),
+    );
+    serde_json::to_string_pretty(&value).map_err(|err| err.to_string())
+}
+
+fn json_number(value: f64) -> Value {
+    serde_json::Number::from_f64(value)
+        .map(Value::Number)
+        .unwrap_or(Value::from(1))
 }
 
 /// `%AppData%\Gazer\spoken-lines.txt`. One utterance per line.
@@ -231,7 +397,10 @@ fn fallback(file: SpeakFile) -> SpeakLoad {
 
 #[cfg(test)]
 mod tests {
-    use super::{load_from_path, save_speak_settings, settings_path_in, SpeakFile};
+    use super::{
+        load_from_path, save_speak_settings, settings_path_in, speech_from_json, SpeakFile,
+    };
+    use crate::tts::SpeechConfig;
     use gazer_core::SpeakSettings;
     use std::fs;
     use std::path::Path;
@@ -285,7 +454,12 @@ mod tests {
         fs::create_dir_all(&dir).expect("temp");
         let file = dir.join("settings.json");
         let missing = file.join("nope");
-        assert!(save_speak_settings(&missing, &SpeakSettings::default()).is_err());
+        assert!(save_speak_settings(
+            &missing,
+            &SpeakSettings::default(),
+            &SpeechConfig::default()
+        )
+        .is_err());
         fs::write(
             &file,
             r#"{"dwellSequence":[1200],"harperDialect":"British"}"#,
@@ -296,12 +470,28 @@ mod tests {
             compose_predictions: false,
             ..SpeakSettings::default()
         };
-        save_speak_settings(&file, &settings).expect("save");
+        save_speak_settings(&file, &settings, &SpeechConfig::default()).expect("save");
         let text = fs::read_to_string(&file).expect("read");
         let loaded = load_from_path(&file);
         assert_eq!(loaded.settings.dialect, "Canadian");
         assert!(!loaded.settings.compose_predictions);
         assert!(text.contains("1200"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn speech_keys_load_from_settings_json() {
+        let speech = speech_from_json(
+            r#"{"speechModel":"eleven_v3","elevenVoiceId":"v1","sapiVoiceToken":"tok","speechSpeed":0,"speechPitch":0,"speechVolume":9,"speechStyle":"[Happy]"}"#,
+            "secret".to_string(),
+        );
+        assert_eq!(speech.model, "eleven_v4_turbo");
+        assert_eq!(speech.eleven_voice_id, "v1");
+        assert_eq!(speech.sapi_voice_token, "tok");
+        assert!((speech.speed - 0.25).abs() < 1e-9);
+        assert!((speech.pitch - 1.0).abs() < 1e-9);
+        assert!((speech.volume - 5.0).abs() < 1e-9);
+        assert_eq!(speech.style, "Happy");
+        assert_eq!(speech.api_key, "secret");
     }
 }

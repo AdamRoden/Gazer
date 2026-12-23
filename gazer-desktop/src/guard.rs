@@ -60,11 +60,17 @@ fn read_beat() -> Option<(u32, u128)> {
 }
 
 fn now_ms() -> u128 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|time| time.as_millis()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|time| time.as_millis())
+        .unwrap_or(0)
 }
 
 fn take_mutex() -> bool {
-    let name: Vec<u16> = "Local\\GazerDesktopGuard".encode_utf16().chain(std::iter::once(0)).collect();
+    let name: Vec<u16> = "Local\\GazerDesktopGuard"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
     let handle = unsafe { CreateMutexW(std::ptr::null(), 1, name.as_ptr()) };
     !handle.is_null() && unsafe { GetLastError() } != 183
 }
@@ -90,7 +96,11 @@ fn kill(pid: u32) -> bool {
 
 #[link(name = "kernel32")]
 extern "system" {
-    fn CreateMutexW(attrs: *const std::ffi::c_void, initial: i32, name: *const u16) -> *mut std::ffi::c_void;
+    fn CreateMutexW(
+        attrs: *const std::ffi::c_void,
+        initial: i32,
+        name: *const u16,
+    ) -> *mut std::ffi::c_void;
     fn GetLastError() -> u32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
     fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;

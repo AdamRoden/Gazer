@@ -123,7 +123,10 @@ impl HeadConfig {
             return Self::default();
         };
         let mut config = Self {
-            enabled: object.get("headPoseEnabled").and_then(Value::as_bool).unwrap_or(false),
+            enabled: object
+                .get("headPoseEnabled")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             ..Self::default()
         };
         if let Some(origin) = object.get("headPoseOrigin").and_then(Value::as_object) {
@@ -157,12 +160,20 @@ impl HeadConfig {
 pub fn eval_curve(points: &[(f64, f64)], input: f64) -> f64 {
     let points: Vec<Point> = points
         .iter()
-        .map(|(input, output)| Point { input: *input, output: *output })
+        .map(|(input, output)| Point {
+            input: *input,
+            output: *output,
+        })
         .collect();
     curve(&points, input)
 }
 
-pub fn eval_maps(config: &HeadConfig, pose: &Pose, dt_ms: i64, state: &mut HeadState) -> HeadOutput {
+pub fn eval_maps(
+    config: &HeadConfig,
+    pose: &Pose,
+    dt_ms: i64,
+    state: &mut HeadState,
+) -> HeadOutput {
     let mut out = HeadOutput {
         mouse_dx: 0,
         mouse_dy: 0,
@@ -229,13 +240,25 @@ pub fn eval_maps(config: &HeadConfig, pose: &Pose, dt_ms: i64, state: &mut HeadS
     }
     out.mouse_dx = integrate(mouse_vx, &mut state.mouse_rem_x, dt, MAX_MOUSE_STEP);
     out.mouse_dy = integrate(mouse_vy, &mut state.mouse_rem_y, dt, MAX_MOUSE_STEP);
-    out.scroll_v = integrate(scroll_v * WHEEL, &mut state.scroll_rem_v, dt, MAX_SCROLL_DELTA);
-    out.scroll_h = integrate(scroll_h * WHEEL, &mut state.scroll_rem_h, dt, MAX_SCROLL_DELTA);
+    out.scroll_v = integrate(
+        scroll_v * WHEEL,
+        &mut state.scroll_rem_v,
+        dt,
+        MAX_SCROLL_DELTA,
+    );
+    out.scroll_h = integrate(
+        scroll_h * WHEEL,
+        &mut state.scroll_rem_h,
+        dt,
+        MAX_SCROLL_DELTA,
+    );
     out
 }
 
 fn joy_unit(points: &[Point], mapped: f64) -> f64 {
-    let peak = points.iter().fold(1.0_f64, |peak, point| peak.max(point.output.abs()));
+    let peak = points
+        .iter()
+        .fold(1.0_f64, |peak, point| peak.max(point.output.abs()));
     (mapped / peak).clamp(-1.0, 1.0)
 }
 
@@ -303,7 +326,12 @@ fn axis_value(pose: &Pose, axis: Axis) -> f64 {
 }
 
 fn armed_of(state: &HeadState, id: &str) -> bool {
-    state.armed.iter().find(|(key, _)| key == id).map(|(_, on)| *on).unwrap_or(false)
+    state
+        .armed
+        .iter()
+        .find(|(key, _)| key == id)
+        .map(|(_, on)| *on)
+        .unwrap_or(false)
 }
 
 fn set_armed(state: &mut HeadState, id: &str, on: bool) {
@@ -316,12 +344,18 @@ fn set_armed(state: &mut HeadState, id: &str, on: bool) {
 
 fn parse_map(value: &Value) -> Option<Map> {
     let object = value.as_object()?;
-    let id = object.get("id").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let id = object
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     if id.is_empty() {
         return None;
     }
     let dest = dest_from(object.get("dest").and_then(Value::as_str).unwrap_or(""))?;
-    let source = axis_from(object.get("source").and_then(Value::as_str).unwrap_or("")).unwrap_or(Axis::Yaw);
+    let source =
+        axis_from(object.get("source").and_then(Value::as_str).unwrap_or("")).unwrap_or(Axis::Yaw);
     let mut points = Vec::new();
     if let Some(list) = object.get("points").and_then(Value::as_array) {
         for point in list {
@@ -337,32 +371,64 @@ fn parse_map(value: &Value) -> Option<Map> {
             });
         }
     }
-    points.sort_by(|a, b| a.input.partial_cmp(&b.input).unwrap_or(std::cmp::Ordering::Equal));
+    points.sort_by(|a, b| {
+        a.input
+            .partial_cmp(&b.input)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
     if points.len() < 2 {
         points = default_points();
     }
-    let mut command_at = object.get("commandAt").map(number_value).unwrap_or(15.0).clamp(-180.0, 180.0);
+    let mut command_at = object
+        .get("commandAt")
+        .map(number_value)
+        .unwrap_or(15.0)
+        .clamp(-180.0, 180.0);
     if command_at.abs() < 0.5 {
         command_at = 15.0;
     }
     Some(Map {
         id,
-        enabled: object.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        enabled: object
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         source,
         dest,
         points,
-        command: object.get("command").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+        command: object
+            .get("command")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string(),
         command_at,
-        hysteresis: object.get("hysteresis").map(number_value).unwrap_or(2.0).clamp(0.1, 45.0),
+        hysteresis: object
+            .get("hysteresis")
+            .map(number_value)
+            .unwrap_or(2.0)
+            .clamp(0.1, 45.0),
     })
 }
 
 fn default_points() -> Vec<Point> {
     vec![
-        Point { input: -25.0, output: -600.0 },
-        Point { input: -5.0, output: 0.0 },
-        Point { input: 5.0, output: 0.0 },
-        Point { input: 25.0, output: 600.0 },
+        Point {
+            input: -25.0,
+            output: -600.0,
+        },
+        Point {
+            input: -5.0,
+            output: 0.0,
+        },
+        Point {
+            input: 5.0,
+            output: 0.0,
+        },
+        Point {
+            input: 25.0,
+            output: 600.0,
+        },
     ]
 }
 
@@ -420,7 +486,11 @@ mod tests {
         let config = HeadConfig::from_json(
             r#"{"headPoseEnabled":true,"headPoseMaps":[{"id":"yaw","source":"yaw","dest":"mouseX","points":[[-25,-600],[-5,0],[5,0],[25,600]]}]}"#,
         );
-        let pose = Pose { yaw: 15.0, yaw_valid: true, ..Pose::default() };
+        let pose = Pose {
+            yaw: 15.0,
+            yaw_valid: true,
+            ..Pose::default()
+        };
         let mut state = HeadState::default();
         let out = eval_maps(&config, &pose, 1000, &mut state);
         assert_eq!(out.mouse_dx, 75);
@@ -431,7 +501,16 @@ mod tests {
         let config = HeadConfig::from_json(r#"{"headPoseMaps":[{"id":"yaw","dest":"mouseX"}]}"#);
         assert!(!config.enabled);
         let mut state = HeadState::default();
-        let out = eval_maps(&config, &Pose { yaw: 40.0, yaw_valid: true, ..Pose::default() }, 1000, &mut state);
+        let out = eval_maps(
+            &config,
+            &Pose {
+                yaw: 40.0,
+                yaw_valid: true,
+                ..Pose::default()
+            },
+            1000,
+            &mut state,
+        );
         assert_eq!(out.mouse_dx, 0);
     }
 }

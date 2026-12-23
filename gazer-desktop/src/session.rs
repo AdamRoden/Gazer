@@ -34,9 +34,27 @@ struct Pack {
     blink: i32,
 }
 
-const SLOW: Pack = Pack { sequence: &[1200, 1000, 800, 600, 400], rapid: &[800, 700, 600, 500, 400, 200], mouse: 1200, mag: 800, blink: 250 };
-const NORMAL: Pack = Pack { sequence: &[800, 700, 600, 500, 400, 200], rapid: &[400, 600, 400, 300, 200, 100], mouse: 800, mag: 600, blink: 200 };
-const FAST: Pack = Pack { sequence: &[400, 600, 400, 250, 150, 50], rapid: &[100, 600, 400, 250, 150, 50], mouse: 400, mag: 300, blink: 150 };
+const SLOW: Pack = Pack {
+    sequence: &[1200, 1000, 800, 600, 400],
+    rapid: &[800, 700, 600, 500, 400, 200],
+    mouse: 1200,
+    mag: 800,
+    blink: 250,
+};
+const NORMAL: Pack = Pack {
+    sequence: &[800, 700, 600, 500, 400, 200],
+    rapid: &[400, 600, 400, 300, 200, 100],
+    mouse: 800,
+    mag: 600,
+    blink: 200,
+};
+const FAST: Pack = Pack {
+    sequence: &[400, 600, 400, 250, 150, 50],
+    rapid: &[100, 600, 400, 250, 150, 50],
+    mouse: 400,
+    mag: 300,
+    blink: 150,
+};
 
 pub struct Session {
     assist: Assist,
@@ -50,7 +68,8 @@ impl Session {
         let raw = settings::settings_file()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .unwrap_or_default();
-        let doc = serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+        let doc =
+            serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
         Self {
             assist: Assist {
                 look_to_scroll: false,
@@ -61,14 +80,26 @@ impl Session {
                 gaze_follow: false,
                 dwell_suspend: false,
             },
-            frame: Frame { shift: false, win: false, left: false, middle: false, right: false },
+            frame: Frame {
+                shift: false,
+                win: false,
+                left: false,
+                middle: false,
+                right: false,
+            },
             doc,
             raw,
         }
     }
 
     pub fn set_frame(&mut self, shift: bool, win: bool, left: bool, middle: bool, right: bool) {
-        self.frame = Frame { shift, win, left, middle, right };
+        self.frame = Frame {
+            shift,
+            win,
+            left,
+            middle,
+            right,
+        };
     }
 
     pub fn prop(&self, key: &str) -> bool {
@@ -78,7 +109,9 @@ impl Session {
             "settings.dwell.slow" => self.preset() == Some(&SLOW),
             "settings.dwell.normal" => self.preset() == Some(&NORMAL),
             "settings.dwell.fast" => self.preset() == Some(&FAST),
-            "settings.dwell.custom" => self.preset().is_none() && self.doc.get("dwellSequence").is_some(),
+            "settings.dwell.custom" => {
+                self.preset().is_none() && self.doc.get("dwellSequence").is_some()
+            }
             "mod.shift" => self.frame.shift,
             "mod.win" => self.frame.win,
             "mouse.leftHold" => self.frame.left,
@@ -120,7 +153,10 @@ impl Session {
     }
 
     pub fn scan_ms(&self) -> i32 {
-        self.doc.get("scanGraceMs").and_then(Value::as_i64).unwrap_or(100) as i32
+        self.doc
+            .get("scanGraceMs")
+            .and_then(Value::as_i64)
+            .unwrap_or(100) as i32
     }
 
     pub fn label(&self, key: &str) -> String {
@@ -130,7 +166,11 @@ impl Session {
             Some(Value::String(text)) => text.clone(),
             Some(Value::Array(items)) => items
                 .iter()
-                .filter_map(|item| item.as_i64().map(|n| n.to_string()).or_else(|| item.as_str().map(str::to_string)))
+                .filter_map(|item| {
+                    item.as_i64()
+                        .map(|n| n.to_string())
+                        .or_else(|| item.as_str().map(str::to_string))
+                })
                 .collect::<Vec<_>>()
                 .join(", "),
             _ => "—".to_string(),
@@ -177,7 +217,9 @@ impl Session {
 
     fn preset(&self) -> Option<&'static Pack> {
         let sequence = self.dwell_steps();
-        [&SLOW, &NORMAL, &FAST].into_iter().find(|pack| pack.sequence == sequence)
+        [&SLOW, &NORMAL, &FAST]
+            .into_iter()
+            .find(|pack| pack.sequence == sequence)
     }
 
     fn dwell_preset_command(&mut self, name: &str) -> Result<String, String> {
@@ -216,7 +258,11 @@ impl Session {
         };
         let step = if key.ends_with("Ms") { 20.0 } else { 1.0 };
         let next = self.doc.get(key).and_then(Value::as_f64).unwrap_or(0.0) + dir * step;
-        let value = if key.ends_with("Ms") || next.fract() == 0.0 { json!(next as i64) } else { json!(next) };
+        let value = if key.ends_with("Ms") || next.fract() == 0.0 {
+            json!(next as i64)
+        } else {
+            json!(next)
+        };
         self.put(key, value)?;
         Ok(format!("{key} {}", self.label(key)))
     }
@@ -241,7 +287,13 @@ impl Session {
 }
 
 fn ints(value: Option<&Value>) -> Option<Vec<i32>> {
-    Some(value?.as_array()?.iter().filter_map(|item| item.as_i64().map(|n| n as i32)).collect())
+    Some(
+        value?
+            .as_array()?
+            .iter()
+            .filter_map(|item| item.as_i64().map(|n| n as i32))
+            .collect(),
+    )
 }
 
 fn splice(document: &str, key: &str, value: &Value) -> String {
@@ -259,7 +311,11 @@ fn splice(document: &str, key: &str, value: &Value) -> String {
         return format!("{{\"{key}\": {rendered}}}");
     };
     let head = document[..end].trim_end();
-    let comma = head.chars().rev().find(|ch| !ch.is_whitespace()).is_some_and(|ch| ch != '{');
+    let comma = head
+        .chars()
+        .rev()
+        .find(|ch| !ch.is_whitespace())
+        .is_some_and(|ch| ch != '{');
     format!(
         "{head}{} \"{key}\": {rendered}\n{}",
         if comma { "," } else { "" },
@@ -285,7 +341,12 @@ fn json_value_end(text: &str, start: usize) -> usize {
         b'{' | b'[' => nested_end(bytes, start),
         _ => {
             let mut index = start;
-            while index < bytes.len() && !matches!(bytes[index], b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t') {
+            while index < bytes.len()
+                && !matches!(
+                    bytes[index],
+                    b',' | b'}' | b']' | b' ' | b'\n' | b'\r' | b'\t'
+                )
+            {
                 index += 1;
             }
             index

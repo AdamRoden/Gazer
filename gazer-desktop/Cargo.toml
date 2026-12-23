@@ -11,6 +11,7 @@ readme = "README.md"
 eframe = "0.38"
 resvg = "0.45"
 serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
 gazer-core = { path = "../gazer-core" }
 gazer-harper = { path = "../gazer-harper" }
 gazer-predict = { path = "../gazer-predict" }

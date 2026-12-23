@@ -115,7 +115,15 @@ fn set_region(hwnd: *mut std::ffi::c_void, rects: &[PixelRect]) -> bool {
 
 fn restack(hwnd: *mut std::ffi::c_void) {
     unsafe {
-        SetWindowPos(hwnd, (-1isize) as *mut std::ffi::c_void, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        SetWindowPos(
+            hwnd,
+            (-1isize) as *mut std::ffi::c_void,
+            0,
+            0,
+            0,
+            0,
+            0x0001 | 0x0002 | 0x0010,
+        );
     }
 }
 

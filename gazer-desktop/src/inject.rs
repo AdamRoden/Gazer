@@ -64,7 +64,9 @@ pub fn run(profile: &MappingProfile, name: &str) -> Result<Option<String>, Strin
 fn send(step: &MappingOutput) -> Result<(), String> {
     match step {
         MappingOutput::GamepadButton { button } => crate::vigem::tap_button(button),
-        MappingOutput::GamepadAxis { axis, axis_value } => crate::vigem::set_axis(axis, *axis_value),
+        MappingOutput::GamepadAxis { axis, axis_value } => {
+            crate::vigem::set_axis(axis, *axis_value)
+        }
         MappingOutput::KeyTap { key } => send_tap(key),
         MappingOutput::KeyCombo { keys } => send_combo(keys),
         MappingOutput::Text { value } => send_text(value),
@@ -165,7 +167,10 @@ fn named_key(name: &str) -> Result<Stroke, String> {
     if trimmed.chars().count() == 1 {
         let ch = trimmed.chars().next().unwrap().to_ascii_uppercase();
         if ch.is_ascii_alphanumeric() {
-            return Ok(Stroke { vk: ch as u16, extended: false });
+            return Ok(Stroke {
+                vk: ch as u16,
+                extended: false,
+            });
         }
     }
     let (vk, extended) = match trimmed.to_ascii_uppercase().as_str() {

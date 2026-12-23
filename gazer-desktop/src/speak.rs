@@ -22,6 +22,7 @@ pub struct SpeakPane {
     speak_draft: settings::SpeakDraft,
     speak_notice: String,
     remembered: String,
+    speech: crate::tts::SpeechConfig,
 }
 
 impl SpeakPane {
@@ -29,6 +30,13 @@ impl SpeakPane {
         settings::load_spoken_lines();
         let load = settings::load_speak_settings();
         gazer_predict::allow_words(&load.settings.dictionary);
+        let lexicon = crate::lexicon::shared();
+        if !lexicon.is_empty() {
+            let words: Vec<String> = lexicon.words().iter().map(|row| row.word.clone()).collect();
+            gazer_predict::allow_words(&words);
+        }
+        let speech = settings::load_speech_config();
+        crate::tts::configure(speech.clone());
         let lint_config =
             crate::harper::lint_job_config(&load.settings.dialect, &load.settings.dictionary);
         let settings_status = settings_line(&load);
@@ -42,6 +50,7 @@ impl SpeakPane {
             speak_notice: String::new(),
             remembered: String::new(),
             settings_status,
+            speech,
         }
     }
 
@@ -159,12 +168,17 @@ impl SpeakPane {
                 crate::harper::lint_job_config(&self.settings.dialect, &self.settings.dictionary);
             gazer_predict::allow_words(&self.settings.dictionary);
         }
+        if settings::speech_form(ui, &mut self.speech) {
+            crate::tts::configure(self.speech.clone());
+        }
         if ui.button("Save speak keys").clicked() {
             self.speak_notice = match settings::settings_file() {
-                Some(path) => match settings::save_speak_settings(&path, &self.settings) {
-                    Ok(()) => "Saved speak keys.".to_string(),
-                    Err(error) => error,
-                },
+                Some(path) => {
+                    match settings::save_speak_settings(&path, &self.settings, &self.speech) {
+                        Ok(()) => "Saved speak keys.".to_string(),
+                        Err(error) => error,
+                    }
+                }
                 None => "AppData is not set.".to_string(),
             };
         }
@@ -273,7 +287,9 @@ impl SpeakPane {
             return words;
         }
         let hits = self.harper.spelling(&prefix, &self.lint_config).to_vec();
-        gazer_predict::merge_fills(words, &[], &hits, LIMIT)
+        let query = gazer_predict::query_at(&self.phrase.text, self.phrase.caret_utf16);
+        let lexicon_hits = crate::lexicon::shared().complete(&prefix, query.sentence_start, LIMIT);
+        gazer_predict::merge_fills(words, &lexicon_hits, &hits, LIMIT)
     }
 
     fn sync_harper(&mut self, now: f64) {
