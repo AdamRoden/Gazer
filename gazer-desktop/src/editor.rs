@@ -117,6 +117,17 @@ impl PageEditor {
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
+
+        if let Some(page) = &self.page {
+            ui.label("Preview");
+            let size = egui::vec2(ui.available_width(), 280.0);
+            let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
+            let screen = gazer_core::page::BoardScreen::new(
+                f64::from(response.rect.width()),
+                f64::from(response.rect.height()),
+            );
+            crate::board::paint_preview(ui, &painter, response.rect.min, page, screen);
+        }
     }
 
     fn load_stem(&mut self) {

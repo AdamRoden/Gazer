@@ -1,12 +1,13 @@
 //! The dock plus the pages opened on top of it.
 //!
-//! Newest open page is last, so it is hit first. A grid `src` is filled from
-//! that layout file, and a Host action swaps the slot.
+//! Open pages paint oldest first. The master dock is last, so it stays in front.
+//! A grid `src` is filled from that layout file, and a Host action swaps the slot.
 
 use std::path::PathBuf;
 
 use gazer_core::page::{
-    load_page_file, BoardEffect, BoardScreen, BoardTarget, PageCell, PageDocument, PageGrid,
+    layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, PageCell, PageDocument,
+    PageGrid,
 };
 
 struct LivePage {
@@ -63,22 +64,41 @@ impl PageStack {
         format!("{layers} · {names}")
     }
 
-    pub fn targets(
+    pub fn layout(
         &mut self,
         screen: BoardScreen,
         phrase: &str,
         props: &dyn Fn(&str) -> bool,
-    ) -> Vec<BoardTarget> {
-        use gazer_core::page::layout_with;
+        dwell_suspended: bool,
+    ) -> BoardLayout {
         self.stamp_phrase(phrase);
         let Some(root) = &self.root else {
-            return Vec::new();
+            return BoardLayout::default();
         };
-        let mut all = layout_with(&root.doc, screen, &root.shown, props);
+        let mut all = BoardLayout::default();
         for page in &self.open {
-            all.extend(layout_with(&page.doc, screen, &page.shown, props));
+            let piece = layout_scene(&page.doc, screen, &page.shown, props, dwell_suspended);
+            all.surfaces.extend(piece.surfaces);
+            all.targets.extend(piece.targets);
         }
+        let master = layout_scene(&root.doc, screen, &root.shown, props, dwell_suspended);
+        all.surfaces.extend(master.surfaces);
+        all.targets.extend(master.targets);
         all
+    }
+
+    /// True while a master grid is shown or a page is open.
+    pub fn expanded(&self) -> bool {
+        if !self.open.is_empty() {
+            return true;
+        }
+        let Some(root) = &self.root else {
+            return false;
+        };
+        root.doc
+            .grids
+            .iter()
+            .any(|grid| layers_visible(&grid.layers, &root.shown))
     }
 
     /// Page effects from one cell. Phrase, speech, and injection stay with the window.
@@ -250,6 +270,12 @@ fn find_cell<'a>(grids: &'a mut [PageGrid], id: &str) -> Option<&'a mut PageCell
     None
 }
 
+fn layers_visible(item: &[i32], shown: &[i32]) -> bool {
+    let item = if item.is_empty() { &[1][..] } else { item };
+    let shown = if shown.is_empty() { &[1][..] } else { shown };
+    item.iter().any(|layer| shown.contains(layer))
+}
+
 fn find_src_slot(grids: &mut [PageGrid]) -> Option<&mut PageGrid> {
     for grid in grids {
         if !grid.src.is_empty() {
@@ -267,17 +293,14 @@ mod tests {
     use super::*;
 
     fn screen() -> BoardScreen {
-        BoardScreen {
-            width: 1920.0,
-            height: 1080.0,
-        }
+        BoardScreen::new(1920.0, 1080.0)
     }
 
     #[test]
-    fn the_keyboard_opens_in_front_and_close_all_removes_it() {
+    fn the_keyboard_opens_and_close_all_removes_it() {
         let mut stack = PageStack::load_main();
         stack.open_page("qwerty_main").unwrap();
-        let targets = stack.targets(screen(), "", &|_| false);
+        let targets = stack.layout(screen(), "", &|_| false, false).targets;
         assert!(targets.iter().any(|target| {
             target.page_id == "qwerty_main"
                 && target.effects.iter().any(
@@ -286,16 +309,71 @@ mod tests {
         }));
         stack.effect(&BoardEffect::CloseAll, "main").unwrap();
         assert!(stack
-            .targets(screen(), "", &|_| false)
+            .layout(screen(), "", &|_| false, false)
+            .targets
             .iter()
             .all(|target| target.page_id != "qwerty_main"));
+    }
+
+    #[test]
+    fn the_master_dock_paints_last_and_wins_the_overlap() {
+        use gazer_core::page::hit_board_scene;
+        let mut stack = PageStack::load_main();
+        stack.open_page("qwerty_main").unwrap();
+        let layout = stack.layout(screen(), "", &|_| false, false);
+        let last_page = layout
+            .targets
+            .last()
+            .map(|target| target.page_id.as_str())
+            .unwrap();
+        assert_eq!(last_page, "main");
+        let show = layout
+            .targets
+            .iter()
+            .find(|target| target.id == "show")
+            .unwrap();
+        let hit = hit_board_scene(
+            &layout.surfaces,
+            &layout.targets,
+            show.rect.x + show.rect.w / 2.0,
+            show.rect.y + show.rect.h / 2.0,
+        )
+        .unwrap();
+        assert_eq!(hit.page_id, "main");
+        assert_eq!(hit.id, "show");
+        let first_open = layout
+            .targets
+            .iter()
+            .position(|target| target.page_id == "qwerty_main")
+            .unwrap();
+        let first_main = layout
+            .targets
+            .iter()
+            .position(|target| target.page_id == "main")
+            .unwrap();
+        assert!(first_open < first_main);
+    }
+
+    #[test]
+    fn expanded_is_true_for_the_drawer_or_an_open_page() {
+        let mut stack = PageStack::load_main();
+        assert!(!stack.expanded());
+        stack
+            .effect(&BoardEffect::ShowLayers(vec![2]), "main")
+            .unwrap();
+        assert!(stack.expanded());
+        stack
+            .effect(&BoardEffect::ShowLayers(vec![1]), "main")
+            .unwrap();
+        stack.open_page("qwerty_main").unwrap();
+        assert!(stack.expanded());
     }
 
     #[test]
     fn settings_hosts_dwell_then_speak() {
         let mut stack = PageStack::load_main();
         stack.open_page("main_settings_host").unwrap();
-        let dwell = stack.targets(screen(), "", &|_| false);
+        let dwell = stack.layout(screen(), "", &|_| false, false).targets;
         assert!(dwell.iter().any(|target| target.label == "Dwell"));
         stack
             .effect(
@@ -303,7 +381,7 @@ mod tests {
                 "main_settings_host",
             )
             .unwrap();
-        let speak = stack.targets(screen(), "", &|_| false);
+        let speak = stack.layout(screen(), "", &|_| false, false).targets;
         assert!(speak.iter().any(|target| target.label == "Speech"));
         assert!(speak.iter().all(|target| target.label != "Presets"));
     }

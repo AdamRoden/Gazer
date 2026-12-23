@@ -19,7 +19,10 @@ use crate::inject;
 use crate::pages::PageStack;
 use crate::session::Session;
 
-use gazer_core::page::{hit_board, hit_gaze, BoardScreen, BoardTarget};
+use gazer_core::page::{
+    hit_board_scene, hit_gaze_scene, layout_scene, BoardLayout, BoardRect, BoardScreen,
+    BoardSurface, BoardTarget, PageDocument,
+};
 
 pub struct BoardView {
     stack: PageStack,
@@ -70,10 +73,7 @@ impl BoardView {
     pub fn ui(&mut self, ui: &mut egui::Ui, phrase: &mut Phrase) {
         let viewport = ui.ctx().content_rect();
         let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
-        let screen = BoardScreen {
-            width: f64::from(viewport.width()),
-            height: f64::from(viewport.height()),
-        };
+        let screen = board_screen(viewport);
         if let Some(error) = self.stack.error() {
             self.painted.clear();
             self.painted
@@ -88,26 +88,32 @@ impl BoardView {
             self.pointer.holding("middle"),
             self.pointer.holding("right"),
         );
+        self.session.set_expanded(self.stack.expanded());
         let session = &self.session;
-        let targets = self
-            .stack
-            .targets(screen, &phrase_text, &|key| session.prop(key));
+        let layout = self.stack.layout(
+            screen,
+            &phrase_text,
+            &|key| session.prop(key),
+            session.dwell_suspended(),
+        );
+        let targets = &layout.targets;
         self.drive_assist();
         let now = ui.input(|input| input.time);
         self.head.tick(&self.tracker, &self.profile, now);
         crate::guard::beat();
-        let aimed = if self.session.dwell_suspended() {
-            None
-        } else {
-            gaze_aim(
-                &self.tracker,
-                &response,
-                viewport,
-                &targets,
-                self.head.gaze_offset(),
-                &self.session,
-            )
-        };
+        let aimed = gaze_aim(
+            &self.tracker,
+            &response,
+            viewport,
+            &layout,
+            self.head.gaze_offset(),
+            &self.session,
+        )
+        .filter(|aimed| {
+            targets.iter().any(|target| {
+                aim_key(target) == aimed.id && live_target(target, self.session.dwell_suspended())
+            })
+        });
         let tick = self.gaze.poll(aimed.as_ref(), now);
         if matches!(tick, GazeTick::Fire) {
             if let Some(hit) = aimed
@@ -125,34 +131,17 @@ impl BoardView {
         }
         let gaze_id = self.gaze.id.clone();
         self.painted.clear();
-        for target in &targets {
-            self.painted.push(chip_rect(viewport.min, target));
-            let mut label = if target.setting_key.is_empty() {
-                target.label.clone()
-            } else {
-                self.session.label(&target.setting_key)
-            };
-            if !target.bind.is_empty() && self.session.prop(&target.bind) {
-                label = format!("● {label}");
-            }
-            paint_target(
-                &painter,
-                viewport.min,
-                target,
-                fill_for(&gaze_id, &aim_key(target), tick),
-                &label,
-            );
-            if !target.icon.is_empty() {
-                let chip = chip_rect(viewport.min, target);
-                let icon_rect = if target.label.is_empty() {
-                    chip.shrink(10.0)
-                } else {
-                    chip.with_max_y(chip.center().y)
-                };
-                self.icons
-                    .paint(ui.ctx(), &painter, &target.icon, icon_rect);
-            }
-        }
+        paint_layout(
+            ui,
+            &painter,
+            viewport.min,
+            &layout,
+            &gaze_id,
+            tick,
+            &self.session,
+            &mut self.icons,
+            &mut self.painted,
+        );
         let status = paint_status(
             &painter,
             response.rect.left_top(),
@@ -171,9 +160,12 @@ impl BoardView {
             };
             let x = f64::from(pointer.x - viewport.min.x);
             let y = f64::from(pointer.y - viewport.min.y);
-            let Some(hit) = hit_board(&targets, x, y) else {
+            let Some(hit) = hit_board_scene(&layout.surfaces, targets, x, y) else {
                 return;
             };
+            if !live_target(hit, self.session.dwell_suspended()) {
+                return;
+            }
             if self.activate(hit, phrase) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
@@ -452,11 +444,145 @@ fn fill_for(gaze_id: &str, target_id: &str, tick: GazeTick) -> f32 {
     }
 }
 
+fn board_screen(viewport: egui::Rect) -> BoardScreen {
+    let mut screen = BoardScreen::new(f64::from(viewport.width()), f64::from(viewport.height()));
+    let work = crate::overlay::work_area_points();
+    let local = BoardRect {
+        x: work.x,
+        y: work.y,
+        w: work.w.min(screen.width),
+        h: work.h.min(screen.height),
+    };
+    if local.w > 0.0 && local.h > 0.0 && (local.w < screen.width || local.h < screen.height) {
+        screen = screen.with_work_area(local);
+    }
+    screen
+}
+
+fn live_target(target: &BoardTarget, dwell_suspended: bool) -> bool {
+    target.interactive && (!dwell_suspended || target.suspend_exempt)
+}
+
+/// Paint one page's surfaces and chips. The editor preview uses the same path.
+pub(crate) fn paint_preview(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    page: &PageDocument,
+    screen: BoardScreen,
+) {
+    let layout = layout_scene(page, screen, &page.show_layers, &|_| false, false);
+    let session = Session::load();
+    let mut icons = Icons::new();
+    let mut painted = Vec::new();
+    paint_layout(
+        ui,
+        painter,
+        origin,
+        &layout,
+        "",
+        GazeTick::Idle,
+        &session,
+        &mut icons,
+        &mut painted,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_layout(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    layout: &BoardLayout,
+    gaze_id: &str,
+    tick: GazeTick,
+    session: &Session,
+    icons: &mut Icons,
+    painted: &mut Vec<egui::Rect>,
+) {
+    for page_id in page_paint_order(layout) {
+        paint_page_layer(
+            ui, painter, origin, layout, &page_id, false, gaze_id, tick, session, icons, painted,
+        );
+        paint_page_layer(
+            ui, painter, origin, layout, &page_id, true, gaze_id, tick, session, icons, painted,
+        );
+    }
+}
+
+fn page_paint_order(layout: &BoardLayout) -> Vec<String> {
+    let mut order = Vec::new();
+    let mut note = |id: &str| {
+        if !id.is_empty() && !order.iter().any(|seen| seen == id) {
+            order.push(id.to_string());
+        }
+    };
+    for surface in &layout.surfaces {
+        note(&surface.page_id);
+    }
+    for target in &layout.targets {
+        note(&target.page_id);
+    }
+    order
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_page_layer(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    layout: &BoardLayout,
+    page_id: &str,
+    shell: bool,
+    gaze_id: &str,
+    tick: GazeTick,
+    session: &Session,
+    icons: &mut Icons,
+    painted: &mut Vec<egui::Rect>,
+) {
+    for surface in &layout.surfaces {
+        if surface.page_id == page_id && surface.shell == shell {
+            painted.push(surface_rect(origin, surface));
+            paint_surface(painter, origin, surface);
+        }
+    }
+    for target in &layout.targets {
+        if target.page_id != page_id || target.shell != shell {
+            continue;
+        }
+        painted.push(chip_rect(origin, target));
+        let mut label = if target.setting_key.is_empty() {
+            target.label.clone()
+        } else {
+            session.label(&target.setting_key)
+        };
+        if !target.bind.is_empty() && session.prop(&target.bind) {
+            label = format!("● {label}");
+        }
+        paint_target(
+            painter,
+            origin,
+            target,
+            fill_for(gaze_id, &aim_key(target), tick),
+            &label,
+        );
+        if !target.icon.is_empty() {
+            let chip = chip_rect(origin, target);
+            let icon_rect = if target.label.is_empty() {
+                chip.shrink(10.0)
+            } else {
+                chip.with_max_y(chip.center().y)
+            };
+            icons.paint(ui.ctx(), painter, &target.icon, icon_rect);
+        }
+    }
+}
+
 fn gaze_aim(
     tracker: &Tracker,
     response: &egui::Response,
     viewport: egui::Rect,
-    targets: &[BoardTarget],
+    layout: &BoardLayout,
     gaze_offset: (f64, f64),
     session: &Session,
 ) -> Option<Aimed> {
@@ -476,7 +602,8 @@ fn gaze_aim(
             f64::from(pointer.y - viewport.min.y),
         )
     };
-    hit_gaze(targets, x, y).map(|target| Aimed::from_target(target, session))
+    hit_gaze_scene(&layout.surfaces, &layout.targets, x, y)
+        .map(|target| Aimed::from_target(target, session))
 }
 
 fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Rect {
@@ -499,6 +626,45 @@ fn chip_rect(origin: egui::Pos2, target: &BoardTarget) -> egui::Rect {
     )
 }
 
+fn surface_rect(origin: egui::Pos2, surface: &BoardSurface) -> egui::Rect {
+    egui::Rect::from_min_size(
+        origin + egui::vec2(surface.rect.x as f32, surface.rect.y as f32),
+        egui::vec2(surface.rect.w as f32, surface.rect.h as f32),
+    )
+}
+
+fn clip_rect(origin: egui::Pos2, clip: BoardRect) -> egui::Rect {
+    egui::Rect::from_min_size(
+        origin + egui::vec2(clip.x as f32, clip.y as f32),
+        egui::vec2(clip.w as f32, clip.h as f32),
+    )
+}
+
+fn paint_surface(painter: &egui::Painter, origin: egui::Pos2, surface: &BoardSurface) {
+    let painter = match surface.clip {
+        Some(clip) => painter.with_clip_rect(clip_rect(origin, clip)),
+        None => painter.clone(),
+    };
+    let rect = surface_rect(origin, surface);
+    let radius = corner_radius(surface.radius.as_ref());
+    if !surface.background.is_empty() {
+        painter.rect_filled(rect, radius, fill_color(&surface.background));
+    }
+    let thickness = surface
+        .thickness
+        .as_ref()
+        .and_then(|box_| box_.values.first().copied())
+        .unwrap_or(0.0) as f32;
+    if thickness > 0.0 {
+        painter.rect_stroke(
+            rect,
+            radius,
+            egui::Stroke::new(thickness, fill_color(&surface.border_color)),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
 fn paint_target(
     painter: &egui::Painter,
     origin: egui::Pos2,
@@ -506,6 +672,10 @@ fn paint_target(
     progress: f32,
     caption: &str,
 ) {
+    let painter = match target.clip {
+        Some(clip) => painter.with_clip_rect(clip_rect(origin, clip)),
+        None => painter.clone(),
+    };
     let rect = chip_rect(origin, target);
     painter.rect_filled(rect, 8.0, fill_color(&target.background));
     if progress > 0.0 {
@@ -532,6 +702,12 @@ fn paint_target(
             text_color(&target.foreground),
         );
     }
+}
+
+fn corner_radius(radius: Option<&gazer_core::page::PageBox>) -> f32 {
+    radius
+        .and_then(|box_| box_.values.first().copied())
+        .unwrap_or(8.0) as f32
 }
 
 fn fill_color(token: &str) -> egui::Color32 {
@@ -580,5 +756,112 @@ mod tests {
             GazeTick::Progress(_)
         ));
         assert!(matches!(clock.poll(Some(&aimed), 1.05), GazeTick::Fire));
+    }
+
+    #[test]
+    fn suspend_keeps_exempt_chips_and_blocks_the_rest() {
+        let page = gazer_core::page::load_page_file(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../resources/layouts/main.xml"),
+        )
+        .unwrap();
+        let layout = layout_scene(
+            &page,
+            BoardScreen::new(1920.0, 1080.0),
+            &page.show_layers,
+            &|_| false,
+            true,
+        );
+        let show = layout
+            .targets
+            .iter()
+            .find(|target| target.id == "show")
+            .unwrap();
+        assert!(show.suspend_exempt);
+        assert!(live_target(show, true));
+        let sleep = layout
+            .targets
+            .iter()
+            .find(|target| target.id == "sleep")
+            .unwrap();
+        assert!(sleep.suspend_exempt);
+        assert!(live_target(sleep, true));
+
+        let keyboard = gazer_core::page::load_page_file(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../resources/layouts/qwerty_main.xml"),
+        )
+        .unwrap();
+        let keys = layout_scene(
+            &keyboard,
+            BoardScreen::new(1920.0, 1080.0),
+            &keyboard.show_layers,
+            &|_| false,
+            true,
+        );
+        let letter = keys
+            .targets
+            .iter()
+            .find(|target| target.interactive || !target.suspend_exempt)
+            .unwrap();
+        assert!(!letter.suspend_exempt);
+        assert!(!live_target(letter, true));
+        assert!(!letter.interactive);
+    }
+
+    #[test]
+    fn visible_when_reads_expanded_and_dwell_suspend() {
+        let xml = r#"
+            <Page id="when">
+              <Grid id="board" rows="2" columns="2" size="400,200">
+                <Button id="open" label="Open" visibleWhen="expanded"/>
+                <Button id="closed" label="Closed" visibleWhen="!expanded"/>
+                <Button id="paused" label="Paused" visibleWhen="dwellSuspend"/>
+                <Button id="live" label="Live" visibleWhen="!dwellSuspend"/>
+              </Grid>
+            </Page>
+        "#;
+        let page = gazer_core::page::load_page_xml(xml).unwrap();
+        let screen = BoardScreen::new(1920.0, 1080.0);
+        let collapsed = layout_scene(&page, screen, &page.show_layers, &|key| key == "x", false);
+        let ids: Vec<_> = collapsed
+            .targets
+            .iter()
+            .map(|target| target.id.as_str())
+            .collect();
+        assert!(ids.contains(&"closed"));
+        assert!(ids.contains(&"live"));
+        assert!(!ids.contains(&"open"));
+        assert!(!ids.contains(&"paused"));
+
+        let open = layout_scene(
+            &page,
+            screen,
+            &page.show_layers,
+            &|key| key == "expanded",
+            false,
+        );
+        let ids: Vec<_> = open
+            .targets
+            .iter()
+            .map(|target| target.id.as_str())
+            .collect();
+        assert!(ids.contains(&"open"));
+        assert!(!ids.contains(&"closed"));
+
+        let paused = layout_scene(
+            &page,
+            screen,
+            &page.show_layers,
+            &|key| key == "dwellSuspend",
+            false,
+        );
+        let ids: Vec<_> = paused
+            .targets
+            .iter()
+            .map(|target| target.id.as_str())
+            .collect();
+        assert!(ids.contains(&"paused"));
+        assert!(!ids.contains(&"live"));
     }
 }
