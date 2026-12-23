@@ -28,6 +28,7 @@ struct GazePointC {
 struct Shared {
     stop: AtomicBool,
     running: AtomicBool,
+    mouse_only: AtomicBool,
     latest: Mutex<Option<(f64, f64)>>,
     head: Mutex<Option<gazer_core::Pose>>,
     label: Mutex<String>,
@@ -43,6 +44,7 @@ impl Tracker {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
             running: AtomicBool::new(false),
+            mouse_only: AtomicBool::new(false),
             latest: Mutex::new(None),
             head: Mutex::new(None),
             label: Mutex::new("Pointer".to_string()),
@@ -65,7 +67,13 @@ impl Tracker {
     }
 
     pub fn using_eyes(&self) -> bool {
-        self.shared.running.load(Ordering::Relaxed)
+        !self.shared.mouse_only.load(Ordering::Relaxed)
+            && self.shared.running.load(Ordering::Relaxed)
+    }
+
+    /// `trackerPref` 1 ignores Tobii samples and keeps the pointer.
+    pub fn set_tracker_pref(&self, pref: i32) {
+        self.shared.mouse_only.store(pref == 1, Ordering::Relaxed);
     }
 
     pub fn head(&self) -> Option<gazer_core::Pose> {

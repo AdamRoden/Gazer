@@ -31,6 +31,22 @@ impl Drive {
         }
     }
 
+    pub fn apply(&mut self, config: HeadConfig) {
+        if self.config != config {
+            self.config = config;
+            self.state = HeadState::default();
+        }
+    }
+
+    pub fn config(&self) -> &HeadConfig {
+        &self.config
+    }
+
+    pub fn recenter(&mut self, pose: gazer_core::Pose) {
+        self.config.recenter(&pose);
+        self.state = HeadState::default();
+    }
+
     pub fn gaze_offset(&self) -> (f64, f64) {
         self.gaze_offset
     }

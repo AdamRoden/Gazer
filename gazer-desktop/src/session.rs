@@ -1,8 +1,9 @@
 //! Live assist flags and the settings keys the boards edit.
 //!
 //! A change splices that key into the existing file. Other lines stay as they were.
-//! A missing file is left missing.
+//! A missing file is created on the first write.
 
+use gazer_core::{apply_desktop_settings, write_settings_file, DesktopSettings};
 use serde_json::{json, Value};
 
 use crate::settings;
@@ -61,6 +62,7 @@ pub struct Session {
     frame: Frame,
     doc: Value,
     raw: String,
+    desktop: DesktopSettings,
 }
 
 impl Session {
@@ -70,6 +72,7 @@ impl Session {
             .unwrap_or_default();
         let doc =
             serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
+        let desktop = apply_desktop_settings(&DesktopSettings::default(), &raw);
         Self {
             assist: Assist {
                 look_to_scroll: false,
@@ -89,7 +92,16 @@ impl Session {
             },
             doc,
             raw,
+            desktop,
         }
+    }
+
+    pub fn apply_desktop(&mut self, desktop: &DesktopSettings) {
+        self.desktop = desktop.clone().clamped();
+    }
+
+    pub fn desktop(&self) -> &DesktopSettings {
+        &self.desktop
     }
 
     pub fn set_frame(&mut self, shift: bool, win: bool, left: bool, middle: bool, right: bool) {
@@ -149,14 +161,15 @@ impl Session {
     }
 
     pub fn dwell_steps(&self) -> Vec<i32> {
-        ints(self.doc.get("dwellSequence")).unwrap_or_else(|| NORMAL.sequence.to_vec())
+        if self.desktop.dwell_sequence.is_empty() {
+            NORMAL.sequence.to_vec()
+        } else {
+            self.desktop.dwell_sequence.clone()
+        }
     }
 
     pub fn scan_ms(&self) -> i32 {
-        self.doc
-            .get("scanGraceMs")
-            .and_then(Value::as_i64)
-            .unwrap_or(100) as i32
+        self.desktop.scan_grace_ms
     }
 
     pub fn label(&self, key: &str) -> String {
@@ -219,7 +232,7 @@ impl Session {
         let sequence = self.dwell_steps();
         [&SLOW, &NORMAL, &FAST]
             .into_iter()
-            .find(|pack| pack.sequence == sequence)
+            .find(|pack| pack.sequence == sequence.as_slice())
     }
 
     fn dwell_preset_command(&mut self, name: &str) -> Result<String, String> {
@@ -232,12 +245,17 @@ impl Session {
             }
             _ => return Ok(name.to_string()),
         };
+        self.desktop.dwell_sequence = pack.sequence.to_vec();
+        self.desktop.rapid_dwell_sequence = pack.rapid.to_vec();
+        self.desktop.mouse_move_dwell_ms = pack.mouse;
+        self.desktop.mag_pick_dwell_ms = pack.mag;
+        self.desktop.dwell_grace_ms = pack.blink;
         self.put_all(&[
             ("dwellSequence", json!(pack.sequence)),
             ("rapidDwellSequence", json!(pack.rapid)),
             ("mouseMoveDwellMs", json!(pack.mouse)),
             ("magPickDwellMs", json!(pack.mag)),
-            ("blinkGraceMs", json!(pack.blink)),
+            ("dwellGraceMs", json!(pack.blink)),
         ])?;
         Ok(format!("Dwell: {name}"))
     }
@@ -279,21 +297,8 @@ impl Session {
         let Some(path) = settings::settings_file() else {
             return Err("AppData is not set".to_string());
         };
-        if !path.is_file() {
-            return Err("No settings.json yet. The Qt app creates that file.".to_string());
-        }
-        std::fs::write(path, &self.raw).map_err(|err| err.to_string())
+        write_settings_file(&path, &self.raw)
     }
-}
-
-fn ints(value: Option<&Value>) -> Option<Vec<i32>> {
-    Some(
-        value?
-            .as_array()?
-            .iter()
-            .filter_map(|item| item.as_i64().map(|n| n as i32))
-            .collect(),
-    )
 }
 
 fn splice(document: &str, key: &str, value: &Value) -> String {
@@ -413,5 +418,38 @@ mod tests {
         assert!(next.contains("\"scanGraceMs\": 120"));
         assert!(next.contains("\"dwellMs\": 800"));
         assert!(!next.contains("\"scanGraceMs\": 100"));
+    }
+
+    #[test]
+    fn live_desktop_settings_drive_scan_and_dwell() {
+        let mut session = Session {
+            assist: Assist {
+                look_to_scroll: false,
+                magnifier: false,
+                mag_pick: false,
+                reticle: false,
+                combo_mouse: false,
+                gaze_follow: false,
+                dwell_suspend: false,
+            },
+            frame: Frame {
+                shift: false,
+                win: false,
+                left: false,
+                middle: false,
+                right: false,
+            },
+            doc: Value::Object(serde_json::Map::new()),
+            raw: String::new(),
+            desktop: gazer_core::DesktopSettings::default(),
+        };
+        let desktop = gazer_core::DesktopSettings {
+            scan_grace_ms: 180,
+            dwell_sequence: vec![900, 300],
+            ..gazer_core::DesktopSettings::default()
+        };
+        session.apply_desktop(&desktop);
+        assert_eq!(session.scan_ms(), 180);
+        assert_eq!(session.dwell_steps(), vec![900, 300]);
     }
 }
