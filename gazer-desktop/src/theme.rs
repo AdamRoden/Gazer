@@ -28,6 +28,7 @@ impl Rgba {
         Self { a, ..self }
     }
 
+    #[cfg(test)]
     pub fn is_clear(self) -> bool {
         self.a == 0
     }
