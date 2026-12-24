@@ -489,6 +489,40 @@ pub fn cancel() {
     let _ = host().tx.send(Command::Cancel { gen });
 }
 
+/// Play an assigned soundboard clip. WAV uses the Speak output device.
+pub fn play_clip(path: &str) {
+    let path = path.trim();
+    if path.is_empty() {
+        return;
+    }
+    LAST_CLIP
+        .lock()
+        .map(|mut slot| *slot = path.to_string())
+        .ok();
+    cancel();
+    let Ok(bytes) = std::fs::read(path) else {
+        return;
+    };
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" {
+        let gen = host().gen.fetch_add(1, Ordering::SeqCst) + 1;
+        SPEAKING.store(gen, Ordering::SeqCst);
+        let config = current_config();
+        let _ = play_wav(&bytes, gen);
+        let _ = config;
+    }
+}
+
+/// Last clip path requested by [`play_clip`]. Tests read this.
+#[cfg(test)]
+pub fn last_clip() -> String {
+    LAST_CLIP
+        .lock()
+        .map(|slot| slot.clone())
+        .unwrap_or_default()
+}
+
+static LAST_CLIP: Mutex<String> = Mutex::new(String::new());
+
 pub fn busy() -> bool {
     SPEAKING.load(Ordering::SeqCst) != 0
 }
@@ -1184,5 +1218,14 @@ mod tests {
     fn unknown_speech_output_falls_back_to_default() {
         assert!(resolve_output_device("").is_empty());
         assert!(resolve_output_device("no-such-device").is_empty());
+    }
+
+    #[test]
+    fn play_clip_records_the_requested_path() {
+        let path = std::env::temp_dir().join("gazer-clip-test.wav");
+        fs::write(&path, b"RIFF............WAVE").unwrap();
+        play_clip(path.to_str().unwrap());
+        assert_eq!(last_clip(), path.to_str().unwrap());
+        let _ = fs::remove_file(&path);
     }
 }

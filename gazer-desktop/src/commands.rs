@@ -240,7 +240,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
             }
             CommandOut::Note(if editing { "Edit" } else { "Done" }.to_string())
         }
-        "compose.pin" => {
+        "compose.pin" | "compose.saveName" => {
             if session.compose().naming != crate::compose::NameCapture::None
                 || !session.compose().edit_id.is_empty()
                     && session.compose().open_sheet.as_deref() == Some(gazer_core::LIVE_ITEM_EDIT)
@@ -253,11 +253,11 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
                 classify(session, phrase_text, caret, "compose.editPins")
             }
         }
-        "compose.cancelAssign" | "compose.closeSheet" => {
-            session.compose_mut().close_sheet();
+        "compose.cancelAssign" | "compose.closeSheet" | "compose.cancelName" => {
+            session.compose_mut().cancel_draft();
             CommandOut::Note("Close".to_string())
         }
-        "compose.deleteItem" => match session.compose_mut().delete_draft() {
+        "compose.deleteItem" | "compose.deleteName" => match session.compose_mut().delete_draft() {
             Ok(()) => CommandOut::Note("Deleted".to_string()),
             Err(error) => CommandOut::Note(error),
         },
@@ -343,7 +343,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         "compose.open" => CommandOut::OpenPage("compose".to_string()),
         other
             if other.starts_with("compose.")
-                || other.starts_with("speech.model.")
+                || other.starts_with("speech.")
                 || other.starts_with("history.") =>
         {
             compose_sheet_command(session, other)
@@ -392,7 +392,15 @@ fn soundboard_press(session: &mut Session, command: &str) -> CommandOut {
         });
     }
     match plan.kind.as_str() {
-        "playSound" => CommandOut::Note("Clip play".to_string()),
+        "playSound" => {
+            let path = crate::compose::clip_path(&button.clip_id);
+            if path.is_empty() || !std::path::Path::new(&path).is_file() {
+                CommandOut::Note("Clip play failed".to_string())
+            } else {
+                crate::tts::play_clip(&path);
+                CommandOut::Note("Clip play".to_string())
+            }
+        }
         "assign" => {
             if !plan.tag.is_empty() {
                 return CommandOut::Insert(format!("[{}]", plan.tag));
@@ -485,10 +493,10 @@ fn history_delete(session: &mut Session, command: &str) -> CommandOut {
 
 fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
     match name {
-        "compose.voices.prev" => {
+        "compose.voices.prev" | "speech.voiceList.prev" => {
             session.compose_mut().voice_page = session.compose().voice_page.saturating_sub(1);
         }
-        "compose.voices.next" => session.compose_mut().voice_page += 1,
+        "compose.voices.next" | "speech.voiceList.next" => session.compose_mut().voice_page += 1,
         "compose.styles.prev" => {
             session.compose_mut().style_page = session.compose().style_page.saturating_sub(1);
         }
@@ -512,21 +520,171 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
             session.compose_mut().tag_query.clear();
             session.compose_mut().history_query.clear();
         }
-        "compose.voiceGender.all" => session.compose_mut().voice_gender.clear(),
-        "compose.voiceGender.female" => {
-            session.compose_mut().voice_gender = "female".to_string();
+        "compose.voiceGender.all" | "speech.gender.all" => {
+            session.compose_mut().voice_gender.clear();
+            session.compose_mut().voice_page = 0;
         }
-        "compose.voiceGender.male" => session.compose_mut().voice_gender = "male".to_string(),
+        "compose.voiceGender.female" | "speech.gender.female" => {
+            session.compose_mut().voice_gender = "female".to_string();
+            session.compose_mut().voice_page = 0;
+        }
+        "compose.voiceGender.male" | "speech.gender.male" => {
+            session.compose_mut().voice_gender = "male".to_string();
+            session.compose_mut().voice_page = 0;
+        }
+        "speech.lang.all" => {
+            session.compose_mut().voice_lang.clear();
+            session.compose_mut().lang_browse = false;
+            session.compose_mut().voice_page = 0;
+        }
+        "speech.lang.browse" | "compose.voiceLangBrowse" => {
+            session.compose_mut().lang_browse = !session.compose().lang_browse;
+            session.compose_mut().voice_search = true;
+            session.compose_mut().voice_page = 0;
+        }
+        "speech.voiceSearch" => {
+            session.compose_mut().voice_search = true;
+            if session.compose().open_sheet.as_deref() != Some(gazer_core::LIVE_VOICES) {
+                session.compose_mut().mark_sheet(gazer_core::LIVE_VOICES);
+            }
+        }
+        "speech.fav.toggle" => {
+            let id = current_voice_id(session);
+            toggle_voice_favorite(session, &id);
+            return CommandOut::Note("Favorite".to_string());
+        }
+        "speech.speed.dec" => return nudge_speech(session, "speechSpeed", -0.1, 0.25, 4.0),
+        "speech.speed.inc" => return nudge_speech(session, "speechSpeed", 0.1, 0.25, 4.0),
+        "speech.pitch.dec" => return nudge_speech(session, "speechPitch", -0.1, 0.5, 2.0),
+        "speech.pitch.inc" => return nudge_speech(session, "speechPitch", 0.1, 0.5, 2.0),
+        "speech.volume.dec" => return nudge_speech(session, "speechVolume", -0.5, 1.0, 5.0),
+        "speech.volume.inc" => return nudge_speech(session, "speechVolume", 0.5, 1.0, 5.0),
+        "compose.autoType" | "compose.autoType.toggle" => {
+            if session.compose().auto_type.enabled {
+                session.compose_mut().auto_type.cancel();
+                return CommandOut::Note("Auto-type off".to_string());
+            }
+            session.compose_mut().auto_type.enable();
+            return CommandOut::Note("Auto-type on".to_string());
+        }
+        "compose.saveName" => match session.compose_mut().save_draft() {
+            Ok(()) => return CommandOut::Note("Saved".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.cancelName" => {
+            session.compose_mut().cancel_draft();
+            return CommandOut::Note("Close".to_string());
+        }
+        "compose.deleteName" => match session.compose_mut().delete_draft() {
+            Ok(()) => return CommandOut::Note("Deleted".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.beginStyleName" | "compose.addStyle" => {
+            session.compose_mut().begin_style_name();
+            return CommandOut::Note("Style name".to_string());
+        }
+        "compose.beginTagName" | "compose.addTag" => {
+            session.compose_mut().begin_tag_name();
+            return CommandOut::Note("Tag name".to_string());
+        }
+        "compose.exportPhrase" => match session.compose_mut().export_phrase_audio() {
+            Ok(()) => return CommandOut::Note("Export phrase".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.exportTopic" => match session.compose_mut().export_topic() {
+            Ok(()) => return CommandOut::Note("Export topic".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.browseAudio" => match session.compose_mut().browse_phrase_audio() {
+            Ok(()) => return CommandOut::Note("Audio".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.clearAudio" => match session.compose_mut().clear_phrase_audio() {
+            Ok(()) => return CommandOut::Note("Cleared audio".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.assignAudio" => match session.compose_mut().use_phrase_audio() {
+            Ok(()) => return CommandOut::Note("Assign".to_string()),
+            Err(error) => return CommandOut::Note(error),
+        },
+        "compose.iconSearch" => {
+            session.compose_mut().focus_icon_search();
+            return CommandOut::Note("Search".to_string());
+        }
+        "compose.iconSave" | "compose.iconDone" => {
+            session.compose_mut().save_icon_pick();
+            return CommandOut::Note("Icon".to_string());
+        }
+        "compose.iconCancel" => {
+            session.compose_mut().cancel_icon_pick();
+            return CommandOut::Note("Cancel".to_string());
+        }
+        "compose.openFormActions" => {
+            session.compose_mut().open_form_actions();
+            return CommandOut::Note("Action".to_string());
+        }
+        "compose.closeFormActions" => {
+            session.compose_mut().close_form_actions();
+            return CommandOut::Note("Close".to_string());
+        }
+        "compose.formPick.voice" => {
+            session.compose_mut().begin_form_pick("voice");
+            return CommandOut::Note("Voice".to_string());
+        }
+        "compose.formPick.style" => {
+            session.compose_mut().begin_form_pick("style");
+            return CommandOut::Note("Style".to_string());
+        }
+        "compose.formPick.tag" => {
+            session.compose_mut().begin_form_pick("tag");
+            return CommandOut::Note("Tag".to_string());
+        }
+        "compose.formPick.none" => {
+            session.compose_mut().clear_form_pick("voice");
+            return CommandOut::Note("None".to_string());
+        }
+        "compose.formClear.voice" => {
+            session.compose_mut().clear_form_pick("voice");
+            return CommandOut::Note("Cleared".to_string());
+        }
+        "compose.formClear.style" => {
+            session.compose_mut().clear_form_pick("style");
+            return CommandOut::Note("Cleared".to_string());
+        }
+        "compose.formClear.tag" => {
+            session.compose_mut().clear_form_pick("tag");
+            return CommandOut::Note("Cleared".to_string());
+        }
+        "compose.fileView.list" => {
+            session.compose_mut().set_file_tiles(false);
+            return CommandOut::Note("List".to_string());
+        }
+        "compose.fileView.tiles" => {
+            session.compose_mut().set_file_tiles(true);
+            return CommandOut::Note("Tiles".to_string());
+        }
+        other if other.starts_with("compose.copyToTopic.") => {
+            let topic = other.trim_start_matches("compose.copyToTopic.");
+            let button = if session.compose().edit_id.is_empty() {
+                session
+                    .compose()
+                    .board
+                    .topics
+                    .iter()
+                    .find(|topic| topic.id == session.compose().board.active_topic_id)
+                    .and_then(|topic| topic.buttons.first())
+                    .map(|button| button.id.clone())
+                    .unwrap_or_default()
+            } else {
+                session.compose().edit_id.clone()
+            };
+            match session.compose_mut().copy_button_to_topic(&button, topic) {
+                Ok(_) => return CommandOut::Note("Copied".to_string()),
+                Err(error) => return CommandOut::Note(error),
+            }
+        }
         "compose.clearStyle" => {
             let _ = session.setting_write("speechStyle", serde_json::json!(""));
-        }
-        "compose.addStyle" => {
-            session.compose_mut().naming = crate::compose::NameCapture::Style;
-            session.compose_mut().name_backup.clear();
-        }
-        "compose.addTag" => {
-            session.compose_mut().naming = crate::compose::NameCapture::Tag;
-            session.compose_mut().name_backup.clear();
         }
         "compose.formField.name" => {
             session.compose_mut().naming = crate::compose::NameCapture::Phrase;
@@ -536,8 +694,10 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
             session.compose_mut().naming = crate::compose::NameCapture::Phrase;
             session.compose_mut().name_phrase_field = true;
         }
-        "compose.editShowIcons" => session.compose_mut().draft.picking_icons = true,
-        "compose.iconDone" => session.compose_mut().draft.picking_icons = false,
+        "compose.editShowIcons" => {
+            session.compose_mut().draft.picking_icons = true;
+            session.compose_mut().icon_draft = session.compose().draft.icon.clone();
+        }
         "compose.editShowColors" | "compose.editShowBorder" => {
             session.compose_mut().draft.color = "#8AB4F8".to_string();
         }
@@ -565,8 +725,16 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
             session.compose_mut().sheet_dirty = true;
             return CommandOut::Note("No".to_string());
         }
-        other if other.starts_with("compose.selectVoice.") => {
-            let id = other.trim_start_matches("compose.selectVoice.");
+        other
+            if other.starts_with("compose.selectVoice.") || other.starts_with("speech.voice.") =>
+        {
+            let id = other
+                .trim_start_matches("compose.selectVoice.")
+                .trim_start_matches("speech.voice.");
+            let id = crate::compose::decode_choice(id);
+            if session.compose_mut().apply_form_pick_voice(&id) {
+                return CommandOut::Note(id);
+            }
             let key = if session
                 .settings_doc()
                 .get("speechModel")
@@ -580,35 +748,82 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
             };
             let _ = session.setting_write(key, serde_json::json!(id));
             session.compose_mut().close_sheet();
-            return CommandOut::Note(id.to_string());
+            return CommandOut::Note(id);
         }
-        other if other.starts_with("compose.previewVoice.") => {
+        other
+            if other.starts_with("compose.previewVoice.")
+                || other.starts_with("speech.voicePreview.") =>
+        {
             crate::tts::speak("Hello");
             return CommandOut::Note("Preview".to_string());
         }
-        other if other.starts_with("compose.favoriteVoice.") => {
-            let id = other.trim_start_matches("compose.favoriteVoice.");
-            let mut favorites = session
-                .settings_doc()
-                .get("elevenFavoriteVoiceIds")
-                .and_then(|value| value.as_array())
-                .cloned()
-                .unwrap_or_default();
-            if let Some(index) = favorites
-                .iter()
-                .position(|value| value.as_str() == Some(id))
-            {
-                favorites.remove(index);
-            } else {
-                favorites.insert(0, serde_json::json!(id));
-            }
-            let _ = session.setting_write("elevenFavoriteVoiceIds", serde_json::json!(favorites));
-            session.compose_mut().sheet_dirty = true;
+        other
+            if other.starts_with("compose.favoriteVoice.")
+                || other.starts_with("speech.fav.toggle.") =>
+        {
+            let id = other
+                .trim_start_matches("compose.favoriteVoice.")
+                .trim_start_matches("speech.fav.toggle.");
+            toggle_voice_favorite(session, &crate::compose::decode_choice(id));
             return CommandOut::Note("Favorite".to_string());
+        }
+        other if other.starts_with("speech.lang.set.") => {
+            session.compose_mut().voice_lang =
+                other.trim_start_matches("speech.lang.set.").to_string();
+            session.compose_mut().lang_browse = false;
+            session.compose_mut().voice_page = 0;
+        }
+        other if other.starts_with("speech.voiceList.goto.") => {
+            if let Ok(page) = other
+                .trim_start_matches("speech.voiceList.goto.")
+                .parse::<usize>()
+            {
+                session.compose_mut().voice_page = page;
+            }
+        }
+        other if other.starts_with("compose.pickFormAction.") => {
+            let kind = other.trim_start_matches("compose.pickFormAction.");
+            session.compose_mut().pick_form_action(kind);
+            return CommandOut::Note(kind.to_string());
+        }
+        other if other.starts_with("compose.iconPick.") => {
+            let token = other.trim_start_matches("compose.iconPick.");
+            if let Ok(slot) = token.parse::<usize>() {
+                let icons: Vec<&str> = gazer_core::compose_sheets::PALETTE_ICONS
+                    .iter()
+                    .copied()
+                    .filter(|icon| {
+                        session.compose().icon_query.is_empty()
+                            || icon
+                                .to_ascii_lowercase()
+                                .contains(&session.compose().icon_query.to_ascii_lowercase())
+                    })
+                    .collect();
+                let start = session.compose().draft.icon_row * 4;
+                if let Some(icon) = icons.get(start + slot) {
+                    session.compose_mut().icon_draft = (*icon).to_string();
+                }
+            } else {
+                session.compose_mut().icon_draft = token.to_string();
+                session.compose_mut().draft.icon = token.to_string();
+                session.compose_mut().draft.picking_icons = false;
+            }
+        }
+        other if other.starts_with("compose.iconRow.") => {
+            if let Ok(delta) = other
+                .trim_start_matches("compose.iconRow.")
+                .parse::<isize>()
+            {
+                let next = session.compose().draft.icon_row as isize + delta;
+                session.compose_mut().draft.icon_row = next.max(0) as usize;
+            }
         }
         other if other.starts_with("compose.applyStyle.") => {
             let style =
                 crate::compose::decode_choice(other.trim_start_matches("compose.applyStyle."));
+            if session.compose_mut().apply_form_pick_style(&style) {
+                return CommandOut::Note(style);
+            }
             let _ = session.setting_write("speechStyle", serde_json::json!(style));
             session.compose_mut().close_sheet();
             return CommandOut::Note(style);
@@ -628,6 +843,9 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
         }
         other if other.starts_with("compose.insertTag.") => {
             let tag = crate::compose::decode_choice(other.trim_start_matches("compose.insertTag."));
+            if session.compose_mut().apply_form_pick_tag(&tag) {
+                return CommandOut::Note(tag);
+            }
             session.compose_mut().close_sheet();
             return CommandOut::Insert(format!("[{tag}]"));
         }
@@ -644,8 +862,9 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
                 .retain(|name| !name.eq_ignore_ascii_case(&tag));
         }
         other if other.starts_with("compose.pickIcon.") => {
-            session.compose_mut().draft.icon =
-                other.trim_start_matches("compose.pickIcon.").to_string();
+            let icon = other.trim_start_matches("compose.pickIcon.").to_string();
+            session.compose_mut().icon_draft = icon.clone();
+            session.compose_mut().draft.icon = icon;
             session.compose_mut().draft.picking_icons = false;
         }
         other if other.starts_with("compose.fileOpen.") => {
@@ -680,6 +899,107 @@ fn toggle_name(list: &mut Vec<String>, name: &str) {
     }
 }
 
+fn current_voice_id(session: &Session) -> String {
+    let model = session
+        .settings_doc()
+        .get("speechModel")
+        .and_then(|v| v.as_str())
+        .unwrap_or("sapi");
+    if model == "sapi" {
+        session
+            .settings_doc()
+            .get("sapiVoiceToken")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    } else {
+        session
+            .settings_doc()
+            .get("elevenVoiceId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    }
+}
+
+fn toggle_voice_favorite(session: &mut Session, id: &str) {
+    if id.is_empty() {
+        return;
+    }
+    let mut favorites = session
+        .settings_doc()
+        .get("elevenFavoriteVoiceIds")
+        .and_then(|value| value.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if let Some(index) = favorites
+        .iter()
+        .position(|value| value.as_str() == Some(id))
+    {
+        favorites.remove(index);
+    } else {
+        favorites.insert(0, serde_json::json!(id));
+        favorites.truncate(12);
+    }
+    let _ = session.setting_write("elevenFavoriteVoiceIds", serde_json::json!(favorites));
+    session.compose_mut().sheet_dirty = true;
+}
+
+fn nudge_speech(session: &mut Session, key: &str, delta: f64, min: f64, max: f64) -> CommandOut {
+    let current = session
+        .settings_doc()
+        .get(key)
+        .and_then(|value| value.as_f64())
+        .unwrap_or(1.0);
+    let next = (current + delta).clamp(min, max);
+    let _ = session.setting_write(key, serde_json::json!(next));
+    session.configure_speech_public();
+    CommandOut::Note(format!("{next}"))
+}
+
+fn export_history_clip(session: &mut Session) -> CommandOut {
+    let src = session.compose().history_clip_path.clone();
+    if src.is_empty() || !std::path::Path::new(&src).is_file() {
+        return CommandOut::Note("No audio to save".to_string());
+    }
+    let name = if session.compose().files_name.trim().is_empty() {
+        session.compose().history_clip_name.clone()
+    } else {
+        session.compose().files_name.clone()
+    };
+    let path = session.compose().files_dir.join(name);
+    match std::fs::copy(&src, &path) {
+        Ok(_) => {
+            session.compose_mut().close_sheet();
+            CommandOut::Note(format!("Saved {}", path.display()))
+        }
+        Err(error) => CommandOut::Note(error.to_string()),
+    }
+}
+
+fn export_topic_file(session: &mut Session) -> CommandOut {
+    let id = session.compose().edit_id.clone();
+    let Some(topic) = session.compose().board.find_topic(&id).cloned() else {
+        return export_boards(session);
+    };
+    let mut board = session.compose().board.clone();
+    board.topics = vec![topic];
+    board.active_topic_id = id;
+    let name = if session.compose().files_name.trim().is_empty() {
+        "topic.json".to_string()
+    } else {
+        session.compose().files_name.clone()
+    };
+    let path = session.compose().files_dir.join(name);
+    match std::fs::write(&path, board.to_json()) {
+        Ok(()) => {
+            session.compose_mut().close_sheet();
+            CommandOut::Note(format!("Saved {}", path.display()))
+        }
+        Err(error) => CommandOut::Note(error.to_string()),
+    }
+}
+
 fn arm_or_note(session: &mut Session, kind: crate::compose::FileConfirm) -> CommandOut {
     match session.compose_mut().arm_confirm(kind) {
         Ok(()) => CommandOut::Note(session.compose().files_name.clone()),
@@ -695,6 +1015,10 @@ fn confirm_file_yes(session: &mut Session) -> CommandOut {
         crate::compose::FileConfirm::Export => {
             if session.compose().files_job == crate::compose::FileJob::Settings {
                 export_settings_file(session)
+            } else if session.compose().files_job == crate::compose::FileJob::HistoryClip {
+                export_history_clip(session)
+            } else if session.compose().draft.topic && !session.compose().edit_id.is_empty() {
+                export_topic_file(session)
             } else {
                 export_boards(session)
             }
@@ -702,6 +1026,11 @@ fn confirm_file_yes(session: &mut Session) -> CommandOut {
         crate::compose::FileConfirm::Import => {
             if session.compose().files_job == crate::compose::FileJob::Settings {
                 import_settings_file(session)
+            } else if session.compose().files_job == crate::compose::FileJob::Audio {
+                match session.compose_mut().remember_phrase_audio() {
+                    Ok(()) => CommandOut::Note("Assigned".to_string()),
+                    Err(error) => CommandOut::Note(error),
+                }
             } else {
                 import_boards(session, true)
             }
@@ -1219,6 +1548,173 @@ mod tests {
         assert!(matches!(saved, CommandOut::Note(_)));
         assert!(root.join("out.json").is_file());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compose_and_speech_parity_commands_update_live_state() {
+        let mut session = Session::blank();
+        let id = session.compose().board.topics[0].buttons[0].id.clone();
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.saveName"),
+            CommandOut::Note("Saved".to_string())
+        );
+
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.cancelName"),
+            CommandOut::Note("Close".to_string())
+        );
+        assert!(session.compose().edit_id.is_empty() || session.compose().open_sheet.is_none());
+
+        let _ = classify(&mut session, "", 0, "compose.openStyles");
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.beginStyleName"),
+            CommandOut::Note("Style name".to_string())
+        );
+        session.compose_mut().name_backup = "bright".to_string();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.saveName"),
+            CommandOut::Note("Saved".to_string())
+        );
+        assert!(session
+            .compose()
+            .style_names
+            .iter()
+            .any(|name| name == "bright"));
+
+        let _ = classify(&mut session, "", 0, "compose.openTags");
+        let _ = classify(&mut session, "", 0, "compose.beginTagName");
+        session.compose_mut().name_backup = "cheer".to_string();
+        let _ = classify(&mut session, "", 0, "compose.saveName");
+        assert!(session
+            .compose()
+            .tag_names
+            .iter()
+            .any(|name| name == "cheer"));
+
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.exportPhrase"),
+            CommandOut::Note("No audio to save".to_string())
+        );
+        let topic = session.compose().board.topics[0].id.clone();
+        session.compose_mut().begin_edit_topic(&topic).unwrap();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.exportTopic"),
+            CommandOut::Note("Export topic".to_string())
+        );
+
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        let _ = classify(&mut session, "", 0, "compose.pickFormAction.playSound");
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.browseAudio"),
+            CommandOut::Note("Audio".to_string())
+        );
+        assert_eq!(session.compose().files_job, crate::compose::FileJob::Audio);
+        let _ = classify(&mut session, "", 0, "compose.fileView.tiles");
+        assert!(session.compose().files_tiles);
+        assert!(session.prop("compose.fileView.tiles"));
+        let _ = classify(&mut session, "", 0, "compose.fileView.list");
+        assert!(!session.compose().files_tiles);
+
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        let _ = classify(&mut session, "", 0, "compose.editShowIcons");
+        let _ = classify(&mut session, "", 0, "compose.iconSearch");
+        session.compose_mut().type_capture("ho");
+        assert_eq!(session.compose().icon_query, "ho");
+        session.compose_mut().icon_draft = "home".to_string();
+        let _ = classify(&mut session, "", 0, "compose.iconSave");
+        assert_eq!(session.compose().draft.icon, "home");
+        let _ = classify(&mut session, "", 0, "compose.iconCancel");
+
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        let _ = classify(&mut session, "", 0, "compose.openFormActions");
+        assert!(session.compose().form_actions_open);
+        let _ = classify(&mut session, "", 0, "compose.pickFormAction.assign");
+        assert_eq!(session.compose().form_action, "assign");
+        let _ = classify(&mut session, "", 0, "compose.formPick.voice");
+        assert_eq!(session.compose().form_pick, crate::compose::FormPick::Voice);
+        let _ = classify(&mut session, "", 0, "speech.voice.sapi-female");
+        assert_eq!(session.compose().form_voice, "sapi-female");
+        let _ = classify(&mut session, "", 0, "compose.formClear.voice");
+        assert!(session.compose().form_voice.is_empty());
+        let _ = classify(&mut session, "", 0, "compose.closeFormActions");
+
+        let _ = classify(&mut session, "", 0, "compose.openVoices");
+        let _ = classify(&mut session, "", 0, "speech.gender.female");
+        assert_eq!(session.compose().voice_gender, "female");
+        assert!(session.prop("speech.gender.female"));
+        let _ = classify(&mut session, "", 0, "speech.lang.set.en");
+        assert_eq!(session.compose().voice_lang, "en");
+        let _ = classify(&mut session, "", 0, "speech.lang.browse");
+        assert!(session.compose().lang_browse);
+        let _ = classify(&mut session, "", 0, "speech.voiceSearch");
+        assert!(session.compose().voice_search);
+        let _ = classify(&mut session, "", 0, "speech.voiceList.next");
+        assert_eq!(session.compose().voice_page, 1);
+        let _ = classify(&mut session, "", 0, "speech.voiceList.prev");
+        assert_eq!(session.compose().voice_page, 0);
+        let _ = session.setting_write("speechModel", serde_json::json!("eleven_v4"));
+        let _ = session.setting_write("elevenVoiceId", serde_json::json!("voice-9"));
+        let _ = session.setting_write("elevenFavoriteVoiceIds", serde_json::json!([]));
+        let _ = classify(&mut session, "", 0, "speech.fav.toggle");
+        assert!(session.prop("speech.fav.voice-9"));
+
+        let _ = session.setting_write("speechSpeed", serde_json::json!(1.0));
+        let _ = classify(&mut session, "", 0, "speech.speed.inc");
+        let speed = session
+            .settings_doc()
+            .get("speechSpeed")
+            .and_then(|v| v.as_f64())
+            .unwrap();
+        assert!((speed - 1.1).abs() < 1e-9);
+        let _ = session.setting_write("speechPitch", serde_json::json!(1.0));
+        let _ = classify(&mut session, "", 0, "speech.pitch.dec");
+        let pitch = session
+            .settings_doc()
+            .get("speechPitch")
+            .and_then(|v| v.as_f64())
+            .unwrap();
+        assert!((pitch - 0.9).abs() < 1e-9);
+        let _ = session.setting_write("speechVolume", serde_json::json!(1.0));
+        let _ = classify(&mut session, "", 0, "speech.volume.inc");
+        let volume = session
+            .settings_doc()
+            .get("speechVolume")
+            .and_then(|v| v.as_f64())
+            .unwrap();
+        assert!((volume - 1.5).abs() < 1e-9);
+
+        let _ = classify(&mut session, "", 0, "compose.autoType");
+        assert!(session.compose().auto_type.enabled);
+        let _ = classify(&mut session, "", 0, "compose.autoType");
+        assert!(!session.compose().auto_type.enabled);
+
+        session.compose_mut().begin_edit_item(&id).unwrap();
+        let dest = session.compose().board.topics[1].id.clone();
+        let before = session
+            .compose()
+            .board
+            .find_topic(&dest)
+            .unwrap()
+            .buttons
+            .len();
+        assert_eq!(
+            classify(&mut session, "", 0, &format!("compose.copyToTopic.{dest}")),
+            CommandOut::Note("Copied".to_string())
+        );
+        assert_eq!(
+            session
+                .compose()
+                .board
+                .find_topic(&dest)
+                .unwrap()
+                .buttons
+                .len(),
+            before + 1
+        );
     }
 
     #[test]
