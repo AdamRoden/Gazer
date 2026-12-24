@@ -38,7 +38,6 @@ fn windows_devices() -> Vec<PlaybackDevice> {
 #[cfg(windows)]
 mod windows_enum {
     use gazer_core::PlaybackDevice;
-    use windows::core::Interface;
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::{
         eConsole, eRender, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,

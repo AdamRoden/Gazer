@@ -70,7 +70,7 @@ pub fn describe_install() -> String {
         if dll {
             return "Client found. Install the ViGEmBus driver.".to_string();
         }
-        return "Not installed. Dwell Install to download the official driver setup.".to_string();
+        "Not installed. Dwell Install to download the official driver setup.".to_string()
     }
     #[cfg(not(windows))]
     {
