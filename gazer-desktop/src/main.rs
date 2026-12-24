@@ -253,7 +253,7 @@ impl eframe::App for SpeakApp {
             });
         let mut visible = Vec::new();
         if let Some(rect) = tools_rect {
-            visible.push(rect);
+            visible.push(overlay::PaintedRegion::rect(rect));
         }
         visible.extend(self.board.painted().iter().copied());
         self.overlay.apply(&visible, ui.ctx().pixels_per_point());

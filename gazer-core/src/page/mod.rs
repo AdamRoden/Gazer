@@ -26,9 +26,9 @@ pub use dwell::{
     MIN_FLASH_MS, PAGE_FADE_OPACITY,
 };
 pub use geom::{
-    effects_of, hit_board, hit_board_scene, hit_gaze, hit_gaze_scene, layout_page, layout_scene,
-    layout_with, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget,
-    TypedText,
+    effects_of, hit_board, hit_board_scene, hit_gaze, hit_gaze_scene, hit_gaze_scene_engaged,
+    layout_page, layout_scene, layout_with, BoardEffect, BoardLayout, BoardRect, BoardScreen,
+    BoardSurface, BoardTarget, TypedText,
 };
 pub use load::{load_page_file, load_page_xml};
 pub use sequence::{

@@ -2,7 +2,7 @@
 //!
 //! The swapchain is opaque, so the window region is what leaves the desktop
 //! visible and clickable. The HWND is found once. The region is replaced only
-//! when those rects change. On Windows the host is a tool window that does not
+//! when those shapes change. On Windows the host is a tool window that does not
 //! activate, stays topmost, and can be omitted from screen capture.
 
 use eframe::egui;
@@ -30,9 +30,29 @@ impl CaptureMode {
     }
 }
 
+/// One painted host piece. Corner radii are in egui points: nw, ne, se, sw.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PaintedRegion {
+    pub rect: egui::Rect,
+    pub corners: [f32; 4],
+}
+
+impl PaintedRegion {
+    pub fn rect(rect: egui::Rect) -> Self {
+        Self {
+            rect,
+            corners: [0.0; 4],
+        }
+    }
+
+    pub fn rounded(rect: egui::Rect, corners: [f32; 4]) -> Self {
+        Self { rect, corners }
+    }
+}
+
 pub struct Overlay {
     hwnd: usize,
-    last: Vec<PixelRect>,
+    last: Vec<PixelRegion>,
     restack_at: std::time::Instant,
     chrome_applied: bool,
     capture: CaptureMode,
@@ -59,7 +79,7 @@ impl Overlay {
         }
     }
 
-    pub fn apply(&mut self, rects: &[egui::Rect], pixels_per_point: f32) {
+    pub fn apply(&mut self, regions: &[PaintedRegion], pixels_per_point: f32) {
         if self.hwnd == 0 || !hwnd_alive(self.hwnd) {
             self.hwnd = find_hwnd() as usize;
             self.last.clear();
@@ -78,9 +98,9 @@ impl Overlay {
             restack(hwnd);
             self.restack_at = std::time::Instant::now();
         }
-        let pixels: Vec<PixelRect> = rects
+        let pixels: Vec<PixelRegion> = regions
             .iter()
-            .filter_map(|rect| PixelRect::from_points(*rect, pixels_per_point))
+            .filter_map(|region| PixelRegion::from_points(*region, pixels_per_point))
             .collect();
         if pixels == self.last {
             return;
@@ -121,28 +141,52 @@ fn points_from_pixels(pixels: i32, dpi: u32) -> f32 {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct PixelRect {
+struct PixelRegion {
     left: i32,
     top: i32,
     right: i32,
     bottom: i32,
+    corners: [i32; 4],
 }
 
-impl PixelRect {
-    fn from_points(rect: egui::Rect, pixels_per_point: f32) -> Option<Self> {
+impl PixelRegion {
+    fn from_points(region: PaintedRegion, pixels_per_point: f32) -> Option<Self> {
+        let rect = region.rect;
         let left = (rect.min.x * pixels_per_point).floor() as i32;
         let top = (rect.min.y * pixels_per_point).floor() as i32;
         let right = (rect.max.x * pixels_per_point).ceil() as i32;
         let bottom = (rect.max.y * pixels_per_point).ceil() as i32;
         if right <= left || bottom <= top {
-            None
+            return None;
+        }
+        let max = ((right - left).min(bottom - top) / 2).max(0);
+        let scale = |value: f32| ((value * pixels_per_point).round() as i32).clamp(0, max);
+        Some(Self {
+            left,
+            top,
+            right,
+            bottom,
+            corners: [
+                scale(region.corners[0]),
+                scale(region.corners[1]),
+                scale(region.corners[2]),
+                scale(region.corners[3]),
+            ],
+        })
+    }
+
+    #[cfg(windows)]
+    fn is_square(self) -> bool {
+        self.corners.iter().all(|corner| *corner <= 0)
+    }
+
+    #[cfg(windows)]
+    fn uniform_radius(self) -> Option<i32> {
+        let first = self.corners[0];
+        if first > 0 && self.corners.iter().all(|corner| *corner == first) {
+            Some(first)
         } else {
-            Some(Self {
-                left,
-                top,
-                right,
-                bottom,
-            })
+            None
         }
     }
 }
@@ -196,19 +240,18 @@ fn work_area_pixels(screen_w: i32, screen_h: i32) -> (i32, i32, i32, i32) {
 }
 
 #[cfg(windows)]
-fn set_region(hwnd: *mut std::ffi::c_void, rects: &[PixelRect]) -> bool {
+fn set_region(hwnd: *mut std::ffi::c_void, regions: &[PixelRegion]) -> bool {
     let mut region: *mut std::ffi::c_void = std::ptr::null_mut();
-    for rect in rects {
-        let piece = unsafe { CreateRectRgn(rect.left, rect.top, rect.right, rect.bottom) };
-        if piece.is_null() {
+    for piece in regions {
+        let Some(next) = region_for(*piece) else {
             continue;
-        }
+        };
         if region.is_null() {
-            region = piece;
+            region = next;
         } else {
             unsafe {
-                CombineRgn(region, region, piece, 2);
-                DeleteObject(piece);
+                CombineRgn(region, region, next, 2);
+                DeleteObject(next);
             }
         }
     }
@@ -218,11 +261,109 @@ fn set_region(hwnd: *mut std::ffi::c_void, rects: &[PixelRect]) -> bool {
             return false;
         }
     }
-    unsafe { SetWindowRgn(hwnd, region, 0) != 0 }
+    let ok = unsafe { SetWindowRgn(hwnd, region, 0) != 0 };
+    if !ok {
+        unsafe {
+            DeleteObject(region);
+        }
+    }
+    ok
+}
+
+#[cfg(windows)]
+fn region_for(piece: PixelRegion) -> Option<*mut std::ffi::c_void> {
+    if piece.is_square() {
+        let region = unsafe { CreateRectRgn(piece.left, piece.top, piece.right, piece.bottom) };
+        return (!region.is_null()).then_some(region);
+    }
+    if let Some(radius) = piece.uniform_radius() {
+        let diameter = radius.saturating_mul(2).max(1);
+        let region = unsafe {
+            CreateRoundRectRgn(
+                piece.left,
+                piece.top,
+                piece.right,
+                piece.bottom,
+                diameter,
+                diameter,
+            )
+        };
+        if !region.is_null() {
+            return Some(region);
+        }
+    }
+    polygon_region(piece)
+}
+
+#[cfg(windows)]
+fn polygon_region(piece: PixelRegion) -> Option<*mut std::ffi::c_void> {
+    let points = rounded_polygon(piece);
+    if points.len() < 3 {
+        let region = unsafe { CreateRectRgn(piece.left, piece.top, piece.right, piece.bottom) };
+        return (!region.is_null()).then_some(region);
+    }
+    let region = unsafe { CreatePolygonRgn(points.as_ptr(), points.len() as i32, 2) };
+    (!region.is_null()).then_some(region)
+}
+
+#[cfg(windows)]
+fn rounded_polygon(piece: PixelRegion) -> Vec<WinPoint> {
+    let [nw, ne, se, sw] = piece.corners;
+    let mut points = Vec::new();
+    push_corner(
+        &mut points,
+        piece.left + nw,
+        piece.top + nw,
+        nw,
+        180.0,
+        270.0,
+    );
+    push_corner(
+        &mut points,
+        piece.right - ne,
+        piece.top + ne,
+        ne,
+        270.0,
+        360.0,
+    );
+    push_corner(
+        &mut points,
+        piece.right - se,
+        piece.bottom - se,
+        se,
+        0.0,
+        90.0,
+    );
+    push_corner(
+        &mut points,
+        piece.left + sw,
+        piece.bottom - sw,
+        sw,
+        90.0,
+        180.0,
+    );
+    points
+}
+
+#[cfg(windows)]
+fn push_corner(points: &mut Vec<WinPoint>, cx: i32, cy: i32, radius: i32, start: f32, end: f32) {
+    if radius <= 0 {
+        points.push(WinPoint { x: cx, y: cy });
+        return;
+    }
+    const STEPS: i32 = 8;
+    for step in 0..=STEPS {
+        let t = start + (end - start) * (step as f32) / (STEPS as f32);
+        let rad = t.to_radians();
+        points.push(WinPoint {
+            x: cx + (rad.cos() * radius as f32).round() as i32,
+            y: cy + (rad.sin() * radius as f32).round() as i32,
+        });
+    }
 }
 
 #[cfg(not(windows))]
-fn set_region(_hwnd: *mut std::ffi::c_void, _rects: &[PixelRect]) -> bool {
+fn set_region(_hwnd: *mut std::ffi::c_void, _regions: &[PixelRegion]) -> bool {
     true
 }
 
@@ -342,6 +483,13 @@ struct WinRect {
 }
 
 #[cfg(windows)]
+#[repr(C)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
@@ -374,6 +522,19 @@ extern "system" {
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut std::ffi::c_void;
+    fn CreateRoundRectRgn(
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+        width: i32,
+        height: i32,
+    ) -> *mut std::ffi::c_void;
+    fn CreatePolygonRgn(
+        points: *const WinPoint,
+        count: i32,
+        fill_mode: i32,
+    ) -> *mut std::ffi::c_void;
     fn CombineRgn(
         dest: *mut std::ffi::c_void,
         src1: *mut std::ffi::c_void,
@@ -385,7 +546,7 @@ extern "system" {
 
 #[cfg(test)]
 mod tests {
-    use super::{points_from_pixels, CaptureMode, PixelRect};
+    use super::{points_from_pixels, CaptureMode, PaintedRegion, PixelRegion};
     use eframe::egui;
 
     #[test]
@@ -397,11 +558,21 @@ mod tests {
     #[test]
     fn a_rect_scales_into_client_pixels() {
         let rect = egui::Rect::from_min_max(egui::pos2(10.0, 20.0), egui::pos2(110.0, 70.0));
-        let pixels = PixelRect::from_points(rect, 1.5).unwrap();
+        let pixels = PixelRegion::from_points(PaintedRegion::rect(rect), 1.5).unwrap();
         assert_eq!(
             (pixels.left, pixels.top, pixels.right, pixels.bottom),
             (15, 30, 165, 105)
         );
+        assert_eq!(pixels.corners, [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn dock_chip_radii_scale_and_clamp_to_the_half_size() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
+        let pixels =
+            PixelRegion::from_points(PaintedRegion::rounded(rect, [900.0, 900.0, 0.0, 0.0]), 1.0)
+                .unwrap();
+        assert_eq!(pixels.corners, [50, 50, 0, 0]);
     }
 
     #[test]
