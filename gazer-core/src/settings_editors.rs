@@ -10,6 +10,7 @@ pub const LIVE_COLOR: &str = "settings_color_live";
 pub const LIVE_HEX: &str = "settings_hex_live";
 pub const LIVE_ARRAY: &str = "settings_array_live";
 pub const LIVE_SPEECH_KEY: &str = "settings_speech_key_live";
+pub const LIVE_SPEECH_LINK: &str = "settings_speech_link_live";
 pub const LIVE_HARPER_KEYS: &str = "settings_harper_keys_live";
 pub const LIVE_LOOKTO_MAP: &str = "lookto_map_live";
 pub const LIVE_LOOKTO_PIE: &str = "lookto_pie_live";
@@ -250,6 +251,38 @@ pub fn speech_key_page(buffer: &str) -> PageDocument {
     let mut cancel = command_cell("cancel", "Cancel", "settings.speech.key.cancel", 2, 4);
     cancel.col_span = 2;
     grid.cells.push(cancel);
+    doc.grids.push(grid);
+    doc
+}
+
+/// Click / Cancel strip after Create key opens the ElevenLabs page.
+#[must_use]
+pub fn speech_link_page(status: &str) -> PageDocument {
+    let mut doc = live_doc(LIVE_SPEECH_LINK, "Create key");
+    let mut grid = init_grid(2, 2, 720, 220, 10, 16);
+    let shown = if status.is_empty() {
+        "Dwell Click, then Authorize in the browser"
+    } else {
+        status
+    };
+    let mut display = label_cell("link_status", shown, "", 0, 0);
+    display.col_span = 2;
+    display.leaf.role = "value".to_string();
+    grid.cells.push(display);
+    grid.cells.push(command_cell(
+        "link_click",
+        "Click",
+        "mouseLeftClickAtGaze",
+        0,
+        1,
+    ));
+    grid.cells.push(command_cell(
+        "link_cancel",
+        "Cancel",
+        "settings.speech.linkCancel",
+        1,
+        1,
+    ));
     doc.grids.push(grid);
     doc
 }
@@ -693,6 +726,17 @@ mod tests {
             .cells
             .iter()
             .any(|cell| cell.leaf.label == "Create key"));
+        let link = speech_link_page("");
+        assert_eq!(link.id, LIVE_SPEECH_LINK);
+        assert!(link.grids[0]
+            .cells
+            .iter()
+            .any(|cell| cell.leaf.label == "Click"));
+        assert!(link.grids[0].cells.iter().any(|cell| cell
+            .leaf
+            .actions
+            .iter()
+            .any(|action| action.command == "settings.speech.linkCancel")));
         let look = lookto_map_page("scroll", 40, 80, 380, 1.0);
         assert_eq!(look.grids[0].size.x.value, 1080.0);
         assert_eq!(look.grids[0].size.y.value, 900.0);

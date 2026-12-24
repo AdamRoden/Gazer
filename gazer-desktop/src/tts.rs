@@ -32,6 +32,7 @@ pub struct SpeechConfig {
     pub volume: f64,
     pub style: String,
     pub api_key: String,
+    pub output_device_id: String,
 }
 
 impl Default for SpeechConfig {
@@ -45,6 +46,7 @@ impl Default for SpeechConfig {
             volume: 1.0,
             style: String::new(),
             api_key: String::new(),
+            output_device_id: String::new(),
         }
     }
 }
@@ -453,6 +455,7 @@ static CONFIG: Mutex<SpeechConfig> = Mutex::new(SpeechConfig {
     volume: 1.0,
     style: String::new(),
     api_key: String::new(),
+    output_device_id: String::new(),
 });
 
 pub fn configure(config: SpeechConfig) {
@@ -557,6 +560,12 @@ fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64) {
     let mut local = config.clone();
     local.speed = prepared.speed;
     speak_local(&prepared.text, &local, gen);
+}
+
+/// Resolve a saved output id. Empty or unknown ids follow the default device.
+#[must_use]
+pub fn resolve_output_device(wanted: &str) -> String {
+    crate::audio_out::resolve_output_id(wanted)
 }
 
 fn speak_eleven(phrase: &str, config: &SpeechConfig, gen: u64) -> Result<(), String> {
@@ -684,27 +693,33 @@ fn speak_local(text: &str, config: &SpeechConfig, gen: u64) {
     }
     #[cfg(windows)]
     {
-        windows_tts::speak(text, config);
+        windows_tts::speak(text, config, gen);
     }
     #[cfg(not(windows))]
     {
-        let _ = (text, config);
+        let _ = (text, config, gen);
     }
 }
 
 fn play_wav(wav: &[u8], gen: u64) -> Result<(), String> {
+    let device = resolve_output_device(&current_config().output_device_id);
+    let played =
+        crate::audio_out::play_wav(wav, &device, || gen != host().gen.load(Ordering::SeqCst));
     #[cfg(windows)]
     {
-        windows_tts::play_wav(wav, gen)
+        if played.is_ok() {
+            return Ok(());
+        }
+        windows_tts::play_wav(wav, gen, &device)
     }
     #[cfg(not(windows))]
     {
-        let _ = (wav, gen);
-        Ok(())
+        played
     }
 }
 
 fn stop_playback() {
+    crate::audio_out::stop_playback();
     #[cfg(windows)]
     {
         windows_tts::stop();
@@ -755,17 +770,22 @@ mod windows_tts {
     static WAV_HOLD: Mutex<Vec<u8>> = Mutex::new(Vec::new());
     static SYSTEM_CHILD: Mutex<Option<std::process::Child>> = Mutex::new(None);
 
-    pub fn speak(text: &str, config: &SpeechConfig) {
+    pub fn speak(text: &str, config: &SpeechConfig, gen: u64) {
         let rate = sapi_rate(config.speed);
         let volume = (config.volume.clamp(0.0, 1.0) * 100.0).round() as i32;
         let voice = sapi_voice_name(&config.sapi_voice_token).replace('\'', "''");
+        let wav_path =
+            std::env::temp_dir().join(format!("gazer-sapi-{}-{}.wav", std::process::id(), gen));
+        let path_ps = wav_path.display().to_string().replace('\'', "''");
         let mut script = format!(
             "Add-Type -AssemblyName System.Speech; [Console]::InputEncoding = [Text.UTF8Encoding]::new(); $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = {rate}; $s.Volume = {volume};"
         );
         if !voice.is_empty() {
             script.push_str(&format!(" try {{ $s.SelectVoice('{voice}') }} catch {{}};"));
         }
-        script.push_str(" $s.Speak([Console]::In.ReadToEnd())");
+        script.push_str(&format!(
+            " $s.SetOutputToWaveFile('{path_ps}'); $s.Speak([Console]::In.ReadToEnd()); $s.Dispose()"
+        ));
         let spawned = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", &script])
             .stdin(std::process::Stdio::piped())
@@ -781,6 +801,14 @@ mod windows_tts {
             *slot = Some(child);
         }
         loop {
+            if gen != super::host().gen.load(super::Ordering::SeqCst) {
+                if let Ok(mut slot) = SYSTEM_CHILD.lock() {
+                    if let Some(child) = slot.as_mut() {
+                        let _ = child.kill();
+                    }
+                }
+                break;
+            }
             let done = SYSTEM_CHILD
                 .lock()
                 .ok()
@@ -797,9 +825,31 @@ mod windows_tts {
         if let Ok(mut slot) = SYSTEM_CHILD.lock() {
             *slot = None;
         }
+        if gen != super::host().gen.load(super::Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&wav_path);
+            return;
+        }
+        if let Ok(wav) = std::fs::read(&wav_path) {
+            let _ = play_wav(&wav, gen, &config.output_device_id);
+        }
+        let _ = std::fs::remove_file(&wav_path);
     }
 
-    pub fn play_wav(wav: &[u8], gen: u64) -> Result<(), String> {
+    pub fn play_wav(wav: &[u8], gen: u64, device_id: &str) -> Result<(), String> {
+        if let Ok(mut hold) = WAV_HOLD.lock() {
+            *hold = wav.to_vec();
+        }
+        let device = crate::audio_out::resolve_output_id(device_id);
+        let played = crate::audio_out::play_wav(wav, &device, || {
+            gen != super::host().gen.load(super::Ordering::SeqCst)
+        });
+        if played.is_ok() {
+            return Ok(());
+        }
+        play_wav_default(wav, gen)
+    }
+
+    fn play_wav_default(wav: &[u8], gen: u64) -> Result<(), String> {
         let mut hold = WAV_HOLD.lock().map_err(|err| err.to_string())?;
         unsafe {
             PlaySoundW(std::ptr::null(), std::ptr::null_mut(), SND_PURGE);
@@ -821,6 +871,7 @@ mod windows_tts {
     }
 
     pub fn stop() {
+        crate::audio_out::stop_playback();
         if let Ok(mut hold) = WAV_HOLD.lock() {
             unsafe {
                 PlaySoundW(std::ptr::null(), std::ptr::null_mut(), SND_PURGE);
@@ -1127,5 +1178,11 @@ mod tests {
             eleven_url("voice id"),
             "https://api.elevenlabs.io/v1/text-to-speech/voice%20id/stream?output_format=pcm_24000"
         );
+    }
+
+    #[test]
+    fn unknown_speech_output_falls_back_to_default() {
+        assert!(resolve_output_device("").is_empty());
+        assert!(resolve_output_device("no-such-device").is_empty());
     }
 }

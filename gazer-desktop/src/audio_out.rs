@@ -1,6 +1,73 @@
-//! Playback devices for the Speak output list.
+//! Playback devices for the Speak output list, and WAV playback on a chosen device.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gazer_core::PlaybackDevice;
+
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Saved id when it still names a listed device. Empty follows the default.
+#[must_use]
+pub fn resolve_output_id(wanted: &str) -> String {
+    let wanted = wanted.trim();
+    if wanted.is_empty() {
+        return String::new();
+    }
+    if playback_devices().iter().any(|device| device.key == wanted) {
+        wanted.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Stop the current WASAPI render, if any.
+pub fn stop_playback() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+/// Play a PCM WAV on `device_id`. Empty id uses the default render device.
+pub fn play_wav(wav: &[u8], device_id: &str, cancelled: impl Fn() -> bool) -> Result<(), String> {
+    STOP.store(false, Ordering::SeqCst);
+    let device = resolve_output_id(device_id);
+    let _ = wav_pcm(wav);
+    #[cfg(windows)]
+    {
+        windows_play::play(wav, &device, cancelled)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (device, cancelled);
+        Ok(())
+    }
+}
+
+/// PCM payload of a RIFF WAVE file: channels, sample rate, bits, data.
+#[must_use]
+pub fn wav_pcm(wav: &[u8]) -> Option<(u16, u32, u16, &[u8])> {
+    if wav.len() < 44 || &wav[0..4] != b"RIFF" || &wav[8..12] != b"WAVE" {
+        return None;
+    }
+    let mut offset = 12usize;
+    let mut channels = 1u16;
+    let mut rate = 24_000u32;
+    let mut bits = 16u16;
+    let mut data = None;
+    while offset + 8 <= wav.len() {
+        let id = &wav[offset..offset + 4];
+        let size = u32::from_le_bytes(wav[offset + 4..offset + 8].try_into().ok()?) as usize;
+        let start = offset + 8;
+        let end = start.saturating_add(size).min(wav.len());
+        if id == b"fmt " && size >= 16 {
+            channels = u16::from_le_bytes(wav[start + 2..start + 4].try_into().ok()?);
+            rate = u32::from_le_bytes(wav[start + 4..start + 8].try_into().ok()?);
+            bits = u16::from_le_bytes(wav[start + 14..start + 16].try_into().ok()?);
+        } else if id == b"data" {
+            data = Some(&wav[start..end]);
+        }
+        offset = end + (size % 2);
+    }
+    Some((channels, rate, bits, data?))
+}
 
 /// Available render devices. Linux and tests use a short fallback list.
 #[must_use]
@@ -94,6 +161,123 @@ mod windows_enum {
     }
 }
 
+#[cfg(windows)]
+mod windows_play {
+    use super::{wav_pcm, STOP};
+    use std::sync::atomic::Ordering;
+    use windows::core::HSTRING;
+    use windows::Win32::Media::Audio::{
+        eConsole, eRender, IAudioClient, IAudioRenderClient, IMMDeviceEnumerator,
+        MMDeviceEnumerator, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM,
+        AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, WAVEFORMATEX,
+    };
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
+    };
+
+    const WAVE_FORMAT_PCM: u16 = 1;
+
+    pub fn play(wav: &[u8], device_id: &str, cancelled: impl Fn() -> bool) -> Result<(), String> {
+        let (channels, rate, bits, pcm) =
+            wav_pcm(wav).ok_or_else(|| "Not a WAV file".to_string())?;
+        if bits != 16 || pcm.is_empty() {
+            return Err("Unsupported WAV".to_string());
+        }
+        unsafe { play_pcm(pcm, channels, rate, bits, device_id, cancelled) }
+    }
+
+    unsafe fn play_pcm(
+        pcm: &[u8],
+        channels: u16,
+        rate: u32,
+        bits: u16,
+        device_id: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let enumerator: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .map_err(|err| err.to_string())?;
+        let device = if device_id.trim().is_empty() {
+            enumerator
+                .GetDefaultAudioEndpoint(eRender, eConsole)
+                .map_err(|err| err.to_string())?
+        } else {
+            match enumerator.GetDevice(&HSTRING::from(device_id)) {
+                Ok(found) => found,
+                Err(_) => enumerator
+                    .GetDefaultAudioEndpoint(eRender, eConsole)
+                    .map_err(|err| err.to_string())?,
+            }
+        };
+        let client: IAudioClient = device
+            .Activate(CLSCTX_ALL, None)
+            .map_err(|err| err.to_string())?;
+        let block = channels.saturating_mul(bits / 8).max(1);
+        let format = WAVEFORMATEX {
+            wFormatTag: WAVE_FORMAT_PCM,
+            nChannels: channels,
+            nSamplesPerSec: rate,
+            nAvgBytesPerSec: rate.saturating_mul(u32::from(block)),
+            nBlockAlign: block,
+            wBitsPerSample: bits,
+            cbSize: 0,
+        };
+        client
+            .Initialize(
+                AUDCLNT_SHAREMODE_SHARED,
+                AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+                10_000_000,
+                0,
+                &format as *const WAVEFORMATEX,
+                None,
+            )
+            .map_err(|err| err.to_string())?;
+        let frames = client.GetBufferSize().map_err(|err| err.to_string())?;
+        let render: IAudioRenderClient = client.GetService().map_err(|err| err.to_string())?;
+        client.Start().map_err(|err| err.to_string())?;
+        let mut offset = 0usize;
+        while offset < pcm.len() {
+            if cancelled() || STOP.load(Ordering::SeqCst) {
+                let _ = client.Stop();
+                return Ok(());
+            }
+            let padding = client.GetCurrentPadding().unwrap_or(0);
+            let avail = frames.saturating_sub(padding);
+            if avail == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                continue;
+            }
+            let want_bytes = (avail as usize).saturating_mul(block as usize);
+            let take = want_bytes.min(pcm.len() - offset);
+            let write_frames = (take / block as usize) as u32;
+            if write_frames == 0 {
+                break;
+            }
+            let dest = render
+                .GetBuffer(write_frames)
+                .map_err(|err| err.to_string())?;
+            std::ptr::copy_nonoverlapping(pcm[offset..].as_ptr(), dest, take);
+            render
+                .ReleaseBuffer(write_frames, 0)
+                .map_err(|err| err.to_string())?;
+            offset += write_frames as usize * block as usize;
+        }
+        loop {
+            if cancelled() || STOP.load(Ordering::SeqCst) {
+                break;
+            }
+            let padding = client.GetCurrentPadding().unwrap_or(0);
+            if padding == 0 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        let _ = client.Stop();
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,5 +288,37 @@ mod tests {
         assert!(devices.iter().any(|device| device.is_default));
         assert!(devices.iter().any(|device| device.name == "Speakers"));
         assert!(!playback_devices().is_empty());
+    }
+
+    #[test]
+    fn unknown_output_id_falls_back_to_default() {
+        assert!(resolve_output_id("").is_empty());
+        assert!(resolve_output_id("missing-device").is_empty());
+        assert_eq!(resolve_output_id("speakers"), "speakers");
+    }
+
+    #[test]
+    fn wav_pcm_reads_a_generated_header() {
+        let pcm = [0u8, 0, 1, 0];
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36u32 + pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&24_000u32.to_le_bytes());
+        wav.extend_from_slice(&(48_000u32).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&(pcm.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&pcm);
+        let (channels, rate, bits, data) = wav_pcm(&wav).unwrap();
+        assert_eq!(channels, 1);
+        assert_eq!(rate, 24_000);
+        assert_eq!(bits, 16);
+        assert_eq!(data, pcm);
     }
 }

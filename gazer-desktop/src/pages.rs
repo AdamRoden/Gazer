@@ -350,6 +350,10 @@ impl PageStack {
         }
     }
 
+    pub fn close_page(&mut self, id: &str) {
+        self.close_id(id);
+    }
+
     fn stamp_settings_pages(&mut self) {
         let live = self.settings.live();
         if let Some(root) = self.root.as_mut() {

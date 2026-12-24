@@ -271,6 +271,24 @@ mod tests {
         assert!(is_builtin("theme.light"));
         assert!(!is_builtin("backspace"));
         assert!(recognizes("backspace"));
+        for name in [
+            "compose.browserPrev",
+            "compose.browserUp",
+            "compose.browserSave",
+            "compose.fileYes",
+            "compose.fileNo",
+            "compose.importMerge",
+            "compose.importReplace",
+            "compose.openFiles",
+            "compose.stop",
+            "settings.import",
+            "settings.export",
+            "settings.speech.linkKey",
+            "settings.speech.linkCancel",
+        ] {
+            assert!(recognizes(name), "{name}");
+            assert!(is_builtin(name), "{name}");
+        }
     }
 
     #[test]

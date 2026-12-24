@@ -1,13 +1,13 @@
 //! Borderless overlay that runs the active dock and board.
 //!
-//! The shipped Windows app is still Qt. This binary calls the shared crates
-//! directly, with no cxx bridge. The tools drawer stays hidden until the tray,
-//! a CLI flag, a second-instance wake, or a board action opens it.
+//! The tools drawer stays hidden until the tray, a CLI flag, a second-instance
+//! wake, or a board action opens it.
 
 mod actions;
 mod assist;
 mod audio_out;
 mod board;
+mod clipboard;
 mod commands;
 mod compose;
 mod dll;
