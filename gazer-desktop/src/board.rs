@@ -16,6 +16,7 @@ use crate::commands::{self, CommandOut};
 use crate::fonts;
 use crate::gaze::{self, Tracker};
 use crate::head::Drive;
+use crate::head_preview::{HeadPreview, PreviewFrame};
 use crate::icons::{self, Icons};
 use crate::inject;
 use crate::key_glyphs;
@@ -78,6 +79,7 @@ pub struct BoardView {
     last_aim: Option<(f64, f64)>,
     lint_spans: Vec<(i32, i32)>,
     assist: AssistRuntime,
+    head_preview: HeadPreview,
 }
 
 impl BoardView {
@@ -121,6 +123,7 @@ impl BoardView {
             last_aim: None,
             lint_spans: Vec::new(),
             assist: AssistRuntime::new(),
+            head_preview: HeadPreview::new(),
         }
     }
 
@@ -558,6 +561,7 @@ impl BoardView {
             || self.session.look_to_scroll()
             || self.session.look_to_mouse()
             || self.session.dwell_suspended()
+            || layout_has_head_preview(&layout)
         {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
@@ -597,12 +601,15 @@ impl BoardView {
             &theme,
         );
         paint_head_widgets(
+            ui.ctx(),
             &painter,
-            viewport.min,
+            viewport,
             &layout,
             &self.session,
             self.tracker.head(),
+            self.last_aim,
             &theme,
+            &mut self.head_preview,
         );
         self.paint_assist(ui, &painter, viewport, snap.progress);
         if response.clicked() {
@@ -2261,6 +2268,7 @@ fn paint_target(
             | "colorfield"
             | "preview"
             | "piepreview"
+            | "headpreview"
     );
     if progress > 0.0 && target.interactive && !owns_progress {
         paint_progress(
@@ -3919,50 +3927,81 @@ fn paint_compose_chrome(
     }
 }
 
+fn layout_has_head_preview(layout: &BoardLayout) -> bool {
+    layout
+        .targets
+        .iter()
+        .any(|target| target.role.trim().eq_ignore_ascii_case("headpreview"))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_head_widgets(
+    ctx: &egui::Context,
     painter: &egui::Painter,
-    origin: egui::Pos2,
+    viewport: egui::Rect,
     layout: &BoardLayout,
     session: &Session,
     pose: Option<gazer_core::Pose>,
+    gaze: Option<(f64, f64)>,
     theme: &Theme,
+    preview: &mut HeadPreview,
 ) {
     for target in &layout.targets {
         let role = target.role.trim().to_ascii_lowercase();
-        let rect = chip_rect(origin, target);
+        let rect = chip_rect(viewport.min, target);
         if role == "headpreview" {
-            paint_head_preview(painter, rect, pose, theme);
+            paint_head_preview(
+                ctx, painter, rect, target, pose, gaze, viewport, session, theme, preview,
+            );
         } else if role == "curvefield" {
             paint_curve_field(painter, rect, session, pose, theme);
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_head_preview(
+    ctx: &egui::Context,
     painter: &egui::Painter,
     rect: egui::Rect,
+    target: &BoardTarget,
     pose: Option<gazer_core::Pose>,
+    gaze: Option<(f64, f64)>,
+    viewport: egui::Rect,
+    session: &Session,
     theme: &Theme,
+    preview: &mut HeadPreview,
 ) {
-    painter.rect_filled(rect, 12.0, color32(theme.bg_main));
-    let pose = pose.unwrap_or_default();
-    let cx = rect.center().x + (pose.yaw as f32).clamp(-30.0, 30.0) * 1.4;
-    let cy = rect.center().y - (pose.pitch as f32).clamp(-30.0, 30.0) * 1.4;
-    painter.circle_filled(egui::pos2(cx, cy), 36.0, color32(theme.accent));
-    let roll = (pose.roll as f32).to_radians();
-    let eye = egui::vec2(roll.cos(), roll.sin()) * 14.0;
-    painter.circle_filled(egui::pos2(cx, cy) - eye, 4.0, color32(theme.bg_main));
-    painter.circle_filled(egui::pos2(cx, cy) + eye, 4.0, color32(theme.bg_main));
-    painter.text(
-        rect.left_top() + egui::vec2(8.0, 8.0),
-        egui::Align2::LEFT_TOP,
-        format!(
-            "yaw {:.0}  pitch {:.0}  roll {:.0}",
-            pose.yaw, pose.pitch, pose.roll
-        ),
-        egui::FontId::proportional(13.0),
-        color32(theme.text),
-    );
+    let painter = match target.clip {
+        Some(clip) => painter.with_clip_rect(clip_rect_scaled(viewport.min, clip, 1.0)),
+        None => painter.clone(),
+    };
+    let ppp = ctx.pixels_per_point();
+    let width = (rect.width() * ppp).round().max(0.0) as u32;
+    let height = (rect.height() * ppp).round().max(0.0) as u32;
+    let config = &session.desktop().head;
+    if preview.mesh_ready() {
+        if let Some(id) = preview.texture(
+            ctx,
+            PreviewFrame {
+                pose: pose.unwrap_or_default(),
+                origin: config.origin,
+                origin_set: config.origin_set,
+                gaze,
+                desktop: (f64::from(viewport.width()), f64::from(viewport.height())),
+                bg: theme.bg_main.with_alpha(255),
+                width,
+                height,
+            },
+        ) {
+            painter.image(
+                id,
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+    }
 }
 
 fn paint_curve_field(
