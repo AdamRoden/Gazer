@@ -66,8 +66,17 @@ impl Tracker {
     }
 
     pub fn using_eyes(&self) -> bool {
-        !self.shared.mouse_only.load(Ordering::Relaxed)
-            && self.shared.running.load(Ordering::Relaxed)
+        !self.mouse_only() && self.stream_running()
+    }
+
+    /// True while the Tobii worker still has a live device stream.
+    pub fn stream_running(&self) -> bool {
+        self.shared.running.load(Ordering::Relaxed)
+    }
+
+    /// `trackerPref` 1 ignores Tobii samples and keeps the pointer.
+    pub fn mouse_only(&self) -> bool {
+        self.shared.mouse_only.load(Ordering::Relaxed)
     }
 
     /// `trackerPref` 1 ignores Tobii samples and keeps the pointer.
@@ -81,6 +90,17 @@ impl Tracker {
             .head
             .lock()
             .unwrap_or_else(|err| err.into_inner())
+    }
+
+    /// Stop the worker and start Tobii again. Mouse-only stays off.
+    pub fn retry(&mut self) {
+        let mouse_only = self.shared.mouse_only.load(Ordering::Relaxed);
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        *self = Tracker::start();
+        self.shared.mouse_only.store(mouse_only, Ordering::Relaxed);
     }
 }
 

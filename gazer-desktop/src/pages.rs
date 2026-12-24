@@ -390,6 +390,11 @@ impl PageStack {
         shift_scroll(&mut page.doc.grids, delta);
     }
 
+    #[cfg(test)]
+    pub fn has_open_pages(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     pub fn open_page(&mut self, id: &str) -> Result<(), String> {
         if self.root.as_ref().is_some_and(|page| page.doc.id == id) {
             return Ok(());

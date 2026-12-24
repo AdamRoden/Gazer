@@ -3,7 +3,6 @@
 //! The switch defaults off. Mouse and scroll steps use the same curve eval as
 //! `evalHeadPoseMaps`. Joystick axes go to the virtual pad when it connects.
 
-use gazer_core::mapping::MappingProfile;
 use gazer_core::{eval_maps, HeadConfig, HeadState};
 
 use crate::gaze::Tracker;
@@ -51,11 +50,11 @@ impl Drive {
         self.gaze_offset
     }
 
-    pub fn tick(&mut self, tracker: &Tracker, profile: &MappingProfile, now_s: f64) {
+    pub fn tick(&mut self, tracker: &Tracker, now_s: f64) -> Vec<String> {
         let Some(pose) = tracker.head() else {
             self.last_s = Some(now_s);
             self.gaze_offset = (0.0, 0.0);
-            return;
+            return Vec::new();
         };
         let dt_ms = self
             .last_s
@@ -77,8 +76,6 @@ impl Drive {
         for (axis, value) in out.axes {
             let _ = vigem::set_axis(axis, value);
         }
-        for name in out.commands {
-            let _ = inject::run(profile, &name);
-        }
+        out.commands
     }
 }

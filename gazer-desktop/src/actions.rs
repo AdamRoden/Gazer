@@ -185,6 +185,14 @@ impl Mods {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerEdge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
 pub struct Pointer {
     move_px: i32,
     move_index: usize,
@@ -239,6 +247,39 @@ impl Pointer {
             inject::wheel(horizontal.saturating_mul(self.scroll_notches), true)?;
         }
         Ok(format!("Scroll {}", vertical + horizontal))
+    }
+
+    pub fn release_all_holds(&mut self) -> Result<(), String> {
+        self.set_held("left", false)?;
+        self.set_held("right", false)?;
+        self.set_held("middle", false)?;
+        Ok(())
+    }
+
+    pub fn click_now(&mut self, button: &str) -> Result<String, String> {
+        self.click(button, ClickKind::Default)
+    }
+
+    pub fn toggle_hold(&mut self, button: &str) -> Result<String, String> {
+        self.click(button, ClickKind::Toggle)
+    }
+
+    pub fn nudge_step(&self, dx: i32, dy: i32) -> Result<String, String> {
+        self.nudge(dx, dy, true)
+    }
+
+    pub fn move_to_edge(&self, edge: PointerEdge) -> Result<String, String> {
+        let (width, height) = inject::primary_pixels();
+        let mut x = width / 2;
+        let mut y = height / 2;
+        match edge {
+            PointerEdge::Top => y = 4,
+            PointerEdge::Bottom => y = (height - 5).max(0),
+            PointerEdge::Left => x = 4,
+            PointerEdge::Right => x = (width - 5).max(0),
+        }
+        inject::move_to(x, y)?;
+        Ok(format!("Move to {x},{y}"))
     }
 
     fn click(&mut self, button: &str, kind: ClickKind) -> Result<String, String> {
@@ -322,9 +363,9 @@ pub fn apply(
             Ok(None)
         }
         BoardEffect::Shift => {
-            phrase.shift = !phrase.shift;
-            let note = if phrase.shift { "Shift" } else { "Shift off" };
-            Ok(Some(note.to_string()))
+            let note = mods.toggle("Shift")?;
+            phrase.shift = mods.down("shift");
+            Ok(note)
         }
         BoardEffect::Insert(text) => write(phrase, mods, text, true),
         BoardEffect::Type(text) => write(phrase, mods, text, false),
@@ -336,7 +377,11 @@ pub fn apply(
             }
             Ok(Some(key.clone()))
         }
-        BoardEffect::Mod(key) => mods.toggle(key),
+        BoardEffect::Mod(key) => {
+            let note = mods.toggle(key)?;
+            phrase.shift = mods.down("shift");
+            Ok(note)
+        }
         BoardEffect::Say(text) => {
             speak(text);
             Ok(Some("Speaking".to_string()))
@@ -364,6 +409,8 @@ fn write(
     let text = glyph(&text.plain, &text.shifted, shift);
     if into_phrase {
         phrase.insert(&text);
+        mods.release_one_shot()?;
+        phrase.shift = mods.down("shift");
         return Ok(None);
     }
     if text.is_empty() {
@@ -504,6 +551,34 @@ mod tests {
         phrase.insert("im");
         run(&mut phrase, BoardEffect::Insert(text(" ", "")));
         assert_eq!(phrase.text, "I'm ");
+    }
+
+    #[test]
+    fn os_shift_cycles_up_down_locked_up() {
+        let mut phrase = Phrase::new();
+        let mut pointer = Pointer::default();
+        let mut mods = Mods::new();
+        apply(&mut phrase, &mut pointer, &mut mods, &BoardEffect::Shift).unwrap();
+        assert!(mods.down("shift"));
+        assert!(!mods.locked("shift"));
+        assert!(phrase.shift);
+        apply(&mut phrase, &mut pointer, &mut mods, &BoardEffect::Shift).unwrap();
+        assert!(mods.down("shift"));
+        assert!(mods.locked("shift"));
+        apply(&mut phrase, &mut pointer, &mut mods, &BoardEffect::Shift).unwrap();
+        assert!(!mods.down("shift"));
+        assert!(!mods.locked("shift"));
+        assert!(!phrase.shift);
+        apply(
+            &mut phrase,
+            &mut pointer,
+            &mut mods,
+            &BoardEffect::Mod("RShift".to_string()),
+        )
+        .unwrap();
+        assert!(mods.down("shift"));
+        mods.release_all().unwrap();
+        assert!(!mods.down("shift"));
     }
 
     #[test]

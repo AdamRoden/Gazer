@@ -4,11 +4,11 @@
 //! captures pixels and turns machine events into inject / session changes.
 
 use gazer_core::assist::{
-    zoom_resolved_level, zoom_uses_mag_pick, AssistRect, AssistSample, ClickLoop, ComboEvent,
-    ComboMouse, DwellSuspendState, GazeFollow, GazeFollowProfile, GazeReticle, LeftDrag,
-    LeftDragEvent, LeftDragPhase, LookToDest, LookToMapSettings, LookToMaps, LookToOutput,
-    LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState, SplashPhase,
-    SplashState, TrackingLossState, LTS_PIXELS_PER_NOTCH, SPLASH_BLUR_RADIUS,
+    take_wheel_units, zoom_resolved_level, zoom_uses_mag_pick, AssistRect, AssistSample, ClickLoop,
+    ComboEvent, ComboMouse, DwellSuspendState, GazeFollow, GazeFollowProfile, GazeReticle,
+    LeftDrag, LeftDragEvent, LeftDragPhase, LookToDest, LookToMapSettings, LookToMaps,
+    LookToOutput, LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState,
+    SplashPhase, SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
 };
 use gazer_core::page::{DimUnit, MoveMode, PageAction, ZoomMode};
 
@@ -270,11 +270,17 @@ impl AssistRuntime {
     ) {
         if tracker_running {
             self.tracking.note_running(now_ms);
-        } else if self.tracking.hold() {
+        } else {
             self.tracking.note_stopped();
         }
         self.tracking.on_gaze(now_ms, valid);
         self.tracking.poll(now_ms);
+        if self.tracking.hold() {
+            self.neutralize_for_tracking();
+        }
+        if self.mag.select_timed_out(now_ms) {
+            self.cancel_place();
+        }
         if self.last_ms >= 0 {
             self.splash.tick((now_ms - self.last_ms) as i32);
         }
@@ -297,6 +303,10 @@ impl AssistRuntime {
                 y,
                 AssistRect::new(0.0, 0.0, screen.w, screen.h),
             );
+            return;
+        }
+
+        if self.tracking.hold() {
             return;
         }
 
@@ -330,8 +340,10 @@ impl AssistRuntime {
             match self.mag.on_gaze(now_ms, valid, x, y, pixel_screen) {
                 MagPickEvent::RegionReady { x: rx, y: ry } => {
                     let _ = self.mag.begin_zoom(rx, ry, pixel_screen);
+                    self.mag.mark_select_deadline(now_ms);
                 }
                 MagPickEvent::Placed { x: px, y: py } => {
+                    self.mag.clear_select_deadline();
                     self.pick_flash_at = Some((f64::from(px), f64::from(py)));
                     self.pick_flash_until_ms = now_ms + 60;
                     self.finish_place(px, py, screen);
@@ -493,6 +505,45 @@ impl AssistRuntime {
         self.arm_zoom_level = 0;
         let zoom = self.pick_zoom;
         self.mag.arm_with_zoom(self.settings_mag_pick, zoom);
+        self.mag.mark_select_deadline(self.last_ms.max(0));
+    }
+
+    /// `leftDragFrom` command: press at the current cursor.
+    pub fn arm_left_drag_from_cursor(&mut self) {
+        if self.drag.active() || self.pending_left_drag {
+            self.cancel_place();
+            let _ = inject::button("left", false);
+            return;
+        }
+        let (vx, vy) = inject::cursor()
+            .map(|(px, py)| {
+                let (x, y) = self.px_to_view(px, py);
+                (x.round() as i32, y.round() as i32)
+            })
+            .unwrap_or((0, 0));
+        let (px, py) = self.view_to_px(f64::from(vx), f64::from(vy));
+        let _ = inject::move_to(px, py);
+        let _ = inject::button("left", true);
+        self.drag.begin(vx, vy);
+        self.place_finished = true;
+    }
+
+    /// `leftDragTo` command: gaze-place the press, then release at the cursor snapshotted now.
+    pub fn arm_left_drag_to_cursor(&mut self) {
+        if self.drag.active() || self.pending_left_drag {
+            self.cancel_place();
+            let _ = inject::button("left", false);
+            return;
+        }
+        self.pending_left_drag = true;
+        self.pending_drag_end = inject::cursor().map(|(px, py)| {
+            let (x, y) = self.px_to_view(px, py);
+            (x.round() as i32, y.round() as i32)
+        });
+        self.arm_zoom_mode = ZoomMode::Settings;
+        self.mag
+            .arm_with_zoom(self.settings_mag_pick, self.pick_zoom);
+        self.mag.mark_select_deadline(self.last_ms.max(0));
     }
 
     /// XML `LeftDrag` / `leftDragFrom` / `leftDragTo`.
@@ -517,6 +568,7 @@ impl AssistRuntime {
             self.arm_zoom_mode = ZoomMode::Settings;
             self.mag
                 .arm_with_zoom(self.settings_mag_pick, self.pick_zoom);
+            self.mag.mark_select_deadline(self.last_ms.max(0));
             return;
         }
         let (vx, vy) = self.drag_start_point(action);
@@ -553,6 +605,7 @@ impl AssistRuntime {
             self.arm_zoom_mode = ZoomMode::Settings;
             self.mag
                 .arm_with_zoom(self.settings_mag_pick, self.pick_zoom);
+            self.mag.mark_select_deadline(self.last_ms.max(0));
         } else {
             self.mag.cancel();
         }
@@ -563,6 +616,10 @@ impl AssistRuntime {
     }
 
     pub fn arm_gaze_click_zoom(&mut self, button: &str, mode: ZoomMode, level: i32) {
+        if self.pending_click.as_deref() == Some(button) && !self.pending_move {
+            self.cancel_place();
+            return;
+        }
         self.pending_click = Some(button.to_string());
         self.pending_move = false;
         self.arm_zoom_mode = mode;
@@ -570,6 +627,7 @@ impl AssistRuntime {
         let mag = zoom_uses_mag_pick(mode, level, self.settings_mag_pick);
         let zoom = zoom_resolved_level(mode, level, self.pick_zoom);
         self.mag.arm_with_zoom(mag, zoom);
+        self.mag.mark_select_deadline(self.last_ms.max(0));
     }
 
     pub fn arm_gaze_move(&mut self) {
@@ -577,6 +635,10 @@ impl AssistRuntime {
     }
 
     pub fn arm_gaze_move_zoom(&mut self, mode: ZoomMode, level: i32) {
+        if self.pending_move && self.pending_click.is_none() {
+            self.cancel_place();
+            return;
+        }
         self.pending_move = true;
         self.pending_click = None;
         self.arm_zoom_mode = mode;
@@ -584,6 +646,7 @@ impl AssistRuntime {
         let mag = zoom_uses_mag_pick(mode, level, self.settings_mag_pick);
         let zoom = zoom_resolved_level(mode, level, self.pick_zoom);
         self.mag.arm_with_zoom(mag, zoom);
+        self.mag.mark_select_deadline(self.last_ms.max(0));
     }
 
     fn arm_uses_mag(&self) -> bool {
@@ -605,12 +668,35 @@ impl AssistRuntime {
         done
     }
 
-    pub fn sync_pick_window(&mut self, zoom: f64, window_px: i32, round: bool) {
+    pub fn sync_pick_settings(
+        &mut self,
+        zoom: f64,
+        window_px: i32,
+        round: bool,
+        center_on_dwell: bool,
+        full_screen: bool,
+        select_timeout_ms: i32,
+    ) {
         self.pick_zoom = zoom.clamp(1.25, 8.0);
         self.mag.window_px = window_px;
         self.mag.round_window = round;
+        self.mag.center_on_dwell = center_on_dwell;
+        self.mag.full_screen = full_screen;
+        self.mag.set_select_timeout_ms(select_timeout_ms);
         if !self.mag.armed() {
             self.mag.zoom = self.pick_zoom;
+        }
+    }
+
+    pub fn sync_pie_chrome(&mut self, inner: f64, shared: f64, outer: f64) {
+        self.combo.set_radii(inner, shared, outer);
+        for dest in [
+            LookToDest::Scroll,
+            LookToDest::Mouse,
+            LookToDest::LeftStick,
+            LookToDest::RightStick,
+        ] {
+            self.maps.map_mut(dest).set_pie_radii(inner, shared, outer);
         }
     }
 
@@ -627,7 +713,36 @@ impl AssistRuntime {
     }
 
     pub fn stop_loops(&mut self) {
+        self.cancel_place();
         self.click_loop.set_armed(false);
+    }
+
+    pub fn stop_assist_output(&mut self) {
+        self.stop_loops();
+        self.maps.disable_all();
+        self.combo.set_enabled(false);
+        self.combo_placing = false;
+        self.look_placing = None;
+        self.follow.set_enabled(false);
+        self.scroll_rem_v = 0.0;
+        self.scroll_rem_h = 0.0;
+        let _ = vigem::set_axis("lx", 0.0);
+        let _ = vigem::set_axis("ly", 0.0);
+        let _ = vigem::set_axis("rx", 0.0);
+        let _ = vigem::set_axis("ry", 0.0);
+    }
+
+    pub fn neutralize_for_tracking(&mut self) {
+        self.stop_loops();
+        self.combo.set_paused(true);
+        self.follow.set_enabled(false);
+        let _ = vigem::set_axis("lx", 0.0);
+        let _ = vigem::set_axis("ly", 0.0);
+        let _ = vigem::set_axis("rx", 0.0);
+        let _ = vigem::set_axis("ry", 0.0);
+    }
+
+    fn cancel_place(&mut self) {
         self.pending_click = None;
         self.pending_move = false;
         self.pending_left_drag = false;
@@ -715,15 +830,13 @@ fn apply_look_output(
         LookToDest::Scroll => {
             *rem_v += out.scroll_v_px;
             *rem_h += out.scroll_h_px;
-            let notches_v = (*rem_v / LTS_PIXELS_PER_NOTCH).trunc() as i32;
-            let notches_h = (*rem_h / LTS_PIXELS_PER_NOTCH).trunc() as i32;
-            if notches_v != 0 {
-                *rem_v -= f64::from(notches_v) * LTS_PIXELS_PER_NOTCH;
-                let _ = inject::wheel(notches_v, false);
+            let units_v = take_wheel_units(rem_v);
+            let units_h = take_wheel_units(rem_h);
+            if units_v != 0 {
+                let _ = inject::wheel_units(units_v, false);
             }
-            if notches_h != 0 {
-                *rem_h -= f64::from(notches_h) * LTS_PIXELS_PER_NOTCH;
-                let _ = inject::wheel(notches_h, true);
+            if units_h != 0 {
+                let _ = inject::wheel_units(units_h, true);
             }
         }
         LookToDest::Mouse => {
@@ -938,8 +1051,8 @@ mod tests {
         assert!(runtime.mag.armed());
         assert_eq!(runtime.mag.phase, MagPickPhase::Direct);
         let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
-        runtime.tick(0, true, 400.0, 300.0, false, screen, None, false, 200);
-        runtime.tick(16, true, 520.0, 340.0, false, screen, None, false, 200);
+        runtime.tick(0, true, 400.0, 300.0, false, screen, None, true, 200);
+        runtime.tick(16, true, 520.0, 340.0, false, screen, None, true, 200);
         assert!(runtime.placing());
         assert!(!runtime.take_place_finished());
         assert!(runtime.pending_move);
@@ -955,5 +1068,66 @@ mod tests {
         runtime.arm_gaze_click_zoom("right", ZoomMode::Level, 4);
         assert_eq!(runtime.mag.phase, MagPickPhase::MagRegion);
         assert!((runtime.mag.zoom - 4.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn rearming_the_same_gaze_purpose_cancels() {
+        let mut runtime = armed_runtime();
+        runtime.arm_gaze_move();
+        assert!(runtime.pending_move);
+        runtime.arm_gaze_move();
+        assert!(!runtime.pending_move);
+        assert!(!runtime.mag.armed());
+
+        runtime.arm_gaze_click("left");
+        assert_eq!(runtime.pending_click.as_deref(), Some("left"));
+        runtime.arm_gaze_click("left");
+        assert!(runtime.pending_click.is_none());
+        assert!(!runtime.mag.armed());
+    }
+
+    #[test]
+    fn select_timeout_cancels_an_armed_move() {
+        let mut runtime = armed_runtime();
+        runtime.sync_pick_settings(4.0, 880, false, true, false, 100);
+        runtime.mag.dwell_ms = 50;
+        runtime.last_ms = 0;
+        runtime.arm_gaze_move();
+        assert!(runtime.mag.armed());
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        runtime.tick(0, true, 400.0, 300.0, false, screen, None, true, 50);
+        assert!(runtime.pending_move);
+        runtime.tick(150, true, 400.0, 300.0, false, screen, None, true, 50);
+        assert!(!runtime.pending_move);
+        assert!(!runtime.mag.armed());
+    }
+
+    #[test]
+    fn stop_assist_output_clears_holds_without_yield() {
+        let mut runtime = armed_runtime();
+        runtime.arm_gaze_move();
+        runtime.maps.map_mut(LookToDest::Scroll).set_enabled(true);
+        runtime.combo.set_enabled(true);
+        runtime.follow.set_enabled(true);
+        runtime.stop_assist_output();
+        assert!(!runtime.pending_move);
+        assert!(!runtime.mag.armed());
+        assert!(!runtime.maps.map(LookToDest::Scroll).enabled());
+        assert!(!runtime.combo.enabled());
+        assert_eq!(runtime.rescue.mode(), RescueMode::Hidden);
+    }
+
+    #[test]
+    fn tracking_hold_releases_assist_output() {
+        let mut runtime = armed_runtime();
+        runtime.arm_gaze_move();
+        runtime.combo.set_enabled(true);
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        runtime.tick(0, true, 10.0, 10.0, false, screen, None, true, 200);
+        runtime.tracking.note_stopped();
+        runtime.tick(16, false, 10.0, 10.0, false, screen, None, false, 200);
+        assert!(runtime.tracking.hold());
+        assert!(!runtime.pending_move);
+        assert!(!runtime.mag.armed());
     }
 }

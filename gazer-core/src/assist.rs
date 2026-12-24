@@ -794,6 +794,25 @@ pub const LTS_ACCEL_DEFAULT: f64 = 2.0;
 pub const LTS_ACCEL_MAX: f64 = 4.0;
 pub const LTS_MIN_ENGAGED_PX_PER_SEC: f64 = 12.0;
 pub const LTS_PIXELS_PER_NOTCH: f64 = 80.0;
+/// Windows `WHEEL_DELTA` units in one notch.
+pub const LTS_WHEEL_UNITS_PER_NOTCH: f64 = 120.0;
+
+/// Drain leftover look-to pixels into high-resolution wheel units.
+/// Remainder stays in `rem_px`. Matches Qt `takeWheelUnits`.
+#[must_use]
+pub fn take_wheel_units(rem_px: &mut f64) -> i32 {
+    let k = LTS_WHEEL_UNITS_PER_NOTCH / LTS_PIXELS_PER_NOTCH;
+    let units = *rem_px * k;
+    if units.abs() < 1.0 {
+        return 0;
+    }
+    let drained = units.trunc() as i32;
+    if drained == 0 {
+        return 0;
+    }
+    *rem_px = (units - f64::from(drained)) / k;
+    drained
+}
 pub const LTS_PLUS_DISMISS_GRACE_SEC: f64 = 0.18;
 pub const LOOK_TO_HUB_MIN_PX: i32 = 8;
 pub const LOOK_TO_HUB_DEFAULT_PX: i32 = 40;
@@ -1994,6 +2013,8 @@ pub struct MagPick {
     pub display: PixelRect,
     pub dwell_ms: i32,
     pub mag_dwell_ms: i32,
+    pub select_timeout_ms: i32,
+    select_deadline_ms: i64,
     dwell: DwellStateMachine,
 }
 
@@ -2013,6 +2034,8 @@ impl Default for MagPick {
             display: PixelRect::default(),
             dwell_ms: 700,
             mag_dwell_ms: 700,
+            select_timeout_ms: 1500,
+            select_deadline_ms: -1,
             dwell,
         }
     }
@@ -2054,6 +2077,7 @@ impl MagPick {
         self.dwell.set_dwell_ms(self.dwell_ms);
         self.source = PixelRect::default();
         self.display = PixelRect::default();
+        self.select_deadline_ms = -1;
     }
 
     pub fn cancel(&mut self) {
@@ -2061,6 +2085,43 @@ impl MagPick {
         self.dwell.leave();
         self.source = PixelRect::default();
         self.display = PixelRect::default();
+        self.select_deadline_ms = -1;
+    }
+
+    /// Timeout plus the current phase dwell. 0 when timeout is off.
+    #[must_use]
+    pub fn select_deadline_budget_ms(timeout_ms: i32, phase_dwell_ms: i32) -> i32 {
+        if timeout_ms <= 0 {
+            return 0;
+        }
+        timeout_ms.saturating_add(phase_dwell_ms.max(0))
+    }
+
+    pub fn set_select_timeout_ms(&mut self, ms: i32) {
+        self.select_timeout_ms = ms.max(0);
+    }
+
+    pub fn mark_select_deadline(&mut self, now_ms: i64) {
+        if !self.armed() || self.select_timeout_ms <= 0 {
+            self.select_deadline_ms = -1;
+            return;
+        }
+        let phase_dwell = if self.phase == MagPickPhase::MagRegion {
+            self.mag_dwell_ms
+        } else {
+            self.dwell_ms
+        };
+        let budget = Self::select_deadline_budget_ms(self.select_timeout_ms, phase_dwell);
+        self.select_deadline_ms = if budget > 0 {
+            now_ms.saturating_add(i64::from(budget))
+        } else {
+            -1
+        };
+    }
+
+    #[must_use]
+    pub fn select_timed_out(&self, now_ms: i64) -> bool {
+        self.armed() && self.select_deadline_ms >= 0 && now_ms >= self.select_deadline_ms
     }
 
     fn dest_side(&self, screen: PixelRect) -> i32 {
@@ -2099,6 +2160,10 @@ impl MagPick {
         self.dwell.leave();
         self.dwell.set_dwell_ms(self.mag_dwell_ms);
         true
+    }
+
+    pub fn clear_select_deadline(&mut self) {
+        self.select_deadline_ms = -1;
     }
 
     pub fn on_gaze(
@@ -3384,6 +3449,17 @@ impl TrackingLossState {
             ""
         }
     }
+
+    /// Open pages close when the 10 s notice ends and gaze is still missing.
+    /// A disconnect releases outputs and does not close pages.
+    #[must_use]
+    pub fn pages_should_close(&self, now_ms: i64) -> bool {
+        self.hold
+            && self.running
+            && !self.disconnected
+            && self.notice_until_ms > 0
+            && now_ms >= self.notice_until_ms
+    }
 }
 
 /// Dwell-suspend amber frame.
@@ -3825,5 +3901,50 @@ mod tests {
         let placed = mag.on_gaze(400, true, 100.0, 80.0, screen);
         assert_eq!(placed, MagPickEvent::Placed { x: 100, y: 80 });
         assert!(!mag.armed());
+    }
+
+    #[test]
+    fn look_to_scroll_drains_fractional_wheel_units() {
+        let mut rem = 10.0;
+        let first = take_wheel_units(&mut rem);
+        assert_eq!(first, 15);
+        assert!(rem.abs() < 1e-9);
+        rem = 0.4;
+        assert_eq!(take_wheel_units(&mut rem), 0);
+        rem += 0.4;
+        assert_eq!(take_wheel_units(&mut rem), 1);
+    }
+
+    #[test]
+    fn mag_pick_select_timeout_expires_after_budget() {
+        let mut mag = MagPick::default();
+        mag.set_select_timeout_ms(100);
+        mag.dwell_ms = 50;
+        mag.arm(false);
+        mag.mark_select_deadline(0);
+        assert!(!mag.select_timed_out(149));
+        assert!(mag.select_timed_out(150));
+        mag.set_select_timeout_ms(0);
+        mag.mark_select_deadline(0);
+        assert!(!mag.select_timed_out(10_000));
+    }
+
+    #[test]
+    fn tracking_loss_closes_pages_after_the_notice() {
+        let mut watch = TrackingLossState::default();
+        watch.note_running(0);
+        watch.on_gaze(0, true);
+        watch.on_gaze(100, false);
+        watch.on_gaze(100 + GAZE_ABSENT_MS, false);
+        assert!(watch.hold());
+        assert!(!watch.pages_should_close(100 + GAZE_ABSENT_MS));
+        assert!(watch.pages_should_close(100 + GAZE_ABSENT_MS + GAZE_LOSS_NOTICE_MS));
+        watch.on_gaze(100 + GAZE_ABSENT_MS + 50, true);
+        assert!(!watch.pages_should_close(100 + GAZE_ABSENT_MS + 50));
+        watch.note_running(200_000);
+        watch.on_gaze(200_000, true);
+        watch.note_stopped();
+        assert!(watch.hold());
+        assert!(!watch.pages_should_close(200_000));
     }
 }

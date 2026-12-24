@@ -447,6 +447,17 @@ impl Session {
         self.assist.look_to_right = on;
     }
 
+    pub fn disable_live_assist(&mut self) {
+        self.assist.look_to_scroll = false;
+        self.assist.look_to_mouse = false;
+        self.assist.look_to_left = false;
+        self.assist.look_to_right = false;
+        self.assist.combo_mouse = false;
+        self.assist.magnifier = false;
+        self.assist.gaze_follow = false;
+        self.assist.click_loop = false;
+    }
+
     pub fn mouse_move_dwell_ms(&self) -> i32 {
         self.desktop.mouse_move_dwell_ms
     }
@@ -492,6 +503,65 @@ impl Session {
 
     pub fn pick_window_round(&self) -> bool {
         self.bool("pickWindowRound")
+    }
+
+    pub fn mag_pick_center_on_dwell(&self) -> bool {
+        self.doc
+            .get("mouseMoveMagPickCenterOnDwell")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+    }
+
+    pub fn mag_pick_full_screen(&self) -> bool {
+        self.bool("mouseMoveMagPickFullScreen")
+    }
+
+    pub fn mouse_move_select_timeout_ms(&self) -> i32 {
+        self.doc
+            .get("mouseMoveSelectTimeoutMs")
+            .and_then(Value::as_i64)
+            .map(|value| value as i32)
+            .unwrap_or(1500)
+            .max(0)
+    }
+
+    pub fn combo_inner_radius_px(&self) -> f64 {
+        self.doc
+            .get("comboInnerRadiusPx")
+            .and_then(Value::as_f64)
+            .or_else(|| {
+                self.doc
+                    .get("comboInnerRadiusPx")
+                    .and_then(Value::as_i64)
+                    .map(|value| value as f64)
+            })
+            .unwrap_or(40.0)
+    }
+
+    pub fn combo_shared_radius_px(&self) -> f64 {
+        self.doc
+            .get("comboSharedRadiusPx")
+            .and_then(Value::as_f64)
+            .or_else(|| {
+                self.doc
+                    .get("comboSharedRadiusPx")
+                    .and_then(Value::as_i64)
+                    .map(|value| value as f64)
+            })
+            .unwrap_or(100.0)
+    }
+
+    pub fn combo_outer_radius_px(&self) -> f64 {
+        self.doc
+            .get("comboOuterRadiusPx")
+            .and_then(Value::as_f64)
+            .or_else(|| {
+                self.doc
+                    .get("comboOuterRadiusPx")
+                    .and_then(Value::as_i64)
+                    .map(|value| value as f64)
+            })
+            .unwrap_or(200.0)
     }
 
     pub fn combo_inner_color(&self) -> String {
@@ -941,6 +1011,21 @@ impl Session {
             self.assist.magnifier = false;
         }
         format!("{key} {}", if on { "on" } else { "off" })
+    }
+
+    pub fn toggle_setting(&mut self, key: &str, default: bool) -> String {
+        let on = !self
+            .doc
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(default);
+        let _ = self.setting_write(key, Value::Bool(on));
+        format!("{key} {}", if on { "on" } else { "off" })
+    }
+
+    pub fn set_tracker_pref(&mut self, pref: i32) {
+        self.desktop.tracker_pref = pref;
+        let _ = self.setting_write("trackerPref", Value::from(pref));
     }
 
     pub fn setting(&mut self, command: &str) -> Result<String, String> {

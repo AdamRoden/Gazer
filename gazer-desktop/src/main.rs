@@ -154,6 +154,19 @@ impl SpeakApp {
                 self.tools_open = true;
                 self.surface = Surface::Settings;
             }
+            TrayEvent::OpenPreview => self.board.open_preview(),
+            TrayEvent::OpenLogFolder => {
+                let _ = crate::paths::log_dir();
+                let _ = std::process::Command::new(if cfg!(windows) {
+                    "explorer"
+                } else {
+                    "xdg-open"
+                })
+                .arg(crate::paths::log_dir())
+                .spawn();
+            }
+            TrayEvent::RetryTracker => self.board.retry_eye_tracker(),
+            TrayEvent::UseMouseTracker => self.board.use_mouse_tracker(),
             TrayEvent::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         }
     }

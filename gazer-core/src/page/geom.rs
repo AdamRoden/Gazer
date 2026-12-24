@@ -1052,7 +1052,8 @@ fn command_effect(page_id: &str, name: &str) -> BoardEffect {
         "compose.deleteWord" => BoardEffect::DeleteWord,
         "settings.scroll.up" => BoardEffect::Scroll(-96),
         "settings.scroll.down" => BoardEffect::Scroll(96),
-        "leftShift" | "rightShift" => BoardEffect::Shift,
+        "leftShift" => BoardEffect::Mod("Shift".to_string()),
+        "rightShift" => BoardEffect::Mod("RShift".to_string()),
         "leftCtrl" => BoardEffect::Mod("Control".to_string()),
         "rightCtrl" => BoardEffect::Mod("RControl".to_string()),
         "leftAlt" => BoardEffect::Mod("Alt".to_string()),
@@ -1616,7 +1617,10 @@ mod tests {
             by_id(&speak, "bksp_word").effects,
             vec![BoardEffect::DeleteWord]
         );
-        assert_eq!(by_id(&speak, "shift").effects, vec![BoardEffect::Shift]);
+        assert_eq!(
+            by_id(&speak, "shift").effects,
+            vec![BoardEffect::Mod("Shift".to_string())]
+        );
         assert_eq!(by_id(&speak, "enter").effects, vec![BoardEffect::Speak]);
         assert_eq!(
             by_id(&speak, "space").effects,

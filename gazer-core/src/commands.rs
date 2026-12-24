@@ -30,6 +30,8 @@ const EXACT: &[&str] = &[
     "home",
     "leftAlt",
     "leftCtrl",
+    "leftDragFrom",
+    "leftDragTo",
     "leftShift",
     "leftWin",
     "lookToLeftStick",
@@ -38,13 +40,24 @@ const EXACT: &[&str] = &[
     "lookToScroll",
     "mouseLeftClick",
     "mouseLeftClickAtGaze",
+    "mouseLeftDownUp",
     "mouseLeftDrag",
     "mouseMiddleClick",
     "mouseMiddleClickAtGaze",
+    "mouseMiddleDownUp",
+    "mouseMoveDown",
+    "mouseMoveLeft",
+    "mouseMoveRight",
+    "mouseMoveToBottom",
     "mouseMoveToGaze",
     "mouseMoveToGazeClickLoop",
+    "mouseMoveToLeft",
+    "mouseMoveToRight",
+    "mouseMoveToTop",
+    "mouseMoveUp",
     "mouseRightClick",
     "mouseRightClickAtGaze",
+    "mouseRightDownUp",
     "mouseScrollDown",
     "mouseScrollLeft",
     "mouseScrollRight",
@@ -258,5 +271,31 @@ mod tests {
         assert!(is_builtin("theme.light"));
         assert!(!is_builtin("backspace"));
         assert!(recognizes("backspace"));
+    }
+
+    #[test]
+    fn mouse_pad_and_preview_commands_are_registered() {
+        for name in [
+            "mouseLeftClick",
+            "mouseRightClick",
+            "mouseMiddleClick",
+            "mouseLeftDownUp",
+            "mouseRightDownUp",
+            "mouseMiddleDownUp",
+            "mouseMoveUp",
+            "mouseMoveDown",
+            "mouseMoveLeft",
+            "mouseMoveRight",
+            "mouseMoveToTop",
+            "mouseMoveToBottom",
+            "mouseMoveToLeft",
+            "mouseMoveToRight",
+            "leftDragFrom",
+            "leftDragTo",
+            "openPreview",
+        ] {
+            assert!(recognizes(name), "{name}");
+            assert!(is_builtin(name), "{name}");
+        }
     }
 }
