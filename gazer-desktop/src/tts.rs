@@ -6,7 +6,7 @@
 //! does not wait. A new speak or a clear cancels the utterance in flight.
 
 use std::io::Read;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
@@ -463,6 +463,7 @@ pub fn configure(config: SpeechConfig) {
 }
 
 static SPEAKING: AtomicU64 = AtomicU64::new(0);
+static ELEVEN_LATCHED: AtomicBool = AtomicBool::new(false);
 
 pub fn speak(text: &str) {
     let text = text.trim();
@@ -487,6 +488,11 @@ pub fn cancel() {
 
 pub fn busy() -> bool {
     SPEAKING.load(Ordering::SeqCst) != 0
+}
+
+/// True after ElevenLabs failed and playback fell back to SAPI.
+pub fn eleven_latched() -> bool {
+    ELEVEN_LATCHED.load(Ordering::SeqCst)
 }
 
 fn current_config() -> SpeechConfig {
@@ -535,10 +541,15 @@ fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64) {
         && !config.eleven_voice_id.trim().is_empty();
     if want_eleven {
         match speak_eleven(phrase, config, gen) {
-            Ok(()) => return,
+            Ok(()) => {
+                ELEVEN_LATCHED.store(false, Ordering::SeqCst);
+                return;
+            }
             Err(_) if gen != host().gen.load(Ordering::SeqCst) => return,
-            Err(_) => {}
+            Err(_) => ELEVEN_LATCHED.store(true, Ordering::SeqCst),
         }
+    } else {
+        ELEVEN_LATCHED.store(false, Ordering::SeqCst);
     }
     if gen != host().gen.load(Ordering::SeqCst) {
         return;

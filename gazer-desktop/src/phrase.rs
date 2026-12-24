@@ -219,8 +219,52 @@ pub fn move_phrase_caret(text: &str, caret_utf16: i32, command: &str) -> Option<
 }
 
 /// Place the caret from a 0–1 gaze position on the phrase display.
+#[cfg(test)]
 pub fn caret_from_ratio(text: &str, ratio: f32) -> i32 {
     gazer_core::caret_at_ratio(text, ratio)
+}
+
+/// Per-UTF-16 advances. Tests can pass a fixed width; the board measures glyphs.
+pub fn uniform_advances(text: &str, width: f32) -> Vec<f32> {
+    text.encode_utf16().map(|_| width).collect()
+}
+
+/// Wrapped layout for caret, selection, and word hits.
+pub fn layout_wrapped(
+    text: &str,
+    advances: &[f32],
+    width: f32,
+    line_height: f32,
+) -> Vec<gazer_core::PhraseLine> {
+    gazer_core::layout_phrase(text, advances, width, line_height)
+}
+
+/// Caret at a pad-relative point on the wrapped phrase.
+pub fn caret_from_point(
+    text: &str,
+    advances: &[f32],
+    width: f32,
+    line_height: f32,
+    x: f32,
+    y: f32,
+) -> i32 {
+    let lines = layout_wrapped(text, advances, width, line_height);
+    gazer_core::caret_at_point(&lines, x, y)
+}
+
+/// Word under a pad-relative point, if any.
+pub fn word_at_point(
+    text: &str,
+    advances: &[f32],
+    width: f32,
+    line_height: f32,
+    x: f32,
+    y: f32,
+) -> Option<(i32, i32)> {
+    let lines = layout_wrapped(text, advances, width, line_height);
+    let words = gazer_core::word_spans(&lines, &gazer_core::word_tokens(text));
+    let index = gazer_core::word_index_at(&words, x, y);
+    words.get(index as usize).map(|word| (word.start, word.end))
 }
 
 /// Scalar index at a UTF-16 offset. A mid-character offset snaps to the next scalar.
@@ -239,9 +283,9 @@ pub fn char_index_at_utf16(text: &str, utf16: i32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::{
-        apply_chip, apply_live_key, caret_from_ratio, char_index_at_utf16, live_key,
-        move_phrase_caret, open_span, punct_mark_holds, replace_utf16, utf16_index_at_char,
-        LiveKey, PhraseState,
+        apply_chip, apply_live_key, caret_from_point, caret_from_ratio, char_index_at_utf16,
+        live_key, move_phrase_caret, open_span, punct_mark_holds, replace_utf16, uniform_advances,
+        utf16_index_at_char, word_at_point, LiveKey, PhraseState,
     };
 
     fn at_end(text: &str) -> PhraseState {
@@ -372,5 +416,22 @@ mod tests {
         assert_eq!(move_phrase_caret("abcd", 2, "end"), Some(4));
         assert_eq!(caret_from_ratio("abcd", 0.5), 2);
         assert_eq!(move_phrase_caret("abcd", 2, "tab"), None);
+    }
+
+    #[test]
+    fn wrapped_caret_uses_line_and_glyph_advances() {
+        let text = "hello world";
+        let advances = uniform_advances(text, 10.0);
+        let caret = caret_from_point(text, &advances, 50.0, 20.0, 15.0, 25.0);
+        assert!(caret >= 6, "{caret}");
+        let word = word_at_point(
+            "Hi there",
+            &uniform_advances("Hi there", 10.0),
+            200.0,
+            16.0,
+            5.0,
+            8.0,
+        );
+        assert_eq!(word, Some((0, 2)));
     }
 }

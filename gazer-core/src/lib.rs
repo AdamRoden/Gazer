@@ -9,6 +9,7 @@ pub mod assist;
 mod button_action;
 pub mod commands;
 pub mod compose_board;
+pub mod compose_sheets;
 mod desktop_settings;
 mod harper_rules;
 pub mod head_pose;
@@ -16,19 +17,31 @@ pub mod mapping;
 pub mod material;
 pub mod page;
 pub mod phrase_caret;
+pub mod phrase_layout;
 pub mod settings_board;
 pub mod settings_catalog;
 pub mod settings_decorate;
 pub mod settings_editors;
+pub mod soundboard;
 mod speak_settings;
 
 pub use commands::{commands_in_xml, is_builtin, recognizes};
-pub use compose_board::{stamp_compose, starter_phrase, ComposeLive, StarterTopic, STARTER_TOPICS};
+pub use compose_board::{stamp_compose, ComposeLive};
+pub use compose_sheets::{
+    decode_name, encode_name, files_page, history_page, item_edit_page, styles_page, tags_page,
+    voices_page, FileChoice, HistoryChoice, ItemEditDraft, VoiceChoice, BUILTIN_STYLES,
+    DEFAULT_STYLE_FAVORITES, DEFAULT_TAGS, LIVE_COMPOSE_IDS, LIVE_FILES, LIVE_HISTORY,
+    LIVE_ITEM_EDIT, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES,
+};
 pub use head_pose::{
     curve_caption, eval_curve, eval_maps, parse_curve_caption, HeadConfig, HeadOutput, HeadPoseMap,
     HeadState, Pose,
 };
 pub use phrase_caret::{caret_at_ratio, move_caret, utf16_len, CaretMove};
+pub use phrase_layout::{
+    caret_at_point, caret_xy, layout_phrase, select_word_range, word_index_at, word_spans,
+    word_tokens, PhraseLine, PhraseSelect,
+};
 pub use settings_board::{
     apply_array_command, apply_board_command, mouse_pick_flags, parse_hex_draft,
     progress_style_flags, reset_selected_settings, set_color, set_numeric, setting_label,
@@ -40,6 +53,10 @@ pub use settings_editors::{
     array_page, harper_keys_page, hex_page, lookto_map_page, lookto_pie_page, numpad_page,
     speech_key_page, LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS, LIVE_HEX, LIVE_LOOKTO_MAP,
     LIVE_LOOKTO_PIE, LIVE_NUMPAD, LIVE_SPEECH_KEY,
+};
+pub use soundboard::{
+    plan_button, starter_phrase, starter_topics, ButtonPlan, Soundboard, SoundboardButton,
+    SoundboardTopic,
 };
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};

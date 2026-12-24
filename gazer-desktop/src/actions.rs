@@ -16,6 +16,8 @@ pub struct Phrase {
     pub caret_utf16: i32,
     pub punct_undo: bool,
     pub shift: bool,
+    pub sel_start: i32,
+    pub sel_end: i32,
 }
 
 impl Phrase {
@@ -25,6 +27,8 @@ impl Phrase {
             caret_utf16: 0,
             punct_undo: false,
             shift: false,
+            sel_start: -1,
+            sel_end: -1,
         }
     }
 
@@ -32,6 +36,23 @@ impl Phrase {
         self.text.clear();
         self.caret_utf16 = 0;
         self.punct_undo = false;
+        self.sel_start = -1;
+        self.sel_end = -1;
+    }
+
+    pub fn selected_text(&self) -> String {
+        if self.sel_start < 0 || self.sel_end <= self.sel_start {
+            return String::new();
+        }
+        let units: Vec<u16> = self.text.encode_utf16().collect();
+        let start = (self.sel_start as usize).min(units.len());
+        let end = (self.sel_end as usize).min(units.len());
+        String::from_utf16_lossy(&units[start..end])
+    }
+
+    pub fn clear_selection(&mut self) {
+        self.sel_start = -1;
+        self.sel_end = -1;
     }
 
     pub(crate) fn backspace(&mut self) {

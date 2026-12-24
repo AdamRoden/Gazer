@@ -54,6 +54,14 @@ pub struct PageStack {
     compose_actions: bool,
     compose_history: bool,
     compose_history_lines: Vec<String>,
+    compose_topics: Vec<gazer_core::SoundboardTopic>,
+    compose_edit: bool,
+    compose_speaking: bool,
+    compose_note: String,
+    compose_edit_id: String,
+    compose_sel_start: i32,
+    compose_sel_end: i32,
+    compose_sapi_fallback: bool,
     settings: SettingsStamp,
 }
 
@@ -83,6 +91,14 @@ impl PageStack {
             compose_actions: false,
             compose_history: false,
             compose_history_lines: Vec::new(),
+            compose_topics: gazer_core::starter_topics(),
+            compose_edit: false,
+            compose_speaking: false,
+            compose_note: String::new(),
+            compose_edit_id: String::new(),
+            compose_sel_start: -1,
+            compose_sel_end: -1,
+            compose_sapi_fallback: false,
             settings: SettingsStamp::default(),
         };
         match load_filled("main") {
@@ -278,6 +294,7 @@ impl PageStack {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn set_compose_live(
         &mut self,
         caret: i32,
@@ -286,6 +303,11 @@ impl PageStack {
         board_actions: bool,
         history: bool,
         history_lines: Vec<String>,
+        compose: &crate::compose::ComposeState,
+        speaking: bool,
+        sel_start: i32,
+        sel_end: i32,
+        sapi_fallback: bool,
     ) {
         self.compose_caret = caret;
         self.compose_predictions = predictions;
@@ -295,6 +317,14 @@ impl PageStack {
         self.compose_actions = board_actions;
         self.compose_history = history;
         self.compose_history_lines = history_lines;
+        self.compose_topics = compose.board.topics.clone();
+        self.compose_edit = compose.edit_mode;
+        self.compose_speaking = speaking;
+        self.compose_note = compose.board_note.clone();
+        self.compose_edit_id = compose.edit_id.clone();
+        self.compose_sel_start = sel_start;
+        self.compose_sel_end = sel_end;
+        self.compose_sapi_fallback = sapi_fallback;
     }
 
     pub fn open_document(&mut self, mut doc: PageDocument) {
@@ -339,6 +369,14 @@ impl PageStack {
             board_actions: self.compose_actions,
             history_open: self.compose_history,
             history: &self.compose_history_lines,
+            topics: &self.compose_topics,
+            edit_mode: self.compose_edit,
+            speaking: self.compose_speaking,
+            board_note: &self.compose_note,
+            sapi_fallback: self.compose_sapi_fallback,
+            sel_start: self.compose_sel_start,
+            sel_end: self.compose_sel_end,
+            edit_id: &self.compose_edit_id,
         };
         if let Some(page) = self.open.iter_mut().find(|page| page.doc.id == "compose") {
             stamp_compose(&mut page.doc, &live);
@@ -706,5 +744,52 @@ mod tests {
             .surfaces
             .iter()
             .all(|surface| surface.page_id != "main" || !surface.grid_id.is_empty()));
+    }
+
+    #[test]
+    fn compose_stamps_topics_insert_chips_and_caret_keys() {
+        let mut stack = PageStack::load_main();
+        stack.open_page("compose").unwrap();
+        let compose = crate::compose::ComposeState::default();
+        stack.set_compose_live(
+            0,
+            vec!["hello".to_string()],
+            compose.topic_id(),
+            false,
+            false,
+            Vec::new(),
+            &compose,
+            true,
+            -1,
+            -1,
+            false,
+        );
+        let layout = stack.layout(screen(), "Hi", &|_| false, false);
+        assert!(layout.targets.iter().any(|target| {
+            target.id == "topic_0"
+                && target
+                    .actions
+                    .iter()
+                    .any(|action| action.command.starts_with("soundboard.topic."))
+        }));
+        assert!(layout.targets.iter().any(|target| {
+            target.id.starts_with("sb_ins_")
+                && target
+                    .actions
+                    .iter()
+                    .any(|action| action.command.starts_with("soundboard.insert."))
+        }));
+        assert!(layout.targets.iter().any(|target| {
+            target.id == "edit"
+                && target
+                    .actions
+                    .iter()
+                    .any(|action| action.command == "compose.editPins")
+        }));
+        assert!(layout.targets.iter().any(|target| target.id == "pred_home"));
+        assert!(layout
+            .targets
+            .iter()
+            .any(|target| { target.id == "speak" && target.icon == "Sleep" }));
     }
 }

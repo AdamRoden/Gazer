@@ -9,6 +9,7 @@ mod assist;
 mod audio_out;
 mod board;
 mod commands;
+mod compose;
 mod dll;
 mod editor;
 mod fonts;
