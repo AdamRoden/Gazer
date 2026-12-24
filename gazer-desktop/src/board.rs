@@ -78,6 +78,7 @@ pub struct BoardView {
     open_settings: bool,
     last_aim: Option<(f64, f64)>,
     lint_spans: Vec<(i32, i32)>,
+    phrase_advances: Vec<f32>,
     assist: AssistRuntime,
     head_preview: HeadPreview,
 }
@@ -122,6 +123,7 @@ impl BoardView {
             open_settings: false,
             last_aim: None,
             lint_spans: Vec::new(),
+            phrase_advances: Vec::new(),
             assist: AssistRuntime::new(),
             head_preview: HeadPreview::new(),
         }
@@ -244,7 +246,12 @@ impl BoardView {
             self.session.compose_topic(),
             self.session.board_actions(),
             self.session.history_open(),
-            self.session.spoken().to_vec(),
+            self.session.spoken(),
+            self.session.compose(),
+            crate::tts::busy(),
+            phrase.sel_start,
+            phrase.sel_end,
+            crate::tts::eleven_latched(),
         );
         if self.session.take_editor_dirty() {
             self.stack.close_live_editors();
@@ -287,12 +294,39 @@ impl BoardView {
     }
 
     fn place_phrase_caret(&mut self, hit: &BoardTarget, phrase: &mut Phrase) {
-        let Some((x, _)) = self.last_aim else {
+        let Some((x, y)) = self.last_aim else {
             return;
         };
-        let width = hit.rect.w.max(1.0);
-        let ratio = ((x - hit.rect.x) / width) as f32;
-        phrase.caret_utf16 = crate::phrase::caret_from_ratio(&phrase.text, ratio);
+        let pad_x = 12.0;
+        let pad_y = 6.0;
+        let local_x = (x - hit.rect.x - pad_x) as f32;
+        let local_y = (y - hit.rect.y - pad_y) as f32;
+        let width = (hit.rect.w - pad_x * 2.0).max(1.0) as f32;
+        let measured = crate::phrase::uniform_advances(&phrase.text, 10.0);
+        let advances = if self.phrase_advances.len() == phrase.text.encode_utf16().count() {
+            self.phrase_advances.as_slice()
+        } else {
+            measured.as_slice()
+        };
+        if let Some((start, end)) =
+            crate::phrase::word_at_point(&phrase.text, advances, width, 22.0, local_x, local_y)
+        {
+            let picked = gazer_core::select_word_range(
+                phrase.caret_utf16,
+                phrase.sel_start,
+                phrase.sel_end,
+                start,
+                end,
+                phrase.shift || self.mods.down("shift"),
+            );
+            phrase.caret_utf16 = picked.caret;
+            phrase.sel_start = picked.sel_start;
+            phrase.sel_end = picked.sel_end;
+            return;
+        }
+        phrase.caret_utf16 =
+            crate::phrase::caret_from_point(&phrase.text, advances, width, 22.0, local_x, local_y);
+        phrase.clear_selection();
     }
 
     fn run_command(
@@ -341,28 +375,103 @@ impl BoardView {
                 }
                 false
             }
-            CommandOut::Speak => {
-                self.session.remember_spoken(&phrase.text);
-                actions::speak(&phrase.text);
-                notes.push("Speaking".to_string());
+            CommandOut::SpeakOrStop => {
+                if crate::tts::busy() {
+                    crate::tts::cancel();
+                    notes.push("Stopped".to_string());
+                } else if phrase.text.trim().is_empty() {
+                    notes.push("Nothing to speak".to_string());
+                } else {
+                    self.session.remember_spoken(&phrase.text);
+                    actions::speak(&phrase.text);
+                    notes.push("Speaking".to_string());
+                }
+                false
+            }
+            CommandOut::SelectAll => {
+                phrase.sel_start = 0;
+                phrase.sel_end = gazer_core::utf16_len(&phrase.text);
+                phrase.caret_utf16 = phrase.sel_end;
+                false
+            }
+            CommandOut::Deselect => {
+                phrase.clear_selection();
+                false
+            }
+            CommandOut::Copy => {
+                let text = phrase.selected_text();
+                if !text.is_empty() {
+                    self.session.set_clipboard(&text);
+                    notes.push("Copied".to_string());
+                }
+                false
+            }
+            CommandOut::Cut => {
+                let text = phrase.selected_text();
+                if !text.is_empty() {
+                    self.session.set_clipboard(&text);
+                    let (next, caret) = crate::phrase::replace_utf16(
+                        &phrase.text,
+                        phrase.sel_start,
+                        phrase.sel_end,
+                        "",
+                    );
+                    phrase.text = next;
+                    phrase.caret_utf16 = caret;
+                    phrase.clear_selection();
+                    notes.push("Cut".to_string());
+                }
+                false
+            }
+            CommandOut::Paste => {
+                let clip = self.session.clipboard().to_string();
+                if !clip.is_empty() {
+                    let (start, end) = if phrase.sel_end > phrase.sel_start && phrase.sel_start >= 0
+                    {
+                        (phrase.sel_start, phrase.sel_end)
+                    } else {
+                        (phrase.caret_utf16, phrase.caret_utf16)
+                    };
+                    let (next, caret) =
+                        crate::phrase::replace_utf16(&phrase.text, start, end, &clip);
+                    phrase.text = next;
+                    phrase.caret_utf16 = caret;
+                    phrase.clear_selection();
+                }
                 false
             }
             CommandOut::ClearPhrase => {
-                phrase.text.clear();
-                phrase.caret_utf16 = 0;
-                crate::tts::cancel();
+                if self.session.compose().captures_keys() {
+                    self.session.compose_mut().clear_capture();
+                } else {
+                    phrase.text.clear();
+                    phrase.caret_utf16 = 0;
+                    crate::tts::cancel();
+                }
                 false
             }
             CommandOut::Backspace => {
-                phrase.backspace();
+                if self.session.compose().captures_keys() {
+                    self.session.compose_mut().backspace_capture();
+                } else {
+                    phrase.backspace();
+                }
                 false
             }
             CommandOut::DeleteWord => {
-                phrase.delete_word();
+                if self.session.compose().captures_keys() {
+                    self.session.compose_mut().backspace_capture();
+                } else {
+                    phrase.delete_word();
+                }
                 false
             }
             CommandOut::Insert(text) => {
-                phrase.insert(&text);
+                if self.session.compose().captures_keys() {
+                    self.session.compose_mut().type_capture(&text);
+                } else {
+                    phrase.insert(&text);
+                }
                 false
             }
             CommandOut::ReplacePhrase { text, caret } => {
@@ -423,7 +532,12 @@ impl BoardView {
             )));
             return;
         }
-        let phrase_text = phrase.text.clone();
+        let phrase_text = self
+            .session
+            .compose()
+            .capture_display()
+            .unwrap_or_else(|| phrase.text.clone());
+        self.phrase_advances = measure_phrase_advances(ui.ctx(), &phrase_text);
         self.refresh_compose(phrase);
         self.session.set_frame(
             phrase.shift || self.mods.down("shift"),
@@ -643,6 +757,7 @@ impl BoardView {
             phrase,
             &self.lint_spans,
             &theme,
+            &self.phrase_advances,
         );
         paint_head_widgets(
             ui.ctx(),
@@ -675,6 +790,20 @@ impl BoardView {
             }
             if !live_target(hit, self.session.dwell_suspended()) && !phrase_display(hit) {
                 return;
+            }
+            if phrase_display(hit) && phrase.sel_end > phrase.sel_start {
+                let rect = chip_rect(viewport.min, hit);
+                let copy = egui::Rect::from_center_size(
+                    egui::pos2(rect.center().x, rect.top() - 28.0),
+                    egui::vec2(56.0, 56.0),
+                );
+                if copy.contains(pointer) {
+                    let text = phrase.selected_text();
+                    if !text.is_empty() {
+                        self.session.set_clipboard(&text);
+                    }
+                    return;
+                }
             }
             if self.activate_target(hit, phrase) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -973,9 +1102,14 @@ impl BoardView {
         for effect in effects {
             let ran = match effect {
                 BoardEffect::Speak => {
-                    self.session.remember_spoken(&phrase.text);
-                    actions::speak(&phrase.text);
-                    notes.push("Speaking".to_string());
+                    if crate::tts::busy() {
+                        crate::tts::cancel();
+                        notes.push("Stopped".to_string());
+                    } else {
+                        self.session.remember_spoken(&phrase.text);
+                        actions::speak(&phrase.text);
+                        notes.push("Speaking".to_string());
+                    }
                     continue;
                 }
                 BoardEffect::Quit => {
@@ -984,10 +1118,17 @@ impl BoardView {
                 }
                 BoardEffect::Inject(name) => {
                     if hit.page_id == "compose" {
+                        if name == "enter" {
+                            if self.run_command("compose.speak", &hit.page_id, phrase, &mut notes) {
+                                quit = true;
+                            }
+                            continue;
+                        }
                         if let Some(caret) =
                             crate::phrase::move_phrase_caret(&phrase.text, phrase.caret_utf16, name)
                         {
                             phrase.caret_utf16 = caret;
+                            phrase.clear_selection();
                             notes.push(name.clone());
                             continue;
                         }
@@ -1043,6 +1184,30 @@ impl BoardView {
                     Ok(note) => Ok(if note.is_empty() { None } else { Some(note) }),
                     Err(error) => Err(error),
                 },
+                BoardEffect::ClearPhrase
+                | BoardEffect::Backspace
+                | BoardEffect::DeleteWord
+                | BoardEffect::Insert(_)
+                | BoardEffect::Type(_)
+                    if self.session.compose().captures_keys() =>
+                {
+                    match effect {
+                        BoardEffect::ClearPhrase => self.session.compose_mut().clear_capture(),
+                        BoardEffect::Backspace | BoardEffect::DeleteWord => {
+                            self.session.compose_mut().backspace_capture();
+                        }
+                        BoardEffect::Insert(text) | BoardEffect::Type(text) => {
+                            let typed = if phrase.shift || self.mods.down("shift") {
+                                text.shifted.as_str()
+                            } else {
+                                text.plain.as_str()
+                            };
+                            self.session.compose_mut().type_capture(typed);
+                        }
+                        _ => {}
+                    }
+                    Ok(None)
+                }
                 BoardEffect::ClearPhrase
                 | BoardEffect::Backspace
                 | BoardEffect::DeleteWord
@@ -1685,6 +1850,21 @@ fn live_target(target: &BoardTarget, dwell_suspended: bool) -> bool {
 
 fn phrase_display(target: &BoardTarget) -> bool {
     target.page_id == "compose" && target.id == "phrase"
+}
+
+fn measure_phrase_advances(ctx: &egui::Context, text: &str) -> Vec<f32> {
+    let font = fonts::font_id(fonts::pt_to_px(18.0), false, false);
+    let mut out = Vec::new();
+    let mut utf16 = 0usize;
+    for ch in text.chars() {
+        let width = ctx.fonts_mut(|fonts| fonts.glyph_width(&font, ch));
+        for _ in 0..ch.len_utf16() {
+            out.push(width / ch.len_utf16() as f32);
+        }
+        utf16 += ch.len_utf16();
+    }
+    let _ = utf16;
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3941,30 +4121,82 @@ fn paint_compose_chrome(
     phrase: &Phrase,
     lints: &[(i32, i32)],
     theme: &Theme,
+    advances: &[f32],
 ) {
     let Some(target) = layout.targets.iter().find(|target| phrase_display(target)) else {
         return;
     };
     let rect = chip_rect(origin, target);
-    let len = gazer_core::utf16_len(&phrase.text).max(1) as f32;
-    let caret_t = (phrase.caret_utf16.max(0) as f32 / len).clamp(0.0, 1.0);
-    let x = rect.left() + 8.0 + (rect.width() - 16.0) * caret_t;
+    let pad = rect.shrink2(egui::vec2(12.0, 6.0));
+    let fallback = crate::phrase::uniform_advances(&phrase.text, 10.0);
+    let advances = if advances.len() == phrase.text.encode_utf16().count() {
+        advances
+    } else {
+        fallback.as_slice()
+    };
+    let lines = crate::phrase::layout_wrapped(&phrase.text, advances, pad.width().max(1.0), 22.0);
+    if phrase.sel_end > phrase.sel_start && phrase.sel_start >= 0 {
+        for line in &lines {
+            let a = phrase.sel_start.max(line.start);
+            let b = phrase.sel_end.min(line.end);
+            if a >= b {
+                continue;
+            }
+            let x1 = line
+                .cursor_x
+                .get((a - line.start) as usize)
+                .copied()
+                .unwrap_or(0.0);
+            let x2 = line
+                .cursor_x
+                .get((b - line.start) as usize)
+                .copied()
+                .unwrap_or(x1);
+            painter.rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(pad.left() + x1, pad.top() + line.y),
+                    egui::pos2(
+                        pad.left() + x2.max(x1 + 2.0),
+                        pad.top() + line.y + line.height,
+                    ),
+                ),
+                2.0,
+                color32(theme.accent).linear_multiply(0.35),
+            );
+        }
+        let copy = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.top() - 28.0),
+            egui::vec2(56.0, 56.0),
+        );
+        painter.circle_filled(copy.center(), 28.0, color32(theme.bg_main));
+        painter.circle_stroke(
+            copy.center(),
+            28.0,
+            egui::Stroke::new(2.0, color32(theme.accent)),
+        );
+        painter.text(
+            copy.center(),
+            egui::Align2::CENTER_CENTER,
+            "Copy",
+            egui::FontId::proportional(14.0),
+            color32(theme.text),
+        );
+    }
+    let (cx, cy, ch) = gazer_core::caret_xy(&lines, phrase.caret_utf16);
     painter.line_segment(
         [
-            egui::pos2(x, rect.top() + 6.0),
-            egui::pos2(x, rect.bottom() - 6.0),
+            egui::pos2(pad.left() + cx, pad.top() + cy),
+            egui::pos2(pad.left() + cx, pad.top() + cy + ch),
         ],
         egui::Stroke::new(2.0, color32(theme.accent)),
     );
     for (start, end) in lints {
-        let a = (*start as f32 / len).clamp(0.0, 1.0);
-        let b = (*end as f32 / len).clamp(0.0, 1.0);
-        let left = rect.left() + 8.0 + (rect.width() - 16.0) * a;
-        let right = rect.left() + 8.0 + (rect.width() - 16.0) * b;
+        let (x1, y1, h1) = gazer_core::caret_xy(&lines, *start);
+        let (x2, _, _) = gazer_core::caret_xy(&lines, *end);
         painter.line_segment(
             [
-                egui::pos2(left, rect.bottom() - 5.0),
-                egui::pos2(right.max(left + 4.0), rect.bottom() - 5.0),
+                egui::pos2(pad.left() + x1, pad.top() + y1 + h1 - 2.0),
+                egui::pos2(pad.left() + x2.max(x1 + 4.0), pad.top() + y1 + h1 - 2.0),
             ],
             egui::Stroke::new(1.5, egui::Color32::from_rgb(220, 80, 80)),
         );

@@ -120,6 +120,12 @@ pub const LIVE_EDITOR_IDS: &[&str] = &[
     LIVE_LOOKTO_PIE,
     "settings_numpad",
     "settings_color",
+    gazer_core::LIVE_VOICES,
+    gazer_core::LIVE_STYLES,
+    gazer_core::LIVE_TAGS,
+    gazer_core::LIVE_HISTORY,
+    gazer_core::LIVE_ITEM_EDIT,
+    gazer_core::LIVE_FILES,
 ];
 
 pub struct Session {
@@ -135,10 +141,9 @@ pub struct Session {
     pending_scroll: Option<i32>,
     pending_page: Option<String>,
     pending_splash: bool,
-    compose_topic: String,
+    compose: crate::compose::ComposeState,
     board_actions: bool,
     history_open: bool,
-    spoken: Vec<String>,
     predictions: Vec<String>,
     undo: Vec<(String, i32)>,
     redo: Vec<(String, i32)>,
@@ -158,7 +163,7 @@ impl Session {
         let doc =
             serde_json::from_str(&raw).unwrap_or_else(|_| Value::Object(serde_json::Map::new()));
         let desktop = apply_desktop_settings(&DesktopSettings::default(), &raw);
-        Self {
+        let mut session = Self {
             assist: Assist {
                 look_to_scroll: false,
                 look_to_mouse: false,
@@ -196,10 +201,9 @@ impl Session {
             pending_scroll: None,
             pending_page: None,
             pending_splash: false,
-            compose_topic: "starter-everyday".to_string(),
+            compose: crate::compose::ComposeState::default(),
             board_actions: false,
             history_open: false,
-            spoken: Vec::new(),
             predictions: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -209,7 +213,9 @@ impl Session {
             api_key: crate::tts::load_api_key(),
             devices: crate::audio_out::playback_devices(),
             vigem_caption: crate::vigem::describe_install(),
-        }
+        };
+        session.compose = crate::compose::ComposeState::load();
+        session
     }
 
     #[cfg(test)]
@@ -252,10 +258,9 @@ impl Session {
             pending_scroll: None,
             pending_page: None,
             pending_splash: false,
-            compose_topic: "starter-everyday".to_string(),
+            compose: crate::compose::ComposeState::default(),
             board_actions: false,
             history_open: false,
-            spoken: Vec::new(),
             predictions: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -369,10 +374,11 @@ impl Session {
             "expanded" => self.expanded,
             "headPose.enabled" => self.desktop.head.enabled,
             name if name.starts_with("soundboard.topic.") => {
-                name.trim_start_matches("soundboard.topic.") == self.compose_topic
+                name.trim_start_matches("soundboard.topic.") == self.compose.topic_id()
             }
             "compose.boardActions" => self.board_actions,
             "compose.history" => self.history_open,
+            "compose.editMode" => self.compose.edit_mode,
             other => setting_prop(&self.doc, other).unwrap_or(false),
         }
     }
@@ -600,14 +606,22 @@ impl Session {
     }
 
     pub fn compose_topic(&self) -> &str {
-        &self.compose_topic
+        self.compose.topic_id()
     }
 
     pub fn set_compose_topic(&mut self, id: &str) {
-        if !id.is_empty() {
-            self.compose_topic = id.to_string();
+        if self.compose.board.set_active_topic(id) {
             self.history_open = false;
+            let _ = self.compose.save();
         }
+    }
+
+    pub fn compose(&self) -> &crate::compose::ComposeState {
+        &self.compose
+    }
+
+    pub fn compose_mut(&mut self) -> &mut crate::compose::ComposeState {
+        &mut self.compose
     }
 
     pub fn history_open(&self) -> bool {
@@ -621,22 +635,23 @@ impl Session {
         }
     }
 
-    pub fn spoken(&self) -> &[String] {
-        &self.spoken
+    pub fn spoken(&self) -> Vec<String> {
+        self.compose
+            .history
+            .iter()
+            .map(|item| item.phrase.clone())
+            .collect()
     }
 
     pub fn remember_spoken(&mut self, text: &str) {
-        let text = text.trim();
-        if text.is_empty() {
-            return;
-        }
-        self.spoken.retain(|line| line != text);
-        self.spoken.insert(0, text.to_string());
-        self.spoken.truncate(24);
+        self.compose.remember_history(text);
     }
 
     pub fn spoken_line(&self, index: usize) -> Option<String> {
-        self.spoken.get(index).cloned()
+        self.compose
+            .history
+            .get(index)
+            .map(|item| item.phrase.clone())
     }
 
     pub fn board_actions(&self) -> bool {
@@ -693,8 +708,9 @@ impl Session {
     }
 
     pub fn take_editor_dirty(&mut self) -> bool {
-        let dirty = self.editor_dirty;
+        let dirty = self.editor_dirty || self.compose.sheet_dirty;
         self.editor_dirty = false;
+        self.compose.sheet_dirty = false;
         dirty
     }
 
@@ -704,10 +720,13 @@ impl Session {
     }
 
     pub fn editor_pages(&self) -> Vec<gazer_core::page::PageDocument> {
-        self.editors
+        let mut pages: Vec<_> = self
+            .editors
             .iter()
             .map(|editor| self.page_for(editor))
-            .collect()
+            .collect();
+        pages.extend(self.compose.live_pages(&self.doc));
+        pages
     }
 
     pub fn editor_open(&self) -> bool {
@@ -795,6 +814,13 @@ impl Session {
             }
             LiveEditor::LookToPie => lookto_pie_page(5),
         }
+    }
+
+    pub fn setting_write(&mut self, key: &str, value: Value) -> Result<(), String> {
+        if let Some(map) = self.doc.as_object_mut() {
+            map.insert(key.to_string(), value);
+        }
+        self.refresh_from_doc()
     }
 
     pub fn persist_head(&mut self, head: &gazer_core::HeadConfig) -> Result<(), String> {
@@ -2202,10 +2228,9 @@ mod tests {
             pending_scroll: None,
             pending_page: None,
             pending_splash: false,
-            compose_topic: "starter-everyday".to_string(),
+            compose: crate::compose::ComposeState::default(),
             board_actions: false,
             history_open: false,
-            spoken: Vec::new(),
             predictions: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
@@ -2266,10 +2291,9 @@ mod tests {
             pending_scroll: None,
             pending_page: None,
             pending_splash: false,
-            compose_topic: "starter-everyday".to_string(),
+            compose: crate::compose::ComposeState::default(),
             board_actions: false,
             history_open: false,
-            spoken: Vec::new(),
             predictions: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),

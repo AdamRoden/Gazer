@@ -1,47 +1,14 @@
-//! Stamp the live Speak board: rail, topics, soundboard, predictions, phrase.
+//! Stamp the live Speak board: topics rail, soundboard, predictions, phrase.
 //!
-//! Matches Qt `ComposeUi::decoratePage` / `fillRail` / `fillSoundboard` /
+//! Matches Qt `ComposeUi::decoratePage` / `fillTopicsMode` / `fillSoundboard` /
 //! `layoutPredictRow` on the shipped `compose.xml` placeholders.
 
-use crate::page::{ActionType, PageAction, PageCell, PageDocument, PageGrid, PageTrackSize};
-
-/// One starter topic, matching `SoundboardStore::starterTopics`.
-#[derive(Debug, Clone, Copy)]
-pub struct StarterTopic {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub icon: &'static str,
-    pub phrases: &'static [&'static str],
-}
-
-pub const STARTER_TOPICS: &[StarterTopic] = &[
-    StarterTopic {
-        id: "starter-everyday",
-        name: "Everyday",
-        icon: "chat",
-        phrases: &["Hello", "Yes", "No", "Please", "Thank you", "I need help"],
-    },
-    StarterTopic {
-        id: "starter-needs",
-        name: "Needs",
-        icon: "ideas",
-        phrases: &["Water", "Bathroom", "Hungry", "Pain", "Tired", "Break"],
-    },
-    StarterTopic {
-        id: "starter-feelings",
-        name: "Feelings",
-        icon: "palette",
-        phrases: &["Happy", "Sad", "Okay", "Frustrated", "Love you", "Wait"],
-    },
-];
-
-const RAIL: &[(&str, &str, &str)] = &[
-    ("compose.openHistory", "History", "history"),
-    ("compose.openVoices", "Voice", "recordVoiceOver"),
-    ("compose.openStyles", "Style", "palette"),
-    ("compose.openTags", "Tag", "sell"),
-    ("compose.pin", "Edit", "edit"),
-];
+use crate::page::{
+    ActionType, PageAction, PageBox, PageCell, PageChrome, PageDocument, PageGrid, PageTrackSize,
+};
+use crate::soundboard::{
+    plan_button, starter_topics, Soundboard, SoundboardButton, SoundboardTopic,
+};
 
 /// Live compose fields stamped onto the page before layout.
 #[derive(Debug, Clone)]
@@ -53,6 +20,14 @@ pub struct ComposeLive<'a> {
     pub board_actions: bool,
     pub history_open: bool,
     pub history: &'a [String],
+    pub topics: &'a [SoundboardTopic],
+    pub edit_mode: bool,
+    pub speaking: bool,
+    pub board_note: &'a str,
+    pub sapi_fallback: bool,
+    pub sel_start: i32,
+    pub sel_end: i32,
+    pub edit_id: &'a str,
 }
 
 impl Default for ComposeLive<'_> {
@@ -65,85 +40,285 @@ impl Default for ComposeLive<'_> {
             board_actions: false,
             history_open: false,
             history: &[],
+            topics: &[],
+            edit_mode: false,
+            speaking: false,
+            board_note: "",
+            sapi_fallback: false,
+            sel_start: -1,
+            sel_end: -1,
+            edit_id: "",
         }
     }
 }
 
-/// Fill rail, soundboard, predictions, and the phrase display.
+/// Fill rail, soundboard, predictions, phrase, and the Edit keys.
 pub fn stamp_compose(doc: &mut PageDocument, live: &ComposeLive<'_>) {
     if doc.id != "compose" {
         return;
     }
-    stamp_phrase(doc, live.phrase, live.caret_utf16);
-    fill_rail(doc);
-    fill_topics_and_board(doc, live);
+    let owned;
+    let topics = if live.topics.is_empty() {
+        owned = starter_topics();
+        owned.as_slice()
+    } else {
+        live.topics
+    };
+    stamp_phrase(doc, live);
+    stamp_edit_keys(doc, live.edit_mode);
+    stamp_speak_key(doc, live.speaking);
+    fill_topics_mode(doc, live, topics);
     fill_predict(doc, live.predictions);
 }
 
-fn stamp_phrase(doc: &mut PageDocument, phrase: &str, caret_utf16: i32) {
+fn stamp_phrase(doc: &mut PageDocument, live: &ComposeLive<'_>) {
     if let Some(cell) = find_cell_mut(&mut doc.grids, "phrase") {
-        cell.leaf.label = phrase.to_string();
-        // Empty role keeps the display interactive so gaze can place the caret.
+        cell.leaf.label = live.phrase.to_string();
         cell.leaf.role.clear();
-        cell.leaf.caption = format!("caret:{caret_utf16}");
+        cell.leaf.caption = phrase_caption(live);
+        cell.leaf.active_state = if live.sel_end > live.sel_start && live.sel_start >= 0 {
+            format!("sel:{}:{}", live.sel_start, live.sel_end)
+        } else {
+            format!("caret:{}", live.caret_utf16)
+        };
     }
 }
 
-fn fill_rail(doc: &mut PageDocument) {
+fn phrase_caption(live: &ComposeLive<'_>) -> String {
+    if live.edit_mode {
+        "Dwell a phrase to edit, or an empty cell to add".to_string()
+    } else if !live.board_note.is_empty() {
+        live.board_note.to_string()
+    } else if live.sapi_fallback {
+        "Using SAPI (network)".to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn stamp_edit_keys(doc: &mut PageDocument, editing: bool) {
+    for id in ["edit", "edit_sym"] {
+        if let Some(cell) = find_cell_mut(&mut doc.grids, id) {
+            cell.leaf.actions.clear();
+            cell.leaf.active_state = "compose.editMode".to_string();
+            cell.leaf.label = if editing { "Done" } else { "Edit" }.to_string();
+            cell.leaf.icon = if editing { "check" } else { "edit" }.to_string();
+            cell.leaf.actions.push(command_action("compose.editPins"));
+            cell.leaf.style.background = if editing { "accent" } else { "bg90" }.to_string();
+        }
+    }
+}
+
+fn stamp_speak_key(doc: &mut PageDocument, speaking: bool) {
+    if let Some(cell) = find_cell_mut(&mut doc.grids, "speak") {
+        cell.leaf.icon = if speaking { "Sleep" } else { "Speak" }.to_string();
+    }
+}
+
+fn fill_topics_mode(doc: &mut PageDocument, live: &ComposeLive<'_>, topics: &[SoundboardTopic]) {
+    fill_rail(doc, live, topics);
+    if live.board_actions && !live.edit_mode {
+        if let Some(grid) = find_grid_mut(&mut doc.grids, "soundboard") {
+            fill_board_actions(grid, live.edit_mode);
+        }
+        return;
+    }
+    if live.history_open && !live.edit_mode {
+        if let Some(grid) = find_grid_mut(&mut doc.grids, "soundboard") {
+            fill_history(grid, live.history);
+        }
+        return;
+    }
+    fill_soundboard(doc, live, topics);
+}
+
+fn fill_rail(doc: &mut PageDocument, live: &ComposeLive<'_>, topics: &[SoundboardTopic]) {
     let Some(grid) = find_grid_mut(&mut doc.grids, "rail") else {
         return;
     };
     grid.cells.clear();
     grid.rows = 8;
     grid.columns = 1;
-    for (slot, (command, label, icon)) in RAIL.iter().enumerate() {
-        let mut cell = button(&format!("fav_{slot}"), label, icon, command, slot as i32, 0);
-        if *command == "compose.openHistory" {
-            cell.leaf.active_state = "compose.history".to_string();
-        }
+    if live.edit_mode {
+        grid.style.border = "accent".to_string();
+        grid.style.thickness = Some(PageBox { values: vec![3.0] });
+    } else {
+        grid.style.border.clear();
+        grid.style.thickness = Some(PageBox { values: vec![0.0] });
+    }
+    let n = topics.len().min(8);
+    for (slot, topic) in topics.iter().take(n).enumerate() {
+        let mut cell = button(
+            &format!("topic_{slot}"),
+            &topic.name,
+            &topic.icon,
+            if live.edit_mode {
+                format!("soundboard.editTopic.{}", topic.id)
+            } else {
+                format!("soundboard.topic.{}", topic.id)
+            }
+            .as_str(),
+            slot as i32,
+            0,
+        );
+        cell.leaf.role = "choice".to_string();
+        let selected = live.edit_mode && topic.id == live.edit_id;
+        let on = selected || (!live.edit_mode && topic.id == live.topic_id);
+        cell.leaf.active_state = if selected {
+            "compose.editMode".to_string()
+        } else {
+            format!("soundboard.topic.{}", topic.id)
+        };
+        paint_face(&mut cell, &topic.color, &topic.border_color, on);
         grid.cells.push(cell);
     }
-    for slot in RAIL.len()..8 {
+    for slot in n..8 {
         let mut empty = PageCell::default();
-        empty.leaf.id = format!("fav_empty_{slot}");
-        empty.leaf.role = "label".to_string();
+        empty.leaf.id = format!("topic_{slot}");
         empty.row = slot as i32;
+        empty.leaf.style.background = "bgMain".to_string();
+        if live.edit_mode {
+            empty.leaf.icon = "add".to_string();
+            empty
+                .leaf
+                .actions
+                .push(command_action("soundboard.newTopic"));
+        } else {
+            empty.leaf.role = "label".to_string();
+        }
         grid.cells.push(empty);
     }
 }
 
-fn fill_topics_and_board(doc: &mut PageDocument, live: &ComposeLive<'_>) {
-    if live.board_actions {
-        if let Some(grid) = find_grid_mut(&mut doc.grids, "soundboard") {
-            fill_board_actions(grid);
-        }
+fn fill_soundboard(doc: &mut PageDocument, live: &ComposeLive<'_>, topics: &[SoundboardTopic]) {
+    let Some(grid) = find_grid_mut(&mut doc.grids, "soundboard") else {
         return;
-    }
-    if live.history_open {
-        if let Some(grid) = find_grid_mut(&mut doc.grids, "soundboard") {
-            fill_history(grid, live.history);
-        }
-        return;
-    }
-    let topic = STARTER_TOPICS
+    };
+    let topic = topics
         .iter()
         .find(|topic| topic.id == live.topic_id)
-        .unwrap_or(&STARTER_TOPICS[0]);
-    let Some(grid) = find_grid_mut(&mut doc.grids, "soundboard") else {
+        .or_else(|| topics.first());
+    let Some(topic) = topic else {
         return;
     };
     grid.cells.clear();
     grid.sub_grids.clear();
-    grid.columns = 4;
-    grid.rows = 3;
-    for (index, phrase) in topic.phrases.iter().enumerate() {
-        let row = (index / 4) as i32;
-        let col = (index % 4) as i32;
-        let id = format!("sb_{row}_{col}");
-        let mut cell = button(&id, phrase, "", &format!("soundboard.play.{id}"), row, col);
-        cell.leaf.caption = (*phrase).to_string();
-        grid.cells.push(cell);
+    grid.columns = topic.grid_cols.max(1);
+    if live.edit_mode {
+        grid.style.border = "accent".to_string();
+        grid.style.thickness = Some(PageBox { values: vec![3.0] });
+    } else {
+        grid.style.border.clear();
+        grid.style.thickness = Some(PageBox { values: vec![0.0] });
     }
+    let placing = live.edit_mode;
+    let mut rows = topic.grid_rows.max(1);
+    if placing && rows < crate::soundboard::MAX_ROWS {
+        rows += 1;
+    }
+    let layers = grid.layers.clone();
+    for row in 0..rows {
+        for col in 0..topic.grid_cols.max(1) {
+            if let Some(button) = Soundboard::button_at(topic, row, col) {
+                grid.sub_grids
+                    .push(soundboard_slot(button, row, col, live, &layers));
+                continue;
+            }
+            let mut cell = PageCell::default();
+            cell.leaf.id = format!("sb_{row}_{col}");
+            cell.row = row;
+            cell.col = col;
+            cell.leaf.style.background = "bgMain".to_string();
+            if placing {
+                cell.leaf.label = "+".to_string();
+                cell.leaf
+                    .actions
+                    .push(command_action(&format!("soundboard.assign.sb_{row}_{col}")));
+            } else {
+                cell.leaf.role = "label".to_string();
+            }
+            grid.cells.push(cell);
+        }
+    }
+    grid.row_tracks.clear();
+    for _ in 0..rows {
+        grid.row_tracks
+            .push(PageTrackSize::from_dim(crate::page::PageDim::pixels(80.0)));
+    }
+    grid.row_tracks.push(PageTrackSize::star(1.0));
+    grid.rows = rows + 1;
+}
+
+fn soundboard_slot(
+    button: &SoundboardButton,
+    row: i32,
+    col: i32,
+    live: &ComposeLive<'_>,
+    layers: &[i32],
+) -> PageGrid {
+    let plan = plan_button(button);
+    let chip = plan.insert;
+    let mut slot = PageGrid {
+        id: format!("sb_slot_{row}_{col}"),
+        nested: true,
+        row,
+        col,
+        rows: 1,
+        columns: if chip { 2 } else { 1 },
+        layers: layers.to_vec(),
+        ..PageGrid::default()
+    };
+    if chip {
+        slot.column_tracks = vec![
+            PageTrackSize::star(1.0),
+            PageTrackSize::from_dim(crate::page::PageDim::pixels(96.0)),
+        ];
+    }
+    let mut cell = PageCell::default();
+    cell.leaf.id = format!("sb_{row}_{col}");
+    cell.leaf.label = button.label.clone();
+    cell.leaf.icon = button.icon.clone();
+    cell.row = 0;
+    cell.col = 0;
+    let selected = live.edit_mode && button.id == live.edit_id;
+    if selected {
+        cell.leaf.style.background = "accent".to_string();
+        cell.leaf.active_state = "compose.editMode".to_string();
+    } else {
+        paint_face(&mut cell, &button.color, &button.border_color, false);
+    }
+    let command = if live.edit_mode {
+        format!("soundboard.edit.{}", button.id)
+    } else {
+        format!("soundboard.play.{}", button.id)
+    };
+    cell.leaf.actions.push(command_action(&command));
+    slot.cells.push(cell);
+    if chip {
+        let mut plus = PageCell::default();
+        plus.leaf.id = format!("sb_ins_{row}_{col}");
+        plus.row = 0;
+        plus.col = 1;
+        plus.leaf.label = "+".to_string();
+        plus.leaf.style = PageChrome {
+            background: "#00000000".to_string(),
+            border: if button.border_color.is_empty() {
+                button.color.clone()
+            } else {
+                button.border_color.clone()
+            },
+            thickness: Some(PageBox { values: vec![3.0] }),
+            radius: Some(PageBox {
+                values: vec![0.0, 10.0, 10.0, 0.0],
+            }),
+            ..PageChrome::default()
+        };
+        plus.leaf
+            .actions
+            .push(command_action(&format!("soundboard.insert.{}", button.id)));
+        slot.cells.push(plus);
+    }
+    slot
 }
 
 fn fill_history(grid: &mut PageGrid, history: &[String]) {
@@ -174,11 +349,17 @@ fn fill_history(grid: &mut PageGrid, history: &[String]) {
     }
 }
 
-fn fill_board_actions(grid: &mut PageGrid) {
+fn fill_board_actions(grid: &mut PageGrid, editing: bool) {
     grid.cells.clear();
     grid.sub_grids.clear();
     grid.columns = 7;
     grid.rows = 4;
+    grid.row_tracks.clear();
+    grid.row_tracks.push(PageTrackSize::star(1.0));
+    for _ in 0..3 {
+        grid.row_tracks
+            .push(PageTrackSize::from_dim(crate::page::PageDim::pixels(80.0)));
+    }
     let faces = [
         ("act_undo", "Undo", "undo", "compose.undo", 1, 0),
         ("act_redo", "Redo", "redo", "compose.redo", 1, 1),
@@ -241,7 +422,16 @@ fn fill_board_actions(grid: &mut PageGrid) {
         ("act_vol_up", "", "ArrowRight", "volume.inc", 3, 6),
     ];
     for (id, label, icon, command, row, col) in faces {
-        grid.cells.push(button(id, label, icon, command, row, col));
+        let mut cell = button(id, label, icon, command, row, col);
+        if id == "act_edit" {
+            cell.leaf.active_state = "compose.editMode".to_string();
+            if editing {
+                cell.leaf.label = "Done".to_string();
+                cell.leaf.icon = "check".to_string();
+                cell.leaf.style.background = "accent".to_string();
+            }
+        }
+        grid.cells.push(cell);
     }
 }
 
@@ -253,36 +443,60 @@ fn fill_predict(doc: &mut PageDocument, predictions: &[String]) {
     grid.column_tracks.clear();
     grid.rows = 1;
     grid.columns = 0;
-    push_predict_button(grid, "pred_undo", "undo", "", "compose.undo");
-    push_predict_button(grid, "pred_redo", "redo", "", "compose.redo");
+    push_predict_icon(grid, "pred_undo", "undo", "compose.undo");
+    push_predict_icon(grid, "pred_redo", "redo", "compose.redo");
     grid.column_tracks.push(PageTrackSize::star(1.0));
     grid.columns += 1;
-    for (index, word) in predictions.iter().take(5).enumerate() {
-        push_predict_button(
-            grid,
-            &format!("pred_{index}"),
-            "",
-            word,
-            &format!("compose.acceptPrediction.{index}"),
-        );
-    }
     if !predictions.is_empty() {
+        for (index, word) in predictions.iter().take(5).enumerate() {
+            push_predict_word(
+                grid,
+                &format!("pred_{index}"),
+                word,
+                &format!("compose.acceptPrediction.{index}"),
+            );
+        }
         grid.column_tracks.push(PageTrackSize::star(1.0));
         grid.columns += 1;
     }
+    push_predict_icon(grid, "pred_home", "alignLeft", "home");
+    push_predict_icon(grid, "pred_left", "arrowWest", "arrowLeft");
+    push_predict_icon(grid, "pred_right", "arrowEast", "arrowRight");
+    push_predict_icon(grid, "pred_end", "alignRight", "end");
+    grid.columns = grid.column_tracks.len() as i32;
 }
 
-fn push_predict_button(grid: &mut PageGrid, id: &str, icon: &str, label: &str, command: &str) {
+fn push_predict_icon(grid: &mut PageGrid, id: &str, icon: &str, command: &str) {
     let col = grid.columns;
     grid.columns += 1;
-    grid.cells.push(button(id, label, icon, command, 0, col));
-    let width = if label.is_empty() {
-        72.0
-    } else {
-        ((label.chars().count() as f64) * 12.0 + 32.0).clamp(72.0, 280.0)
-    };
+    grid.cells.push(button(id, "", icon, command, 0, col));
+    grid.column_tracks
+        .push(PageTrackSize::from_dim(crate::page::PageDim::pixels(72.0)));
+}
+
+fn push_predict_word(grid: &mut PageGrid, id: &str, label: &str, command: &str) {
+    let col = grid.columns;
+    grid.columns += 1;
+    grid.cells.push(button(id, label, "", command, 0, col));
+    let width = ((label.chars().count() as f64) * 12.0 + 32.0).clamp(72.0, 280.0);
     grid.column_tracks
         .push(PageTrackSize::from_dim(crate::page::PageDim::pixels(width)));
+}
+
+fn paint_face(cell: &mut PageCell, color: &str, border: &str, on: bool) {
+    if on {
+        cell.leaf.style.background = "accent".to_string();
+        return;
+    }
+    if !color.is_empty() {
+        cell.leaf.style.background = color.to_string();
+    }
+    if !border.is_empty() {
+        cell.leaf.style.border = border.to_string();
+        cell.leaf.style.foreground = border.to_string();
+        cell.leaf.style.thickness = Some(PageBox { values: vec![2.0] });
+    }
+    cell.leaf.style.radius = Some(PageBox { values: vec![12.0] });
 }
 
 fn button(id: &str, label: &str, icon: &str, command: &str, row: i32, col: i32) -> PageCell {
@@ -290,7 +504,9 @@ fn button(id: &str, label: &str, icon: &str, command: &str, row: i32, col: i32) 
     cell.leaf.id = id.to_string();
     cell.leaf.label = label.to_string();
     cell.leaf.icon = icon.to_string();
-    cell.leaf.actions.push(command_action(command));
+    if !command.is_empty() {
+        cell.leaf.actions.push(command_action(command));
+    }
     cell.row = row;
     cell.col = col;
     cell
@@ -328,32 +544,24 @@ fn find_cell_mut<'a>(grids: &'a mut [PageGrid], id: &str) -> Option<&'a mut Page
     None
 }
 
-/// Phrase a starter soundboard cell speaks.
-#[must_use]
-pub fn starter_phrase(topic_id: &str, cell_id: &str) -> Option<&'static str> {
-    let topic = STARTER_TOPICS
-        .iter()
-        .find(|topic| topic.id == topic_id)
-        .unwrap_or(&STARTER_TOPICS[0]);
-    let rest = cell_id.strip_prefix("sb_")?;
-    let mut parts = rest.split('_');
-    let row: usize = parts.next()?.parse().ok()?;
-    let col: usize = parts.next()?.parse().ok()?;
-    topic.phrases.get(row * 4 + col).copied()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::page::load_page_file;
+    use crate::soundboard::{starter_phrase, starter_topics};
     use std::path::PathBuf;
 
-    #[test]
-    fn stamp_fills_rail_predictions_and_caret() {
+    fn compose_doc() -> PageDocument {
         let path =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/layouts/compose.xml");
-        let mut doc = load_page_file(&path).expect("compose");
+        load_page_file(&path).expect("compose")
+    }
+
+    #[test]
+    fn stamp_fills_topics_rail_predictions_and_caret_keys() {
+        let mut doc = compose_doc();
         let predictions = vec!["hello".to_string(), "help".to_string()];
+        let topics = starter_topics();
         stamp_compose(
             &mut doc,
             &ComposeLive {
@@ -361,41 +569,90 @@ mod tests {
                 caret_utf16: 1,
                 predictions: &predictions,
                 topic_id: "starter-needs",
-                board_actions: false,
-                history_open: false,
-                history: &[],
+                topics: &topics,
+                ..ComposeLive::default()
             },
         );
         let phrase = doc.find_cell("phrase").unwrap();
         assert_eq!(phrase.leaf.label, "Hi");
-        assert_eq!(phrase.leaf.caption, "caret:1");
         assert!(phrase.leaf.role.is_empty());
-        assert_eq!(doc.find_cell("fav_0").unwrap().leaf.label, "History");
+        assert_eq!(doc.find_cell("topic_0").unwrap().leaf.label, "Everyday");
+        assert_eq!(
+            doc.find_cell("topic_1").unwrap().leaf.actions[0].command,
+            "soundboard.topic.starter-needs"
+        );
+        assert_eq!(doc.find_cell("topic_1").unwrap().leaf.icon, "ideas");
         assert_eq!(doc.find_cell("pred_0").unwrap().leaf.label, "hello");
         assert_eq!(
-            doc.find_cell("pred_0").unwrap().leaf.actions[0].command,
-            "compose.acceptPrediction.0"
+            doc.find_cell("pred_home").unwrap().leaf.actions[0].command,
+            "home"
+        );
+        assert_eq!(
+            doc.find_cell("pred_left").unwrap().leaf.actions[0].command,
+            "arrowLeft"
+        );
+        assert_eq!(
+            doc.find_cell("pred_end").unwrap().leaf.actions[0].command,
+            "end"
         );
         assert_eq!(doc.find_cell("sb_0_0").unwrap().leaf.label, "Water");
-        assert_eq!(starter_phrase("starter-needs", "sb_0_0"), Some("Water"));
+        assert_eq!(
+            doc.find_cell("sb_ins_0_0").unwrap().leaf.actions[0].command,
+            "soundboard.insert.n1"
+        );
+        assert_eq!(
+            starter_phrase("starter-needs", "sb_0_0").as_deref(),
+            Some("Water")
+        );
+        assert_eq!(
+            doc.find_cell("edit").unwrap().leaf.actions[0].command,
+            "compose.editPins"
+        );
+        assert_eq!(doc.find_cell("edit_sym").unwrap().leaf.label, "Edit");
+        let mut fallback = compose_doc();
+        stamp_compose(
+            &mut fallback,
+            &ComposeLive {
+                sapi_fallback: true,
+                topics: &topics,
+                ..ComposeLive::default()
+            },
+        );
+        assert_eq!(
+            fallback.find_cell("phrase").unwrap().leaf.caption,
+            "Using SAPI (network)"
+        );
+    }
 
-        let history = vec!["Hello there".to_string()];
+    #[test]
+    fn edit_mode_stamps_done_insert_row_and_topic_plus() {
+        let mut doc = compose_doc();
+        let topics = starter_topics();
         stamp_compose(
             &mut doc,
             &ComposeLive {
-                phrase: "Hi",
-                caret_utf16: 1,
-                predictions: &predictions,
-                topic_id: "starter-needs",
-                board_actions: false,
-                history_open: true,
-                history: &history,
+                topics: &topics,
+                topic_id: "starter-everyday",
+                edit_mode: true,
+                speaking: true,
+                ..ComposeLive::default()
             },
         );
-        assert_eq!(doc.find_cell("hist_0").unwrap().leaf.label, "Hello there");
+        assert_eq!(doc.find_cell("edit").unwrap().leaf.label, "Done");
+        assert_eq!(doc.find_cell("edit_sym").unwrap().leaf.icon, "check");
         assert_eq!(
-            doc.find_cell("hist_0").unwrap().leaf.actions[0].command,
-            "history.speak.0"
+            doc.find_cell("topic_3").unwrap().leaf.actions[0].command,
+            "soundboard.newTopic"
+        );
+        assert_eq!(
+            doc.find_cell("sb_0_0").unwrap().leaf.actions[0].command,
+            "soundboard.edit.e1"
+        );
+        assert_eq!(doc.find_cell("sb_3_0").unwrap().leaf.label, "+");
+        assert_eq!(doc.find_cell("speak").unwrap().leaf.icon, "Sleep");
+        assert_eq!(
+            doc.find_cell("phrase").unwrap().leaf.caption,
+            "Dwell a phrase to edit, or an empty cell to add"
         );
     }
 }
