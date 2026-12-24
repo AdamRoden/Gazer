@@ -7,10 +7,10 @@ use gazer_core::settings_catalog::{catalog_entry_visible, SETTINGS_CATALOG};
 use gazer_core::{
     apply_array_command, apply_board_command, apply_desktop_settings, array_page, harper_keys_page,
     hex_page, lookto_map_page, lookto_pie_page, numpad_page, parse_hex_draft, set_color,
-    set_numeric, setting_label, setting_prop, slider_ratio, speech_key_page, swatch_color,
-    write_settings_file, BoardSideEffect, DesktopSettings, PlaybackDevice, SettingsLive,
-    LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS, LIVE_HEX, LIVE_LOOKTO_MAP, LIVE_LOOKTO_PIE,
-    LIVE_NUMPAD, LIVE_SPEECH_KEY,
+    set_numeric, setting_label, setting_prop, slider_ratio, speech_key_page, speech_link_page,
+    swatch_color, write_settings_file, BoardSideEffect, DesktopSettings, PlaybackDevice,
+    SettingsLive, LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS, LIVE_HEX, LIVE_LOOKTO_MAP,
+    LIVE_LOOKTO_PIE, LIVE_NUMPAD, LIVE_SPEECH_KEY, LIVE_SPEECH_LINK,
 };
 use serde_json::{json, Value};
 
@@ -97,6 +97,9 @@ enum LiveEditor {
     SpeechKey {
         buffer: String,
     },
+    SpeechLink {
+        status: String,
+    },
     Harper {
         kind: String,
         draft: String,
@@ -115,6 +118,7 @@ pub const LIVE_EDITOR_IDS: &[&str] = &[
     LIVE_HEX,
     LIVE_ARRAY,
     LIVE_SPEECH_KEY,
+    LIVE_SPEECH_LINK,
     LIVE_HARPER_KEYS,
     LIVE_LOOKTO_MAP,
     LIVE_LOOKTO_PIE,
@@ -151,6 +155,9 @@ pub struct Session {
     defaults_query: String,
     clipboard: String,
     api_key: String,
+    link_open: bool,
+    link_click: bool,
+    pending_close: Option<String>,
     devices: Vec<PlaybackDevice>,
     vigem_caption: String,
 }
@@ -213,8 +220,12 @@ impl Session {
             api_key: crate::tts::load_api_key(),
             devices: crate::audio_out::playback_devices(),
             vigem_caption: crate::vigem::describe_install(),
+            link_open: false,
+            link_click: false,
+            pending_close: None,
         };
         session.compose = crate::compose::ComposeState::load();
+        session.configure_speech();
         session
     }
 
@@ -270,6 +281,9 @@ impl Session {
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
             vigem_caption: crate::vigem::describe_install(),
+            link_open: false,
+            link_click: false,
+            pending_close: None,
         }
     }
 
@@ -892,18 +906,57 @@ impl Session {
         self.pending_page.take()
     }
 
+    pub fn take_pending_close(&mut self) -> Option<String> {
+        self.pending_close.take()
+    }
+
+    /// Arm clipboard polling after Click on the Create-key strip.
+    pub fn note_link_click(&mut self) {
+        if self.link_open {
+            self.link_click = true;
+        }
+    }
+
     pub fn take_splash(&mut self) -> bool {
         let pending = self.pending_splash;
         self.pending_splash = false;
         pending
     }
 
-    pub fn clipboard(&self) -> &str {
-        &self.clipboard
+    pub fn clipboard(&self) -> String {
+        let live = crate::clipboard::text();
+        if live.is_empty() {
+            self.clipboard.clone()
+        } else {
+            live
+        }
     }
 
     pub fn set_clipboard(&mut self, text: &str) {
         self.clipboard = text.to_string();
+        crate::clipboard::set_text(text);
+    }
+
+    pub fn poll_speech_link(&mut self) -> Option<String> {
+        if !self.link_open || !self.link_click {
+            return None;
+        }
+        let clip = crate::clipboard::text();
+        let key = clipboard_api_key(&clip);
+        if !looks_like_api_key(&key) {
+            return None;
+        }
+        if crate::tts::save_api_key(&key).is_err() {
+            return None;
+        }
+        self.api_key = key;
+        self.link_open = false;
+        self.link_click = false;
+        self.editors
+            .retain(|editor| !matches!(editor, LiveEditor::SpeechLink { .. }));
+        self.pending_page = Some("main_settings_speak".to_string());
+        self.editor_dirty = true;
+        Some("Saved key".to_string())
     }
 
     pub fn settings_stamp(&self) -> SettingsStamp {
@@ -952,6 +1005,7 @@ impl Session {
             LiveEditor::Hex { buffer } => hex_page(buffer),
             LiveEditor::Array { key, steps } => array_page(&numpad_title(key), steps),
             LiveEditor::SpeechKey { buffer } => speech_key_page(buffer),
+            LiveEditor::SpeechLink { status } => speech_link_page(status),
             LiveEditor::Harper { kind, draft, shift } => harper_keys_page(
                 if kind == "replace" {
                     "Abbreviation"
@@ -1076,7 +1130,11 @@ impl Session {
         if command.starts_with("settings.array.") {
             return self.array_command(command).map(Some);
         }
-        if command.starts_with("settings.speech.key.") || command == "settings.speech.linkKey" {
+        if command.starts_with("settings.speech.key.")
+            || command == "settings.speech.linkKey"
+            || command == "settings.speech.linkCancel"
+            || command == "settings.speech.linkClick"
+        {
             return self.speech_key_command(command).map(Some);
         }
         if command.starts_with("settings.harper.key.") {
@@ -1133,11 +1191,11 @@ impl Session {
                 self.set_top_buffer(&label);
             }
             "settings.numpad.copy" => {
-                self.clipboard = buffer;
+                self.set_clipboard(&buffer);
                 return Ok("Copied".to_string());
             }
             "settings.numpad.paste" => {
-                let pasted = self.clipboard.clone();
+                let pasted = self.clipboard();
                 self.set_top_buffer(&pasted);
             }
             "settings.numpad.cancel" => {
@@ -1572,11 +1630,11 @@ impl Session {
             }
             "settings.hex.clear" => self.set_top_buffer(""),
             "settings.hex.copy" => {
-                self.clipboard = format!("#{buffer}");
+                self.set_clipboard(&format!("#{buffer}"));
                 return Ok("Copied".to_string());
             }
             "settings.hex.paste" => {
-                let pasted = self.clipboard.trim_start_matches('#').to_string();
+                let pasted = self.clipboard().trim_start_matches('#').to_string();
                 self.set_top_buffer(&pasted);
             }
             "settings.hex.cancel" => {
@@ -1660,7 +1718,7 @@ impl Session {
     fn speech_key_command(&mut self, command: &str) -> Result<String, String> {
         match command {
             "settings.speech.key.paste" => {
-                let pasted = self.clipboard.clone();
+                let pasted = self.clipboard();
                 self.set_top_buffer(pasted.trim());
                 Ok("Pasted".to_string())
             }
@@ -1668,8 +1726,20 @@ impl Session {
                 self.set_top_buffer("");
                 Ok("Cleared".to_string())
             }
-            "settings.speech.linkKey" => {
-                Ok("https://elevenlabs.io/app/settings/api-keys".to_string())
+            "settings.speech.linkKey" => self.start_speech_link(),
+            "settings.speech.linkClick" => {
+                self.note_link_click();
+                let _ = self.poll_speech_link();
+                Ok("Click".to_string())
+            }
+            "settings.speech.linkCancel" => {
+                self.link_open = false;
+                self.link_click = false;
+                self.editors
+                    .retain(|editor| !matches!(editor, LiveEditor::SpeechLink { .. }));
+                self.pending_page = Some("main_settings_speak".to_string());
+                self.editor_dirty = true;
+                Ok("Cancel".to_string())
             }
             "settings.speech.key.cancel" => {
                 self.pop_editor();
@@ -1830,8 +1900,8 @@ impl Session {
                 self.devices = crate::audio_out::playback_devices();
                 Ok("Outputs refreshed".to_string())
             }
-            "settings.import" => self.import_settings(),
-            "settings.export" => self.export_settings(),
+            "settings.import" => self.open_settings_files(false),
+            "settings.export" => self.open_settings_files(true),
             "settings.vigem.refresh" => {
                 self.vigem_caption = crate::vigem::describe_install();
                 Ok(self.vigem_caption.clone())
@@ -1865,9 +1935,18 @@ impl Session {
         }
     }
 
-    fn import_settings(&mut self) -> Result<String, String> {
-        let path = crate::paths::user_root().join("settings-import.json");
-        let raw = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
+    fn open_settings_files(&mut self, export: bool) -> Result<String, String> {
+        self.compose
+            .open_files(export, crate::compose::FileJob::Settings);
+        Ok(if export {
+            "Export settings".to_string()
+        } else {
+            "Import settings".to_string()
+        })
+    }
+
+    pub fn import_settings_from(&mut self, path: &std::path::Path) -> Result<String, String> {
+        let raw = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
         if raw.trim().is_empty() {
             return Err("Import file is empty".to_string());
         }
@@ -1879,19 +1958,59 @@ impl Session {
         {
             return Err("Newer settings schema".to_string());
         }
+        if !incoming.is_object() {
+            return Err("Settings JSON root must be an object".to_string());
+        }
+        self.backup_settings();
         self.doc = incoming;
         self.refresh_from_doc()?;
         Ok("Imported settings".to_string())
     }
 
-    fn export_settings(&mut self) -> Result<String, String> {
-        let path = crate::paths::user_root().join("settings-export.json");
+    pub fn export_settings_to(&mut self, path: &std::path::Path) -> Result<String, String> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
         let raw = serde_json::to_string_pretty(&self.doc).unwrap_or_else(|_| "{}".to_string());
-        std::fs::write(&path, raw).map_err(|err| err.to_string())?;
+        std::fs::write(path, raw).map_err(|err| err.to_string())?;
         Ok("Exported settings".to_string())
+    }
+
+    fn backup_settings(&self) {
+        let Some(path) = settings::settings_file() else {
+            return;
+        };
+        if path.is_file() {
+            let bak = path.with_extension("json.bak");
+            let _ = std::fs::copy(&path, bak);
+        }
+    }
+
+    fn start_speech_link(&mut self) -> Result<String, String> {
+        crate::clipboard::clear();
+        self.clipboard.clear();
+        self.editors
+            .retain(|editor| !matches!(editor, LiveEditor::SpeechKey { .. }));
+        if !cfg!(test) {
+            let _ = open_url("https://elevenlabs.io/app/api/api-keys?quickstart=true");
+        }
+        self.editors.push(LiveEditor::SpeechLink {
+            status: "Dwell Click, then Authorize in the browser".to_string(),
+        });
+        self.link_open = true;
+        self.link_click = false;
+        self.pending_close = Some("main_settings_host".to_string());
+        self.editor_dirty = true;
+        Ok("Create key".to_string())
+    }
+
+    fn configure_speech(&self) {
+        let mut config = crate::settings::speech_from_json(&self.raw, self.api_key.clone());
+        if config.output_device_id.is_empty() {
+            config.output_device_id = self.desktop.speech_output_id.clone();
+        }
+        config.output_device_id = crate::tts::resolve_output_device(&config.output_device_id);
+        crate::tts::configure(config);
     }
 
     pub fn type_editor_text(&mut self, text: &str) {
@@ -1964,6 +2083,7 @@ impl Session {
     fn refresh_from_doc(&mut self) -> Result<(), String> {
         self.raw = serde_json::to_string_pretty(&self.doc).unwrap_or_else(|_| "{}".to_string());
         self.desktop = apply_desktop_settings(&DesktopSettings::default(), &self.raw);
+        self.configure_speech();
         self.write_raw()
     }
 
@@ -2090,6 +2210,29 @@ fn nudge_lookto(doc: &mut Value, dest: &str, field: &str) {
         }
         _ => {}
     }
+}
+
+fn clipboard_api_key(text: &str) -> String {
+    let mut value = text.trim().to_string();
+    if value.len() >= 2 {
+        let bytes = value.as_bytes();
+        let quoted = (bytes[0] == b'"' && bytes[value.len() - 1] == b'"')
+            || (bytes[0] == b'\'' && bytes[value.len() - 1] == b'\'');
+        if quoted {
+            value = value[1..value.len() - 1].trim().to_string();
+        }
+    }
+    value.chars().filter(|ch| !ch.is_whitespace()).collect()
+}
+
+fn looks_like_api_key(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("sk_") else {
+        return false;
+    };
+    rest.len() >= 20
+        && rest
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
 fn open_url(url: &str) -> Result<(), String> {
@@ -2410,6 +2553,9 @@ mod tests {
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
             vigem_caption: crate::vigem::describe_install(),
+            link_open: false,
+            link_click: false,
+            pending_close: None,
         };
         let desktop = gazer_core::DesktopSettings {
             scan_grace_ms: 180,
@@ -2473,6 +2619,9 @@ mod tests {
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
             vigem_caption: crate::vigem::describe_install(),
+            link_open: false,
+            link_click: false,
+            pending_close: None,
         };
         assert!(!session.prop("expanded"));
         assert!(!session.prop("dwellSuspend"));
@@ -2608,5 +2757,64 @@ mod tests {
         assert_eq!(color.id, LIVE_COLOR);
         assert_eq!(color.grids[0].anchor, gazer_core::page::PageAnchor::Center);
         assert_eq!(color.grids[0].style.background, "bgMain");
+    }
+
+    #[test]
+    fn clipboard_round_trip_keeps_the_copied_text() {
+        let mut session = Session::blank();
+        session.set_clipboard("copied-phrase");
+        assert_eq!(session.clipboard(), "copied-phrase");
+    }
+
+    #[test]
+    fn settings_import_and_export_open_the_file_browser() {
+        let mut session = Session::blank();
+        assert_eq!(
+            session.setting("settings.import").unwrap(),
+            "Import settings"
+        );
+        assert_eq!(
+            session.compose().open_sheet.as_deref(),
+            Some(gazer_core::LIVE_FILES)
+        );
+        assert!(!session.compose().files_export);
+        assert_eq!(
+            session.compose().files_job,
+            crate::compose::FileJob::Settings
+        );
+        session.compose_mut().close_sheet();
+        assert_eq!(
+            session.setting("settings.export").unwrap(),
+            "Export settings"
+        );
+        assert!(session.compose().files_export);
+        assert_eq!(session.compose().files_name, "gazer-settings.json");
+    }
+
+    #[test]
+    fn speech_link_key_opens_the_click_cancel_flow() {
+        let mut session = Session::blank();
+        session.set_clipboard("old");
+        session.setting("settings.speech.editKey").unwrap();
+        assert_eq!(
+            session.setting("settings.speech.linkKey").unwrap(),
+            "Create key"
+        );
+        assert!(session.editor_page().is_some());
+        assert!(session.clipboard().is_empty());
+        let page = session.editor_page().unwrap();
+        assert_eq!(page.id, LIVE_SPEECH_LINK);
+        assert!(page.grids[0]
+            .cells
+            .iter()
+            .any(|cell| cell.leaf.label == "Click"));
+        session.set_clipboard("sk_0123456789abcdef0123");
+        assert!(session.poll_speech_link().is_none());
+        session.note_link_click();
+        assert_eq!(session.poll_speech_link().as_deref(), Some("Saved key"));
+        session.setting("settings.speech.editKey").unwrap();
+        session.setting("settings.speech.linkKey").unwrap();
+        session.setting("settings.speech.linkCancel").unwrap();
+        assert!(session.editor_page().is_none());
     }
 }

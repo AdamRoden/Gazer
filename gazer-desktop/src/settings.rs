@@ -231,6 +231,9 @@ pub(crate) fn speech_from_json(document: &str, api_key: String) -> SpeechConfig 
     if let Some(Value::String(style)) = object.get("speechStyle") {
         config.style = style.clone();
     }
+    if let Some(Value::String(device)) = object.get("speechOutputId") {
+        config.output_device_id = device.clone();
+    }
     config.model = tts::normalize_model_id(&config.model).to_string();
     if !config.speed.is_finite() || config.speed == 0.0 {
         config.speed = 0.25;
@@ -666,6 +669,8 @@ mod tests {
         assert!((speech.volume - 5.0).abs() < 1e-9);
         assert_eq!(speech.style, "Happy");
         assert_eq!(speech.api_key, "secret");
+        let with_device = speech_from_json(r#"{"speechOutputId":"dev-out"}"#, String::new());
+        assert_eq!(with_device.output_device_id, "dev-out");
     }
 
     #[test]

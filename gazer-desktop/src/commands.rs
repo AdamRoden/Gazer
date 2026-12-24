@@ -31,6 +31,7 @@ pub enum CommandOut {
     OpenSettings,
     OpenPage(String),
     SpeakOrStop,
+    StopSpeech,
     ClearPhrase,
     SelectAll,
     Deselect,
@@ -121,6 +122,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         "openSettings" => CommandOut::OpenSettings,
         "rescue.reset" => CommandOut::Rescue,
         "compose.speak" | "speech.preview" => CommandOut::SpeakOrStop,
+        "compose.stop" => CommandOut::StopSpeech,
         "compose.clear" => CommandOut::ClearPhrase,
         "compose.backspace" => CommandOut::Backspace,
         "compose.deleteWord" => CommandOut::DeleteWord,
@@ -271,19 +273,16 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         "compose.cut" => CommandOut::Cut,
         "compose.copy" => CommandOut::Copy,
         "compose.paste" => CommandOut::Paste,
-        "compose.importFile" => {
-            session.compose_mut().files_export = false;
-            session.compose_mut().files_page = 0;
-            session.compose_mut().files_dir = crate::paths::user_root();
-            session.compose_mut().mark_sheet(gazer_core::LIVE_FILES);
+        "compose.importFile" | "compose.openFiles" | "compose.importChoose" => {
+            session
+                .compose_mut()
+                .open_files(false, crate::compose::FileJob::Speak);
             CommandOut::Note("Import".to_string())
         }
-        "compose.exportFile" => {
-            session.compose_mut().files_export = true;
-            session.compose_mut().files_page = 0;
-            session.compose_mut().files_name = "aac-workspace.json".to_string();
-            session.compose_mut().files_dir = crate::paths::user_root();
-            session.compose_mut().mark_sheet(gazer_core::LIVE_FILES);
+        "compose.exportFile" | "compose.exportBoard" => {
+            session
+                .compose_mut()
+                .open_files(true, crate::compose::FileJob::Speak);
             CommandOut::Note("Export".to_string())
         }
         other if other.starts_with("history.speak.") || other.starts_with("history.play.") => {
@@ -482,10 +481,15 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
             session.compose_mut().tag_page = session.compose().tag_page.saturating_sub(1);
         }
         "compose.tags.next" => session.compose_mut().tag_page += 1,
-        "compose.files.prev" => {
-            session.compose_mut().files_page = session.compose().files_page.saturating_sub(1);
+        "compose.files.prev" | "compose.browserPrev" => {
+            if name == "compose.browserPrev" {
+                session.compose_mut().browser_prev();
+            } else {
+                session.compose_mut().files_page = session.compose().files_page.saturating_sub(1);
+            }
         }
         "compose.files.next" => session.compose_mut().files_page += 1,
+        "compose.browserForward" => session.compose_mut().browser_forward(),
         "compose.clearSearch" => {
             session.compose_mut().voice_query.clear();
             session.compose_mut().style_query.clear();
@@ -521,13 +525,30 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
         "compose.editShowColors" | "compose.editShowBorder" => {
             session.compose_mut().draft.color = "#8AB4F8".to_string();
         }
-        "compose.fileUp" => {
-            if let Some(parent) = session.compose().files_dir.parent() {
-                session.compose_mut().files_dir = parent.to_path_buf();
-            }
+        "compose.fileUp" | "compose.browserUp" => session.compose_mut().browser_up(),
+        "compose.browserBack" => {
+            session.compose_mut().close_sheet();
+            session.compose_mut().files_confirm = crate::compose::FileConfirm::None;
+            session.compose_mut().files_job = crate::compose::FileJob::Speak;
+            return CommandOut::Note("Close".to_string());
         }
         "compose.importConfirm" => return import_boards(session, false),
         "compose.exportConfirm" => return export_boards(session),
+        "compose.importMerge" => {
+            return arm_or_note(session, crate::compose::FileConfirm::Merge);
+        }
+        "compose.importReplace" => {
+            return arm_or_note(session, crate::compose::FileConfirm::Import);
+        }
+        "compose.browserSave" => {
+            return arm_or_note(session, crate::compose::FileConfirm::Export);
+        }
+        "compose.fileYes" => return confirm_file_yes(session),
+        "compose.fileNo" => {
+            session.compose_mut().files_confirm = crate::compose::FileConfirm::None;
+            session.compose_mut().sheet_dirty = true;
+            return CommandOut::Note("No".to_string());
+        }
         other if other.starts_with("compose.selectVoice.") => {
             let id = other.trim_start_matches("compose.selectVoice.");
             let key = if session
@@ -613,8 +634,9 @@ fn compose_sheet_command(session: &mut Session, name: &str) -> CommandOut {
         }
         other if other.starts_with("compose.fileOpen.") => {
             let path = other.trim_start_matches("compose.fileOpen.");
-            session.compose_mut().files_dir = std::path::PathBuf::from(path);
-            session.compose_mut().files_page = 0;
+            session
+                .compose_mut()
+                .navigate_files(std::path::PathBuf::from(path));
         }
         other if other.starts_with("compose.filePick.") => {
             let path = other.trim_start_matches("compose.filePick.");
@@ -642,8 +664,71 @@ fn toggle_name(list: &mut Vec<String>, name: &str) {
     }
 }
 
+fn arm_or_note(session: &mut Session, kind: crate::compose::FileConfirm) -> CommandOut {
+    match session.compose_mut().arm_confirm(kind) {
+        Ok(()) => CommandOut::Note(session.compose().files_name.clone()),
+        Err(error) => CommandOut::Note(error),
+    }
+}
+
+fn confirm_file_yes(session: &mut Session) -> CommandOut {
+    let kind = session.compose().files_confirm;
+    session.compose_mut().files_confirm = crate::compose::FileConfirm::None;
+    match kind {
+        crate::compose::FileConfirm::None => CommandOut::Note("Yes".to_string()),
+        crate::compose::FileConfirm::Export => {
+            if session.compose().files_job == crate::compose::FileJob::Settings {
+                export_settings_file(session)
+            } else {
+                export_boards(session)
+            }
+        }
+        crate::compose::FileConfirm::Import => {
+            if session.compose().files_job == crate::compose::FileJob::Settings {
+                import_settings_file(session)
+            } else {
+                import_boards(session, true)
+            }
+        }
+        crate::compose::FileConfirm::Merge => import_boards(session, false),
+    }
+}
+
+fn import_settings_file(session: &mut Session) -> CommandOut {
+    let Some(path) = session.compose().selected_json() else {
+        return CommandOut::Note("Dwell a JSON file first".to_string());
+    };
+    match session.import_settings_from(&path) {
+        Ok(note) => {
+            session.compose_mut().close_sheet();
+            CommandOut::Note(note)
+        }
+        Err(error) => CommandOut::Note(error),
+    }
+}
+
+fn export_settings_file(session: &mut Session) -> CommandOut {
+    let name = if session.compose().files_name.trim().is_empty() {
+        "gazer-settings.json".to_string()
+    } else {
+        session.compose().files_name.clone()
+    };
+    let path = session.compose().files_dir.join(name);
+    match session.export_settings_to(&path) {
+        Ok(note) => {
+            session.compose_mut().close_sheet();
+            CommandOut::Note(note)
+        }
+        Err(error) => CommandOut::Note(error),
+    }
+}
+
 fn import_boards(session: &mut Session, replace: bool) -> CommandOut {
-    let path = session.compose().pending_import.clone();
+    let path = session
+        .compose()
+        .selected_json()
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_else(|| session.compose().pending_import.clone());
     if path.is_empty() {
         return CommandOut::Note("Dwell a JSON file first".to_string());
     }
@@ -1027,6 +1112,10 @@ mod tests {
             CommandOut::SpeakOrStop
         );
         assert_eq!(
+            classify(&mut session, "", 0, "compose.stop"),
+            CommandOut::StopSpeech
+        );
+        assert_eq!(
             classify(&mut session, "", 0, "compose.cut"),
             CommandOut::Cut
         );
@@ -1051,6 +1140,82 @@ mod tests {
             classify(&mut session, "", 0, "compose.open"),
             CommandOut::OpenPage("compose".to_string())
         );
+    }
+
+    #[test]
+    fn compose_file_browser_commands_open_navigate_and_confirm() {
+        let mut session = Session::blank();
+        let root = std::env::temp_dir().join(format!("gazer-cmd-files-{}", std::process::id()));
+        let child = root.join("nested");
+        std::fs::create_dir_all(&child).unwrap();
+        let json = root.join("boards.json");
+        std::fs::write(&json, session.compose().board.to_json()).unwrap();
+        session.compose_mut().files_dir = root.clone();
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.openFiles"),
+            CommandOut::Note("Import".to_string())
+        );
+        assert_eq!(
+            session.compose().open_sheet.as_deref(),
+            Some(gazer_core::LIVE_FILES)
+        );
+        session.compose_mut().navigate_files(child.clone());
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.browserPrev"),
+            CommandOut::Note("compose.browserPrev".to_string())
+        );
+        assert_eq!(session.compose().files_dir, root);
+        session.compose_mut().navigate_files(child.clone());
+        let _ = classify(&mut session, "", 0, "compose.browserUp");
+        assert_eq!(session.compose().files_dir, root);
+        session.compose_mut().pending_import = json.to_string_lossy().into_owned();
+        session.compose_mut().files_name = "boards.json".to_string();
+        assert!(matches!(
+            classify(&mut session, "", 0, "compose.importMerge"),
+            CommandOut::Note(_)
+        ));
+        assert_eq!(
+            session.compose().files_confirm,
+            crate::compose::FileConfirm::Merge
+        );
+        assert_eq!(
+            classify(&mut session, "", 0, "compose.fileNo"),
+            CommandOut::Note("No".to_string())
+        );
+        assert_eq!(
+            session.compose().files_confirm,
+            crate::compose::FileConfirm::None
+        );
+        let _ = classify(&mut session, "", 0, "compose.importReplace");
+        assert_eq!(
+            session.compose().files_confirm,
+            crate::compose::FileConfirm::Import
+        );
+        let yes = classify(&mut session, "", 0, "compose.fileYes");
+        assert!(matches!(yes, CommandOut::Note(_)));
+        session.compose_mut().files_dir = root.clone();
+        let _ = classify(&mut session, "", 0, "compose.exportFile");
+        session.compose_mut().files_name = "out.json".to_string();
+        let _ = classify(&mut session, "", 0, "compose.browserSave");
+        assert_eq!(
+            session.compose().files_confirm,
+            crate::compose::FileConfirm::Export
+        );
+        let saved = classify(&mut session, "", 0, "compose.fileYes");
+        assert!(matches!(saved, CommandOut::Note(_)));
+        assert!(root.join("out.json").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compose_stop_does_not_start_speech() {
+        let mut session = Session::blank();
+        crate::tts::cancel();
+        assert_eq!(
+            classify(&mut session, "Hello", 5, "compose.stop"),
+            CommandOut::StopSpeech
+        );
+        assert!(!crate::tts::busy());
     }
 
     #[test]

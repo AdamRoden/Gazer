@@ -564,16 +564,52 @@ pub fn files_page(
     page: usize,
     note: &str,
 ) -> PageDocument {
-    let mut doc = live_doc(LIVE_FILES, if export { "Export" } else { "Import" });
-    let mut grid = overlay_grid(4);
-    grid.sub_grids.push(title_bar(
-        if export {
-            "Export boards"
+    files_browser_page(export, dir, files, name, page, note, "", false)
+}
+
+/// File browser with Yes/No confirm and a settings import/export face.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn files_browser_page(
+    export: bool,
+    dir: &str,
+    files: &[FileChoice],
+    name: &str,
+    page: usize,
+    note: &str,
+    confirm: &str,
+    settings: bool,
+) -> PageDocument {
+    let mut doc = live_doc(
+        LIVE_FILES,
+        if settings {
+            if export {
+                "Export settings"
+            } else {
+                "Import settings"
+            }
+        } else if export {
+            "Export"
         } else {
-            "Import boards"
+            "Import"
         },
-        if note.is_empty() { dir } else { note },
-    ));
+    );
+    let mut grid = overlay_grid(4);
+    let title = if !confirm.is_empty() {
+        confirm
+    } else if settings {
+        if export {
+            "Export settings"
+        } else {
+            "Import settings"
+        }
+    } else if export {
+        "Export boards"
+    } else {
+        "Import boards"
+    };
+    grid.sub_grids
+        .push(title_bar(title, if note.is_empty() { dir } else { note }));
     let start = page.min(files.len().saturating_sub(1));
     let mut list = nested("files", 1, 0, 6, 1, 6);
     if files.is_empty() {
@@ -600,35 +636,70 @@ pub fn files_page(
         2,
     ));
     let mut footer = nested("file_footer", 3, 0, 1, 4, 8);
-    footer
-        .cells
-        .push(command_cell("file_up", "Up", "compose.fileUp", 0, 0));
-    footer.cells.push(command_cell(
-        "file_prev",
-        "Prev",
-        "compose.files.prev",
-        1,
-        0,
-    ));
-    footer.cells.push(command_cell(
-        "file_next",
-        "Next",
-        "compose.files.next",
-        2,
-        0,
-    ));
-    footer.cells.push(command_cell(
-        "file_go",
-        if export { "Save" } else { "Open" },
+    if confirm.is_empty() {
+        footer.cells.push(command_cell(
+            "file_prev",
+            "Back",
+            "compose.browserPrev",
+            0,
+            0,
+        ));
+        footer
+            .cells
+            .push(command_cell("file_up", "Up", "compose.browserUp", 1, 0));
+        footer.cells.push(command_cell(
+            "file_next",
+            "Next",
+            "compose.files.next",
+            2,
+            0,
+        ));
         if export {
-            "compose.exportConfirm"
+            footer
+                .cells
+                .push(command_cell("file_go", "Save", "compose.browserSave", 3, 0));
+        } else if settings {
+            footer.cells.push(command_cell(
+                "file_go",
+                "Import",
+                "compose.importReplace",
+                3,
+                0,
+            ));
         } else {
-            "compose.importConfirm"
-        },
-        3,
-        0,
-    ));
+            footer.cells.push(command_cell(
+                "file_merge",
+                "Merge",
+                "compose.importMerge",
+                3,
+                0,
+            ));
+        }
+    } else {
+        footer
+            .cells
+            .push(command_cell("file_yes", "Yes", "compose.fileYes", 0, 0));
+        footer
+            .cells
+            .push(command_cell("file_no", "No", "compose.fileNo", 1, 0));
+        footer.cells.push(command_cell(
+            "file_cancel",
+            "Cancel",
+            "compose.browserBack",
+            3,
+            0,
+        ));
+    }
     grid.sub_grids.push(footer);
+    if !export && !settings && confirm.is_empty() {
+        grid.cells.push(command_cell(
+            "file_replace",
+            "Import",
+            "compose.importReplace",
+            0,
+            3,
+        ));
+    }
     doc.grids.push(grid);
     doc
 }
@@ -1027,6 +1098,45 @@ mod tests {
         );
         assert_eq!(files.id, LIVE_FILES);
         assert!(files.find_cell("file_0").is_some());
+        assert_eq!(
+            files.find_cell("file_prev").unwrap().leaf.actions[0].command,
+            "compose.browserPrev"
+        );
+        assert_eq!(
+            files.find_cell("file_up").unwrap().leaf.actions[0].command,
+            "compose.browserUp"
+        );
+        assert_eq!(
+            files.find_cell("file_merge").unwrap().leaf.actions[0].command,
+            "compose.importMerge"
+        );
+        assert_eq!(
+            files.find_cell("file_replace").unwrap().leaf.actions[0].command,
+            "compose.importReplace"
+        );
+        let export = files_browser_page(true, "/tmp", &[], "aac-workspace.json", 0, "", "", false);
+        assert_eq!(
+            export.find_cell("file_go").unwrap().leaf.actions[0].command,
+            "compose.browserSave"
+        );
+        let confirm = files_browser_page(
+            true,
+            "/tmp",
+            &[],
+            "out.json",
+            0,
+            "",
+            "Save out.json?",
+            false,
+        );
+        assert_eq!(
+            confirm.find_cell("file_yes").unwrap().leaf.actions[0].command,
+            "compose.fileYes"
+        );
+        assert_eq!(
+            confirm.find_cell("file_no").unwrap().leaf.actions[0].command,
+            "compose.fileNo"
+        );
         assert_eq!(decode_name(&encode_name("sing loud")), "sing loud");
     }
 }

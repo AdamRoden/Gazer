@@ -6,9 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use gazer_core::page::PageDocument;
 use gazer_core::{
-    decode_name, files_page, history_page, item_edit_page, styles_page, tags_page, voices_page,
-    FileChoice, HistoryChoice, ItemEditDraft, Soundboard, SoundboardButton, VoiceChoice,
-    BUILTIN_STYLES, DEFAULT_STYLE_FAVORITES, DEFAULT_TAGS, LIVE_FILES, LIVE_HISTORY,
+    decode_name, files_browser_page, history_page, item_edit_page, styles_page, tags_page,
+    voices_page, FileChoice, HistoryChoice, ItemEditDraft, Soundboard, SoundboardButton,
+    VoiceChoice, BUILTIN_STYLES, DEFAULT_STYLE_FAVORITES, DEFAULT_TAGS, LIVE_FILES, LIVE_HISTORY,
     LIVE_ITEM_EDIT, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES,
 };
 
@@ -28,6 +28,22 @@ pub enum NameCapture {
     Topic,
     Style,
     Tag,
+}
+
+/// File-browser job: Speak boards or Settings import/export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileJob {
+    Speak,
+    Settings,
+}
+
+/// Yes/No confirm on the file browser. Yes is the only step that reads or writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileConfirm {
+    None,
+    Merge,
+    Import,
+    Export,
 }
 
 #[derive(Debug, Clone)]
@@ -61,6 +77,10 @@ pub struct ComposeState {
     pub files_page: usize,
     pub files_name: String,
     pub pending_import: String,
+    pub files_back: Vec<PathBuf>,
+    pub files_forward: Vec<PathBuf>,
+    pub files_job: FileJob,
+    pub files_confirm: FileConfirm,
     pub sheet_dirty: bool,
     pub open_sheet: Option<String>,
 }
@@ -109,6 +129,10 @@ impl Default for ComposeState {
             files_page: 0,
             files_name: String::new(),
             pending_import: String::new(),
+            files_back: Vec::new(),
+            files_forward: Vec::new(),
+            files_job: FileJob::Speak,
+            files_confirm: FileConfirm::None,
             sheet_dirty: false,
             open_sheet: None,
         }
@@ -367,13 +391,15 @@ impl ComposeState {
                 self.history_clear_arm,
             )],
             LIVE_ITEM_EDIT => vec![item_edit_page(&self.draft)],
-            LIVE_FILES => vec![files_page(
+            LIVE_FILES => vec![files_browser_page(
                 self.files_export,
                 &self.files_dir.to_string_lossy(),
                 &list_files(&self.files_dir, self.files_export),
                 &self.files_name,
                 self.files_page,
                 &self.board_note,
+                &self.confirm_question(),
+                self.files_job == FileJob::Settings,
             )],
             _ => Vec::new(),
         }
@@ -514,6 +540,140 @@ impl ComposeState {
         self.close_sheet();
         self.edit_id.clear();
         Ok(())
+    }
+
+    pub fn open_files(&mut self, export: bool, job: FileJob) {
+        self.files_export = export;
+        self.files_job = job;
+        self.files_page = 0;
+        self.files_confirm = FileConfirm::None;
+        self.pending_import.clear();
+        if self.files_dir.as_os_str().is_empty() {
+            self.files_dir = paths::user_root();
+        }
+        if export {
+            self.files_name = if job == FileJob::Settings {
+                "gazer-settings.json".to_string()
+            } else {
+                "aac-workspace.json".to_string()
+            };
+        }
+        self.mark_sheet(LIVE_FILES);
+    }
+
+    pub fn navigate_files(&mut self, dir: PathBuf) {
+        if dir == self.files_dir {
+            return;
+        }
+        self.files_back.push(self.files_dir.clone());
+        if self.files_back.len() > 40 {
+            self.files_back.remove(0);
+        }
+        self.files_forward.clear();
+        self.files_dir = dir;
+        self.files_page = 0;
+        self.files_confirm = FileConfirm::None;
+        self.sheet_dirty = true;
+    }
+
+    pub fn browser_prev(&mut self) {
+        let Some(prev) = self.files_back.pop() else {
+            return;
+        };
+        self.files_forward.push(self.files_dir.clone());
+        self.files_dir = prev;
+        self.files_page = 0;
+        self.files_confirm = FileConfirm::None;
+        self.sheet_dirty = true;
+    }
+
+    pub fn browser_forward(&mut self) {
+        let Some(next) = self.files_forward.pop() else {
+            return;
+        };
+        self.files_back.push(self.files_dir.clone());
+        self.files_dir = next;
+        self.files_page = 0;
+        self.files_confirm = FileConfirm::None;
+        self.sheet_dirty = true;
+    }
+
+    pub fn browser_up(&mut self) {
+        if let Some(parent) = self.files_dir.parent() {
+            self.navigate_files(parent.to_path_buf());
+        }
+    }
+
+    pub fn arm_confirm(&mut self, kind: FileConfirm) -> Result<(), String> {
+        match kind {
+            FileConfirm::Export => {
+                if self.files_name.trim().is_empty() {
+                    return Err("Type a file name".to_string());
+                }
+            }
+            FileConfirm::Merge | FileConfirm::Import => {
+                if self.selected_json().is_none() {
+                    return Err("Dwell a JSON file first".to_string());
+                }
+            }
+            FileConfirm::None => {}
+        }
+        self.files_confirm = kind;
+        self.sheet_dirty = true;
+        Ok(())
+    }
+
+    pub fn selected_json(&self) -> Option<PathBuf> {
+        if !self.pending_import.is_empty() {
+            let path = PathBuf::from(&self.pending_import);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let typed = self.files_name.trim();
+        if typed.is_empty() {
+            return None;
+        }
+        let path = self.files_dir.join(typed);
+        if path.is_file() {
+            Some(path)
+        } else {
+            None
+        }
+    }
+
+    fn confirm_question(&self) -> String {
+        match self.files_confirm {
+            FileConfirm::None => String::new(),
+            FileConfirm::Export => {
+                let name = if self.files_name.trim().is_empty() {
+                    "this file"
+                } else {
+                    self.files_name.trim()
+                };
+                format!("Save {name}?")
+            }
+            FileConfirm::Merge => {
+                let name = self
+                    .selected_json()
+                    .and_then(|path| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| "this file".to_string());
+                format!("Merge {name}?")
+            }
+            FileConfirm::Import => {
+                let name = self
+                    .selected_json()
+                    .and_then(|path| {
+                        path.file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| "this file".to_string());
+                format!("Import {name}?")
+            }
+        }
     }
 }
 
@@ -737,5 +897,23 @@ mod tests {
             .buttons
             .iter()
             .any(|button| button.utterance_text == "Clinic"));
+    }
+
+    #[test]
+    fn file_browser_history_walks_back_and_up() {
+        let mut state = ComposeState::default();
+        let root = std::env::temp_dir().join(format!("gazer-files-{}", std::process::id()));
+        let child = root.join("child");
+        fs::create_dir_all(&child).unwrap();
+        state.files_dir = root.clone();
+        state.open_files(false, FileJob::Speak);
+        state.navigate_files(child.clone());
+        assert_eq!(state.files_dir, child);
+        state.browser_prev();
+        assert_eq!(state.files_dir, root);
+        state.navigate_files(child.clone());
+        state.browser_up();
+        assert_eq!(state.files_dir, root);
+        let _ = fs::remove_dir_all(&root);
     }
 }

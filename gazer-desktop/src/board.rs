@@ -255,7 +255,7 @@ impl BoardView {
                     self.session.type_editor_text(&text);
                 }
                 egui::Event::Copy => {
-                    ui.ctx().copy_text(self.session.clipboard().to_string());
+                    ui.ctx().copy_text(self.session.clipboard());
                 }
                 egui::Event::Key {
                     key: egui::Key::Backspace,
@@ -277,8 +277,9 @@ impl BoardView {
                 _ => {}
             }
         }
-        if !self.session.clipboard().is_empty() {
-            ui.ctx().copy_text(self.session.clipboard().to_string());
+        let clip = self.session.clipboard();
+        if !clip.is_empty() {
+            ui.ctx().copy_text(clip);
         }
     }
 
@@ -572,6 +573,11 @@ impl BoardView {
                 }
                 false
             }
+            CommandOut::StopSpeech => {
+                crate::tts::cancel();
+                notes.push("Stopped".to_string());
+                false
+            }
             CommandOut::SelectAll => {
                 phrase.sel_start = 0;
                 phrase.sel_end = gazer_core::utf16_len(&phrase.text);
@@ -608,7 +614,7 @@ impl BoardView {
                 false
             }
             CommandOut::Paste => {
-                let clip = self.session.clipboard().to_string();
+                let clip = self.session.clipboard();
                 if !clip.is_empty() {
                     let (start, end) = if phrase.sel_end > phrase.sel_start && phrase.sel_start >= 0
                     {
@@ -705,6 +711,9 @@ impl BoardView {
                 false
             }
             CommandOut::AssistTool(name) => {
+                if name == "mouseLeftClickAtGaze" {
+                    self.session.note_link_click();
+                }
                 notes.push(self.run_assist_tool(&name));
                 false
             }
@@ -754,10 +763,14 @@ impl BoardView {
             self.pointer.holding("right"),
         );
         self.session.set_expanded(self.stack.expanded());
+        let _ = self.session.poll_speech_link();
         self.handle_editor_keys(ui);
         self.stack.set_settings_stamp(self.session.settings_stamp());
         if self.session.take_splash() {
             self.assist.play_splash();
+        }
+        if let Some(page) = self.session.take_pending_close() {
+            self.stack.close_page(&page);
         }
         if let Some(page) = self.session.take_pending_page() {
             let _ = self.stack.open_page(&page);
