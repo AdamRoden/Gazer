@@ -1,9 +1,11 @@
 //! The screen-sized window, clipped to the tools panel and the dock chips.
 //!
-//! The swapchain is opaque, so the window region is what leaves the desktop
-//! visible and clickable. The HWND is found once. The region is replaced only
-//! when those shapes change. On Windows the host is a tool window that does not
-//! activate, stays topmost, and can be omitted from screen capture.
+//! The swapchain clears transparent, and the window region is what leaves the
+//! desktop visible and clickable. The HWND is found once. The region is replaced
+//! only when those shapes change. On Windows the host is a tool window that does
+//! not activate, stays topmost, and can be omitted from screen capture.
+//! Do not apply `DWMWA_SYSTEMBACKDROP_TYPE`: fullscreen Acrylic paints black
+//! outside the live chips.
 
 use eframe::egui;
 
@@ -445,6 +447,15 @@ fn apply_chrome(hwnd: *mut std::ffi::c_void) {
             0,
             0x0001 | 0x0002 | 0x0010 | 0x0020,
         );
+        // Glass the client area so wgpu transparent clears stay see-through.
+        // This is not the Windows 11 Acrylic backdrop.
+        let margins = Margins {
+            left: -1,
+            right: -1,
+            top: -1,
+            bottom: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }
 
@@ -529,6 +540,15 @@ struct WinPoint {
 }
 
 #[cfg(windows)]
+#[repr(C)]
+struct Margins {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
@@ -555,6 +575,12 @@ extern "system" {
     fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
     fn SetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: u32) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmExtendFrameIntoClientArea(hwnd: *mut std::ffi::c_void, margins: *const Margins) -> i32;
 }
 
 #[cfg(windows)]

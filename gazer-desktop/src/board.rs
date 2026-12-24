@@ -33,7 +33,7 @@ use gazer_core::page::{
     uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, ArmKind,
     ArmedPointer, AutoClosePhase, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface,
     BoardTarget, DispatchDecision, DragPhase, DrawerPhase, DwellPhaseBank, DwellStateMachine,
-    KeyGravityCell, KeyGravityQuery, MoveMode, PageAction, PageDocument, ProgressStyle,
+    FillDir, KeyGravityCell, KeyGravityQuery, MoveMode, PageAction, PageDocument, ProgressStyle,
     HOVER_DELAY_MS,
 };
 
@@ -81,6 +81,10 @@ pub struct BoardView {
     phrase_advances: Vec<f32>,
     assist: AssistRuntime,
     head_preview: HeadPreview,
+    splash_board_active: bool,
+    splash_saved_suspend: bool,
+    splash_saved_layers: Vec<i32>,
+    splash_applied_phase: Option<gazer_core::assist::SplashPhase>,
 }
 
 impl BoardView {
@@ -126,6 +130,10 @@ impl BoardView {
             phrase_advances: Vec::new(),
             assist: AssistRuntime::new(),
             head_preview: HeadPreview::new(),
+            splash_board_active: false,
+            splash_saved_suspend: false,
+            splash_saved_layers: Vec::new(),
+            splash_applied_phase: None,
         }
     }
 
@@ -612,6 +620,26 @@ impl BoardView {
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
         self.pick_open_color(&layout, sample);
         self.drive_assist(viewport, sample, now_ms);
+        if self.sync_splash_board() {
+            let session = &self.session;
+            layout = if let Some(shown) = &self.dismiss_shown {
+                self.stack.layout_with_root_shown(
+                    screen,
+                    &phrase_text,
+                    &|key| session.prop(key),
+                    session.dwell_suspended(),
+                    shown,
+                )
+            } else {
+                self.stack.layout(
+                    screen,
+                    &phrase_text,
+                    &|key| session.prop(key),
+                    session.dwell_suspended(),
+                )
+            };
+            apply_drawer_motion(&mut layout, self.drawer_scale_now(now_ms));
+        }
         let overlay_owns = self.assist.owns_gaze();
         let engaged_id = {
             let hovered = self.gaze.hovered_item_id();
@@ -770,15 +798,23 @@ impl BoardView {
             &theme,
             &mut self.head_preview,
         );
-        self.paint_assist(ui, &painter, viewport, snap.progress);
+        self.paint_assist(ui, &painter, viewport, snap.progress, &layout.targets);
         if response.clicked() {
-            if self.assist.splash.active() {
-                self.assist.skip_splash();
-                return;
-            }
             let Some(pointer) = response.interact_pointer_pos() else {
                 return;
             };
+            if self.assist.splash.active() {
+                let x = f64::from(pointer.x - viewport.min.x);
+                let y = f64::from(pointer.y - viewport.min.y);
+                let screen = gazer_core::assist::AssistRect::new(
+                    0.0,
+                    0.0,
+                    f64::from(viewport.width()),
+                    f64::from(viewport.height()),
+                );
+                let _ = self.assist.splash.click_nav(x, y, screen);
+                return;
+            }
             let x = f64::from(pointer.x - viewport.min.x);
             let y = f64::from(pointer.y - viewport.min.y);
             let Some(hit) = hit_board_scene(&layout.surfaces, &layout.targets, x, y) else {
@@ -1456,20 +1492,67 @@ impl BoardView {
         self.session.set_click_loop(self.assist.click_loop_armed());
     }
 
+    fn sync_splash_board(&mut self) -> bool {
+        let active = self.assist.splash.active();
+        if active && !self.splash_board_active {
+            self.splash_board_active = true;
+            self.splash_saved_suspend = self.session.dwell_suspended();
+            self.splash_saved_layers = self.stack.root_shown();
+            self.splash_applied_phase = None;
+            let _ = self.stack.effect(&BoardEffect::CloseAll, "main");
+        }
+        if active {
+            let phase = self.assist.splash.phase();
+            if self.splash_applied_phase == Some(phase) {
+                return false;
+            }
+            self.splash_applied_phase = Some(phase);
+            let spec = phase.spec();
+            if spec.close_menu {
+                let _ = self.stack.effect(&BoardEffect::ShowLayers(vec![1]), "main");
+            }
+            if spec.open_menu {
+                let _ = self.stack.effect(&BoardEffect::ShowLayers(vec![2]), "main");
+            }
+            if spec.open_more {
+                let _ = self.stack.effect(&BoardEffect::ShowLayers(vec![4]), "main");
+            }
+            if spec.suspend >= 0 {
+                self.session.set_dwell_suspend(spec.suspend == 1);
+            }
+            return true;
+        }
+        if self.splash_board_active {
+            self.splash_board_active = false;
+            self.splash_applied_phase = None;
+            self.session.set_dwell_suspend(self.splash_saved_suspend);
+            let layers = if self.splash_saved_layers.is_empty() {
+                vec![1]
+            } else {
+                self.splash_saved_layers.clone()
+            };
+            let _ = self.stack.effect(&BoardEffect::ShowLayers(layers), "main");
+            return true;
+        }
+        false
+    }
+
     fn paint_assist(
         &mut self,
         ui: &mut egui::Ui,
         painter: &egui::Painter,
         viewport: egui::Rect,
         dwell_progress: f64,
+        targets: &[BoardTarget],
     ) {
         let theme = Theme::from_settings(self.session.settings_doc());
         let mut assist_painted = Vec::new();
+        let pause_gaps = crate::overlays::unpause_gap_rects(viewport, targets);
         crate::overlays::paint(
             ui,
             painter,
             viewport,
-            &self.assist,
+            &mut self.assist,
             &theme,
             &mut self.icons,
             self.session.show_magnifier(),
@@ -1478,6 +1561,8 @@ impl BoardView {
             self.last_aim,
             dwell_progress,
             crate::overlays::PickPaint::from_session(&self.session, &theme),
+            targets,
+            &pause_gaps,
         );
         self.painted
             .extend(assist_painted.into_iter().map(PaintedRegion::rect));
@@ -2510,27 +2595,26 @@ fn paint_target(
         );
     }
     if hovered && target.interactive && chrome.hover_weight > 0.0 {
-        let corners = corner_radius(target.radius.as_ref(), rect, scale);
+        let corners = corner_points(target.radius.as_ref(), rect, scale);
         let border = hover_border_color(chrome, theme, canvas);
-        painter.rect_stroke(
+        stroke_rounded(
+            &painter,
             rect,
             corners,
-            egui::Stroke::new(
-                chrome.hover_weight * scale,
-                color32(fade_color(border, opacity)),
-            ),
-            egui::StrokeKind::Inside,
+            chrome.hover_weight * scale,
+            color32(fade_color(border, opacity)),
         );
     }
     if flashing {
-        let corners = corner_radius(target.radius.as_ref(), rect, scale);
+        let corners = corner_points(target.radius.as_ref(), rect, scale);
         let flash = flash_color(chrome, theme, canvas, fg);
-        painter.rect_filled(rect, corners, color32(fade_color(flash, opacity)));
-        painter.rect_stroke(
+        fill_rounded(&painter, rect, corners, color32(fade_color(flash, opacity)));
+        stroke_rounded(
+            &painter,
             rect,
             corners,
-            egui::Stroke::new(3.5 * scale, color32(fade_color(flash, opacity))),
-            egui::StrokeKind::Inside,
+            3.5 * scale,
+            color32(fade_color(flash, opacity)),
         );
     }
     if locked {
@@ -2561,7 +2645,7 @@ fn paint_chrome(
         Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
         None => painter.clone(),
     };
-    let corners = corner_radius(radius, rect, scale);
+    let corners = corner_points(radius, rect, scale);
     let mut fill = theme.resolve_fill(background, canvas, hovered, active);
     if background.trim().is_empty() && interactive {
         fill = theme.resolve_fill("", canvas, hovered, active);
@@ -2571,7 +2655,7 @@ fn paint_chrome(
     }
     fill = fade_color(fill, opacity);
     if fill.a > 0 {
-        painter.rect_filled(rect, corners, color32(fill));
+        fill_rounded(&painter, rect, corners, color32(fill));
     }
     let mut edges = resolved_edges(thickness, if interactive { 1.0 } else { 0.0 });
     let mut stroke = theme.resolve_token(border, canvas).unwrap_or(theme.border);
@@ -2884,7 +2968,7 @@ fn frost_fill(fill: Rgba, canvas: Rgba, _blur: f64) -> Rgba {
 fn paint_edges(
     painter: &egui::Painter,
     rect: egui::Rect,
-    corners: egui::CornerRadius,
+    corners: [f32; 4],
     edges: [f64; 4],
     color: Rgba,
     scale: f32,
@@ -2902,12 +2986,7 @@ fn paint_edges(
     let uniform =
         (top - right).abs() < 0.05 && (top - bottom).abs() < 0.05 && (top - left).abs() < 0.05;
     if uniform {
-        painter.rect_stroke(
-            rect,
-            corners,
-            egui::Stroke::new(top, color32(color)),
-            egui::StrokeKind::Inside,
-        );
+        stroke_rounded(painter, rect, corners, top, color32(color));
         return;
     }
     paint_rounded_edge_ring(painter, rect, corners, [top, right, bottom, left], color);
@@ -2916,7 +2995,7 @@ fn paint_edges(
 fn paint_rounded_edge_ring(
     painter: &egui::Painter,
     rect: egui::Rect,
-    corners: egui::CornerRadius,
+    corners: [f32; 4],
     edges: [f32; 4],
     color: Rgba,
 ) {
@@ -2926,15 +3005,15 @@ fn paint_rounded_edge_ring(
         egui::pos2(rect.right() - right, rect.bottom() - bottom),
     );
     if inner.width() <= 0.5 || inner.height() <= 0.5 {
-        painter.rect_filled(rect, corners, color32(color));
+        fill_rounded(painter, rect, corners, color32(color));
         return;
     }
-    let inner_corners = egui::CornerRadius {
-        nw: corners.nw.saturating_sub(top.max(left).round() as u8),
-        ne: corners.ne.saturating_sub(top.max(right).round() as u8),
-        se: corners.se.saturating_sub(bottom.max(right).round() as u8),
-        sw: corners.sw.saturating_sub(bottom.max(left).round() as u8),
-    };
+    let inner_corners = [
+        (corners[0] - top.max(left)).max(0.0),
+        (corners[1] - top.max(right)).max(0.0),
+        (corners[2] - bottom.max(right)).max(0.0),
+        (corners[3] - bottom.max(left)).max(0.0),
+    ];
     let mut mesh = egui::Mesh::default();
     let outer = rounded_rect_points(rect, corners);
     let hole = rounded_rect_points(inner, inner_corners);
@@ -2952,34 +3031,34 @@ fn paint_rounded_edge_ring(
     painter.add(egui::Shape::mesh(mesh));
 }
 
-fn rounded_rect_points(rect: egui::Rect, corners: egui::CornerRadius) -> Vec<egui::Pos2> {
-    let radii = [
-        f32::from(corners.nw),
-        f32::from(corners.ne),
-        f32::from(corners.se),
-        f32::from(corners.sw),
-    ];
+const ROUND_CORNER_STEPS: usize = 12;
+
+pub(crate) fn rounded_rect_points(rect: egui::Rect, radii: [f32; 4]) -> Vec<egui::Pos2> {
+    let fitted = overlay::fit_corner_radii(rect.width(), rect.height(), radii);
     let centers = [
-        egui::pos2(rect.left() + radii[0], rect.top() + radii[0]),
-        egui::pos2(rect.right() - radii[1], rect.top() + radii[1]),
-        egui::pos2(rect.right() - radii[2], rect.bottom() - radii[2]),
-        egui::pos2(rect.left() + radii[3], rect.bottom() - radii[3]),
+        egui::pos2(rect.left() + fitted[0], rect.top() + fitted[0]),
+        egui::pos2(rect.right() - fitted[1], rect.top() + fitted[1]),
+        egui::pos2(rect.right() - fitted[2], rect.bottom() - fitted[2]),
+        egui::pos2(rect.left() + fitted[3], rect.bottom() - fitted[3]),
     ];
     let starts = [180.0_f32, 270.0, 0.0, 90.0];
-    let mut points = Vec::new();
+    let corners = [
+        rect.left_top(),
+        rect.right_top(),
+        rect.right_bottom(),
+        rect.left_bottom(),
+    ];
+    let mut points = Vec::with_capacity(4 * (ROUND_CORNER_STEPS + 1));
     for corner in 0..4 {
-        let radius = radii[corner];
+        let radius = fitted[corner];
         if radius <= 0.5 {
-            points.push(match corner {
-                0 => rect.left_top(),
-                1 => rect.right_top(),
-                2 => rect.right_bottom(),
-                _ => rect.left_bottom(),
-            });
+            for _ in 0..=ROUND_CORNER_STEPS {
+                points.push(corners[corner]);
+            }
             continue;
         }
-        for step in 0..=6 {
-            let t = starts[corner] + 90.0 * (step as f32) / 6.0;
+        for step in 0..=ROUND_CORNER_STEPS {
+            let t = starts[corner] + 90.0 * (step as f32) / (ROUND_CORNER_STEPS as f32);
             let rad = t.to_radians();
             points.push(centers[corner] + egui::vec2(rad.cos(), rad.sin()) * radius);
         }
@@ -2987,18 +3066,158 @@ fn rounded_rect_points(rect: egui::Rect, corners: egui::CornerRadius) -> Vec<egu
     points
 }
 
-fn corner_radius(
-    radius: Option<&gazer_core::page::PageBox>,
+fn fill_rounded(
+    painter: &egui::Painter,
     rect: egui::Rect,
-    scale: f32,
-) -> egui::CornerRadius {
-    let pts = corner_points(radius, rect, scale);
-    egui::CornerRadius {
-        nw: pts[0].round() as u8,
-        ne: pts[1].round() as u8,
-        se: pts[2].round() as u8,
-        sw: pts[3].round() as u8,
+    corners: [f32; 4],
+    color: egui::Color32,
+) {
+    fill_polygon(painter, &rounded_rect_points(rect, corners), color);
+}
+
+fn fill_polygon(painter: &egui::Painter, points: &[egui::Pos2], color: egui::Color32) {
+    if points.len() < 3 || color.a() == 0 {
+        return;
     }
+    painter.add(egui::Shape::convex_polygon(
+        points.to_vec(),
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
+fn stroke_rounded(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    corners: [f32; 4],
+    width: f32,
+    color: egui::Color32,
+) {
+    if width <= 0.0 || color.a() == 0 {
+        return;
+    }
+    paint_rounded_edge_ring(
+        painter,
+        rect,
+        corners,
+        [width, width, width, width],
+        Rgba {
+            r: color.r(),
+            g: color.g(),
+            b: color.b(),
+            a: color.a(),
+        },
+    );
+}
+
+/// Sutherland–Hodgman clip of a convex polygon against an axis-aligned rect.
+pub(crate) fn clip_polygon_rect(points: &[egui::Pos2], clip: egui::Rect) -> Vec<egui::Pos2> {
+    let mut output = points.to_vec();
+    output = clip_half_plane(
+        &output,
+        |p| p.x >= clip.left(),
+        |a, b| intersect_vertical(a, b, clip.left()),
+    );
+    output = clip_half_plane(
+        &output,
+        |p| p.x <= clip.right(),
+        |a, b| intersect_vertical(a, b, clip.right()),
+    );
+    output = clip_half_plane(
+        &output,
+        |p| p.y >= clip.top(),
+        |a, b| intersect_horizontal(a, b, clip.top()),
+    );
+    output = clip_half_plane(
+        &output,
+        |p| p.y <= clip.bottom(),
+        |a, b| intersect_horizontal(a, b, clip.bottom()),
+    );
+    output
+}
+
+fn clip_half_plane(
+    points: &[egui::Pos2],
+    inside: impl Fn(egui::Pos2) -> bool,
+    intersect: impl Fn(egui::Pos2, egui::Pos2) -> egui::Pos2,
+) -> Vec<egui::Pos2> {
+    if points.is_empty() {
+        return Vec::new();
+    }
+    let mut output = Vec::new();
+    let mut prev = *points.last().unwrap();
+    let mut prev_in = inside(prev);
+    for &curr in points {
+        let curr_in = inside(curr);
+        if curr_in {
+            if !prev_in {
+                output.push(intersect(prev, curr));
+            }
+            output.push(curr);
+        } else if prev_in {
+            output.push(intersect(prev, curr));
+        }
+        prev = curr;
+        prev_in = curr_in;
+    }
+    output
+}
+
+fn intersect_vertical(a: egui::Pos2, b: egui::Pos2, x: f32) -> egui::Pos2 {
+    let dx = b.x - a.x;
+    if dx.abs() < 1e-6 {
+        return egui::pos2(x, a.y);
+    }
+    let t = ((x - a.x) / dx).clamp(0.0, 1.0);
+    egui::pos2(x, a.y + (b.y - a.y) * t)
+}
+
+fn intersect_horizontal(a: egui::Pos2, b: egui::Pos2, y: f32) -> egui::Pos2 {
+    let dy = b.y - a.y;
+    if dy.abs() < 1e-6 {
+        return egui::pos2(a.x, y);
+    }
+    let t = ((y - a.y) / dy).clamp(0.0, 1.0);
+    egui::pos2(a.x + (b.x - a.x) * t, y)
+}
+
+pub(crate) fn progress_fill_polygon(
+    rect: egui::Rect,
+    corners: [f32; 4],
+    progress: f64,
+    dir: FillDir,
+) -> Vec<egui::Pos2> {
+    let t = progress.clamp(0.0, 1.0) as f32;
+    let shape = rounded_rect_points(rect, corners);
+    if t <= 0.0 {
+        return Vec::new();
+    }
+    if t >= 1.0 {
+        return shape;
+    }
+    if dir == FillDir::Center {
+        let c = rect.center();
+        return shape
+            .into_iter()
+            .map(|p| egui::pos2(c.x + (p.x - c.x) * t, c.y + (p.y - c.y) * t))
+            .collect();
+    }
+    let slice = progress_fill_slice(
+        BoardRect {
+            x: f64::from(rect.left()),
+            y: f64::from(rect.top()),
+            w: f64::from(rect.width()),
+            h: f64::from(rect.height()),
+        },
+        progress,
+        dir,
+    );
+    let fill_rect = egui::Rect::from_min_size(
+        egui::pos2(slice.x as f32, slice.y as f32),
+        egui::vec2(slice.w as f32, slice.h as f32),
+    )
+    .intersect(rect);
+    clip_polygon_rect(&shape, fill_rect)
 }
 
 fn corner_points(
@@ -3639,9 +3858,10 @@ fn paint_tab(
             egui::pos2(rect.left() + 4.0 * scale, rect.top() + 4.0 * scale),
             egui::pos2(rect.right() - 4.0 * scale, rect.bottom() - 6.0 * scale),
         );
-        painter.rect_filled(
+        fill_rounded(
+            painter,
             pill,
-            corner_radius(target.radius.as_ref(), rect, scale),
+            corner_points(target.radius.as_ref(), rect, scale),
             color32(painted),
         );
     }
@@ -4027,14 +4247,9 @@ fn paint_progress(
         )
         .intersect(rect);
         if fill_rect.width() > 0.0 && fill_rect.height() > 0.0 {
-            // Clip the rounded chip to the fill slice so fillup never squares
-            // off `radius="900,900,0,0"` top corners.
-            let clipped = painter.with_clip_rect(fill_rect);
-            clipped.rect_filled(
-                rect,
-                corner_radius(target.radius.as_ref(), rect, scale),
-                color32(fill_color),
-            );
+            let corners = corner_points(target.radius.as_ref(), rect, scale);
+            let filled = progress_fill_polygon(rect, corners, progress, style.fill_dir);
+            fill_polygon(painter, &filled, color32(fill_color));
         }
     }
     let ring = radial_ring_geom(BoardRect {
@@ -4468,11 +4683,18 @@ mod tests {
             values: vec![900.0, 900.0, 0.0, 0.0],
         };
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
-        let corners = corner_radius(Some(&radius), rect, 1.0);
-        assert_eq!(corners.nw, 100);
-        assert_eq!(corners.ne, 100);
-        assert_eq!(corners.se, 0);
-        assert_eq!(corners.sw, 0);
+        let corners = corner_points(Some(&radius), rect, 1.0);
+        assert_eq!(corners, [100.0, 100.0, 0.0, 0.0]);
+        let outline = rounded_rect_points(rect, corners);
+        let top = outline
+            .iter()
+            .map(|point| point.y)
+            .fold(f32::INFINITY, f32::min);
+        assert!(top.abs() < 0.01);
+        let dome = outline
+            .iter()
+            .any(|point| (point.x - 100.0).abs() < 1.0 && point.y < 1.0);
+        assert!(dome, "true 100 px radii form a half-disc dome");
         let frost = frost_fill(Rgba::rgba(0, 0, 0, 0x99), Rgba::rgb(10, 10, 11), 15.0);
         assert_eq!(frost, Rgba::rgba(0, 0, 0, 0x99));
         assert!(frost.a < 255);
@@ -4501,5 +4723,46 @@ mod tests {
         assert_eq!(clamped, 10.0);
         let roomy = fit_font_px(18.0, 10.0, "OK", 80.0, 40.0, |size| (size * 2.0, size));
         assert_eq!(roomy, 18.0);
+    }
+
+    #[test]
+    fn hide_chip_progress_clip_follows_the_true_dome() {
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 100.0));
+        let corners = [100.0, 100.0, 0.0, 0.0];
+        let full = progress_fill_polygon(rect, corners, 1.0, FillDir::Up);
+        assert!(full.len() >= 8);
+        for point in &full {
+            assert!(point.x >= -0.01 && point.x <= 200.01);
+            assert!(point.y >= -0.01 && point.y <= 100.01);
+            let dx = point.x - 100.0;
+            if point.y < 100.0 {
+                assert!(
+                    dx * dx + (point.y - 100.0) * (point.y - 100.0) <= 100.0 * 100.0 + 2.0,
+                    "vertex {point:?} left the 100 px dome"
+                );
+            }
+        }
+        let half = progress_fill_polygon(rect, corners, 0.5, FillDir::Up);
+        assert!(!half.is_empty());
+        for point in &half {
+            assert!(
+                point.y >= 50.0 - 0.05,
+                "fillup 0.5 should stay in the bottom half, got {point:?}"
+            );
+            assert!(point.x >= -0.01 && point.x <= 200.01);
+            assert!(point.y <= 100.01);
+        }
+        let down = progress_fill_polygon(rect, corners, 0.25, FillDir::Down);
+        for point in &down {
+            assert!(point.y <= 25.0 + 0.05);
+        }
+        let left = progress_fill_polygon(rect, corners, 0.4, FillDir::Left);
+        for point in &left {
+            assert!(point.x >= 120.0 - 0.05);
+        }
+        let right = progress_fill_polygon(rect, corners, 0.4, FillDir::Right);
+        for point in &right {
+            assert!(point.x <= 80.0 + 0.05);
+        }
     }
 }

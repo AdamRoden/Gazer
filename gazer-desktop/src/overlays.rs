@@ -4,16 +4,19 @@
 
 use eframe::egui;
 use gazer_core::assist::{
-    point_on_ray, ComboMouse, ComboSlice, DragChoice, LeftDrag, LookToDest, LookToMaps,
-    LookToScroll, MagPickPhase, PieBand, PieLayout, RescueState, SplashPhase, SplashState,
-    TrackingLossState,
+    point_on_ray, splash_nav_rect, AssistRect, ComboMouse, ComboSlice, DragChoice, LeftDrag,
+    LookToDest, LookToMaps, LookToScroll, MagPickPhase, PieBand, PieLayout, RescueState, SplashNav,
+    SplashPhase, SplashState, TrackingLossState, SPLASH_CHIP_RADIUS, SPLASH_GAZE_RADIUS,
+    SPLASH_MINI_TOP_PAD, SPLASH_STEP_COUNT, SPLASH_WANTED_SCALE,
 };
 
-use crate::assist::{self, AssistRuntime};
+use crate::assist::{self, AssistRuntime, SplashBitmap};
 use crate::icons::Icons;
 use crate::session::Session;
 use crate::theme::{progress_on_fill, Rgba, Theme};
-use gazer_core::page::{progress_fill_slice, radial_ring_geom, BoardRect, ProgressStyle};
+use gazer_core::page::{
+    progress_fill_slice, radial_ring_geom, BoardEffect, BoardRect, BoardTarget, ProgressStyle,
+};
 
 fn color32(color: Rgba) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
@@ -71,7 +74,7 @@ pub fn paint(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
-    runtime: &AssistRuntime,
+    runtime: &mut AssistRuntime,
     theme: &Theme,
     icons: &mut Icons,
     show_magnifier: bool,
@@ -80,12 +83,16 @@ pub fn paint(
     aim: Option<(f64, f64)>,
     dwell_progress: f64,
     pick: PickPaint,
+    targets: &[BoardTarget],
+    pause_gaps: &[egui::Rect],
 ) {
     if runtime.splash.active() {
-        paint_splash(painter, viewport, &runtime.splash, theme, painted);
+        paint_splash(
+            ui, painter, viewport, runtime, theme, icons, painted, now_ms, targets,
+        );
     }
-    if runtime.suspend.suspended() {
-        paint_dwell_suspend(painter, viewport, painted);
+    if runtime.suspend.suspended() && !runtime.splash.active() {
+        paint_dwell_suspend(painter, viewport, pause_gaps, painted);
     }
     if runtime.tracking.banner_visible(now_ms) {
         paint_tracking_loss(painter, viewport, &runtime.tracking, painted);
@@ -123,84 +130,573 @@ pub fn paint(
     }
 }
 
+fn ensure_splash_texture(
+    ctx: &egui::Context,
+    slot: &mut Option<egui::TextureHandle>,
+    bitmap: Option<&SplashBitmap>,
+    name: &str,
+) {
+    if slot.is_some() {
+        return;
+    }
+    let Some(bitmap) = bitmap else {
+        return;
+    };
+    if bitmap.width == 0
+        || bitmap.height == 0
+        || bitmap.rgba.len() < (bitmap.width * bitmap.height * 4) as usize
+    {
+        return;
+    }
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [bitmap.width as usize, bitmap.height as usize],
+        &bitmap.rgba,
+    );
+    *slot = Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR));
+}
+
+fn splash_screen(viewport: egui::Rect) -> AssistRect {
+    AssistRect::new(
+        0.0,
+        0.0,
+        f64::from(viewport.width()),
+        f64::from(viewport.height()),
+    )
+}
+
+fn target_named<'a>(targets: &'a [BoardTarget], id: &str) -> Option<&'a BoardTarget> {
+    targets.iter().find(|target| target.id == id)
+}
+
+fn menu_target(targets: &[BoardTarget]) -> Option<&BoardTarget> {
+    target_named(targets, "show").or_else(|| target_named(targets, "hide"))
+}
+
+fn ease_in_out_cubic(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+fn splash_fitted_scale(screen: AssistRect, dwell: Option<BoardRect>) -> f64 {
+    if screen.h < 80.0 {
+        return SPLASH_WANTED_SCALE;
+    }
+    let extra = dwell
+        .map(|rect| (rect.y + rect.h * 0.5 + 48.0 - screen.bottom()).max(0.0))
+        .unwrap_or(0.0);
+    let avail = screen.h - SPLASH_MINI_TOP_PAD - 16.0;
+    let s_max = avail / (screen.h + extra).max(1.0);
+    SPLASH_WANTED_SCALE.min(s_max).clamp(0.78, 0.90)
+}
+
+fn splash_view_scale(splash: &SplashState, screen: AssistRect, dwell: Option<BoardRect>) -> f64 {
+    let spec = splash.spec();
+    let fitted = splash_fitted_scale(screen, dwell);
+    let from = if spec.scale_from_one { 1.0 } else { fitted };
+    let to = if spec.scale_to_one { 1.0 } else { fitted };
+    from + (to - from) * ease_in_out_cubic(splash.phase_t())
+}
+
+fn splash_mini_top_pad(splash: &SplashState) -> f64 {
+    let spec = splash.spec();
+    let from = if spec.scale_from_one {
+        0.0
+    } else {
+        SPLASH_MINI_TOP_PAD
+    };
+    let to = if spec.scale_to_one {
+        0.0
+    } else {
+        SPLASH_MINI_TOP_PAD
+    };
+    from + (to - from) * ease_in_out_cubic(splash.phase_t())
+}
+
+fn splash_mini_screen(
+    splash: &SplashState,
+    viewport: egui::Rect,
+    dwell: Option<BoardRect>,
+) -> egui::Rect {
+    let screen = splash_screen(viewport);
+    let scale = splash_view_scale(splash, screen, dwell);
+    let w = viewport.width() * scale as f32;
+    let h = viewport.height() * scale as f32;
+    let left = viewport.center().x - w * 0.5;
+    let top = viewport.top() + splash_mini_top_pad(splash) as f32;
+    egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(w, h))
+}
+
+fn map_board_to_mini(rect: BoardRect, mini: egui::Rect, scale: f32) -> egui::Rect {
+    egui::Rect::from_min_size(
+        egui::pos2(
+            mini.left() + rect.x as f32 * scale,
+            mini.top() + rect.y as f32 * scale,
+        ),
+        egui::vec2(rect.w as f32 * scale, rect.h as f32 * scale),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_splash(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    viewport: egui::Rect,
+    runtime: &mut AssistRuntime,
+    theme: &Theme,
+    icons: &mut Icons,
+    painted: &mut Vec<egui::Rect>,
+    now_ms: i64,
+    targets: &[BoardTarget],
+) {
+    let splash = runtime.splash.clone();
+    let fade = (splash.fade_alpha() * 255.0).round().clamp(0.0, 255.0) as u8;
+    if fade == 0 {
+        return;
+    }
+    ensure_splash_texture(
+        ui.ctx(),
+        &mut runtime.splash_frost_tex,
+        runtime.splash_frost.as_ref(),
+        "splash-frost",
+    );
+    ensure_splash_texture(
+        ui.ctx(),
+        &mut runtime.splash_grab_tex,
+        runtime.splash_grab.as_ref(),
+        "splash-grab",
+    );
+    let frost = runtime.splash_frost_tex.clone();
+    let grab = runtime.splash_grab_tex.clone();
+    let captured = frost.is_some();
+    if captured {
+        if let Some(tex) = &frost {
+            painter.image(
+                tex.id(),
+                viewport,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, fade),
+            );
+        }
+        let spec = splash.spec();
+        let tint_a = ((if spec.mini { 200.0 } else { 150.0 }) * splash.fade_alpha())
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        painter.rect_filled(viewport, 0.0, with_alpha(theme.bg_main, tint_a));
+        painted.push(viewport);
+    }
+
+    let screen = splash_screen(viewport);
+    let menu = menu_target(targets);
+    let dwell = menu.map(|target| target.dwell);
+    let scale = splash_view_scale(&splash, screen, dwell) as f32;
+    let mini = splash_mini_screen(&splash, viewport, dwell);
+    if scale < 0.995 {
+        paint_mini_screen(
+            painter,
+            mini,
+            grab.as_ref().or(frost.as_ref()),
+            theme,
+            fade,
+            targets,
+            scale,
+        );
+        painted.push(mini.expand(8.0));
+        if splash.spec().suspend == 1 {
+            paint_splash_suspend(painter, mini, targets, scale, fade);
+        }
+    }
+
+    if splash.spec().welcome {
+        let opacity = (if splash.phase() == SplashPhase::Welcome {
+            splash.enter_fade()
+        } else {
+            1.0 - splash.phase_t()
+        } * splash.fade_alpha()) as f32;
+        paint_splash_welcome(painter, viewport, theme, opacity);
+    }
+
+    let spec = splash.spec();
+    if !spec.title.is_empty() {
+        let cluster = splash_nav_rect(screen, SplashNav::Prev);
+        painter.text(
+            egui::pos2(
+                viewport.center().x,
+                viewport.min.y + cluster.y as f32 - 22.0,
+            ),
+            egui::Align2::CENTER_CENTER,
+            format!("{}  ·  {} / {}", spec.title, spec.step, SPLASH_STEP_COUNT),
+            egui::FontId::proportional(16.0),
+            with_alpha(theme.text_secondary, fade),
+        );
+    }
+
+    if spec.gaze_cue {
+        let pulse = 0.55 + 0.45 * (0.5 + 0.5 * ((now_ms as f32) / 280.0).sin());
+        if let Some(target) = menu {
+            let zone = map_board_to_mini(target.dwell, mini, scale.max(0.01));
+            if zone.width() >= 8.0 {
+                painter.rect_filled(
+                    zone,
+                    14.0,
+                    egui::Color32::from_rgba_unmultiplied(
+                        theme.accent.r,
+                        theme.accent.g,
+                        theme.accent.b,
+                        (((70.0 + 40.0 * pulse) as f64) * splash.fade_alpha()) as u8,
+                    ),
+                );
+                painted.push(zone);
+            }
+        }
+    }
+
+    paint_splash_nav(ui, painter, viewport, &splash, theme, icons, painted, fade);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_mini_screen(
+    painter: &egui::Painter,
+    mini: egui::Rect,
+    image: Option<&egui::TextureHandle>,
+    theme: &Theme,
+    fade: u8,
+    targets: &[BoardTarget],
+    scale: f32,
+) {
+    if mini.width() < 8.0 || mini.height() < 8.0 {
+        return;
+    }
+    painter.rect_filled(
+        mini.translate(egui::vec2(10.0, 14.0)),
+        10.0,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, (110.0 * f32::from(fade) / 255.0) as u8),
+    );
+    let bezel = mini.expand(6.0);
+    painter.rect_filled(bezel, 12.0, with_alpha(theme.bg_main, fade));
+    painter.rect_stroke(
+        bezel,
+        12.0,
+        egui::Stroke::new(
+            2.0,
+            egui::Color32::from_rgba_unmultiplied(
+                theme.accent.r,
+                theme.accent.g,
+                theme.accent.b,
+                (160.0 * f32::from(fade) / 255.0) as u8,
+            ),
+        ),
+        egui::StrokeKind::Outside,
+    );
+    if let Some(tex) = image {
+        painter.image(
+            tex.id(),
+            mini,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, fade),
+        );
+    } else {
+        painter.rect_filled(mini, 6.0, with_alpha(theme.bg_main, fade.min(220)));
+        for target in targets {
+            if target.rect.w < 8.0 || target.rect.h < 8.0 {
+                continue;
+            }
+            let chip = map_board_to_mini(target.rect, mini, scale);
+            painter.rect_filled(
+                chip,
+                8.0,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, fade.min(160)),
+            );
+        }
+    }
+}
+
+fn paint_splash_suspend(
+    painter: &egui::Painter,
+    mini: egui::Rect,
+    targets: &[BoardTarget],
+    scale: f32,
+    fade: u8,
+) {
+    let outer = mini.expand(6.0);
+    let amber =
+        egui::Color32::from_rgba_unmultiplied(255, 170, 60, (90.0 * f32::from(fade) / 255.0) as u8);
+    painter.rect_filled(
+        egui::Rect::from_min_max(outer.left_top(), egui::pos2(outer.right(), mini.top())),
+        0.0,
+        amber,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_max(
+            egui::pos2(outer.left(), mini.bottom()),
+            outer.right_bottom(),
+        ),
+        0.0,
+        amber,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_max(outer.left_top(), egui::pos2(mini.left(), outer.bottom())),
+        0.0,
+        amber,
+    );
+    painter.rect_filled(
+        egui::Rect::from_min_max(egui::pos2(mini.right(), outer.top()), outer.right_bottom()),
+        0.0,
+        amber,
+    );
+    if let Some(sleep) = target_named(targets, "sleep") {
+        let chip = map_board_to_mini(sleep.rect, mini, scale).expand2(egui::vec2(14.0, 12.0));
+        painter.rect_filled(chip, 0.0, egui::Color32::TRANSPARENT);
+    }
+}
+
+fn paint_splash_welcome(
+    painter: &egui::Painter,
+    viewport: egui::Rect,
+    theme: &Theme,
+    opacity: f32,
+) {
+    if opacity <= 0.02 {
+        return;
+    }
+    let alpha = (opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+    painter.text(
+        viewport.center() - egui::vec2(0.0, 168.0),
+        egui::Align2::CENTER_CENTER,
+        "Welcome to Gazer",
+        egui::FontId::proportional(32.0),
+        with_alpha(theme.text, alpha),
+    );
+    painter.text(
+        viewport.center() - egui::vec2(0.0, 128.0),
+        egui::Align2::CENTER_CENTER,
+        "Look at Next to continue. Dock chips wake when you look just below the screen.",
+        egui::FontId::proportional(16.0),
+        with_alpha(theme.text_secondary, alpha),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_splash_nav(
+    ui: &egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
     splash: &SplashState,
     theme: &Theme,
+    icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
+    fade: u8,
 ) {
-    let alpha = (splash.fade_alpha() * splash.enter_fade() * 230.0) as u8;
-    painter.rect_filled(viewport, 0.0, with_alpha(theme.bg_main, alpha));
-    let title = match splash.phase() {
-        SplashPhase::Welcome => "Welcome to Gazer",
-        SplashPhase::Menu => "Menu",
-        SplashPhase::OpenMenu => "Drawer",
-        SplashPhase::Sleep => "Sleep",
-        SplashPhase::Suspend => "Dwell paused",
-        SplashPhase::Callouts => "Tools",
-        SplashPhase::Fade | SplashPhase::Done => "",
-    };
-    if !title.is_empty() {
-        painter.text(
-            viewport.center() - egui::vec2(0.0, 24.0),
-            egui::Align2::CENTER_CENTER,
-            title,
-            egui::FontId::proportional(36.0),
-            with_alpha(theme.text, alpha.max(180)),
+    let screen = splash_screen(viewport);
+    let chips = [
+        (
+            SplashNav::Prev,
+            "ArrowLeft",
+            "Previous",
+            splash.prev_enabled(),
+        ),
+        (
+            SplashNav::Next,
+            "ArrowRight",
+            if splash.phase() == SplashPhase::Callouts {
+                "Done"
+            } else {
+                "Next"
+            },
+            splash.next_enabled(),
+        ),
+        (SplashNav::Skip, "close", "Skip", true),
+    ];
+    for (nav, icon, label, enabled) in chips {
+        let local = splash_nav_rect(screen, nav);
+        let rect = egui::Rect::from_min_size(
+            viewport.min + egui::vec2(local.x as f32, local.y as f32),
+            egui::vec2(local.w as f32, local.h as f32),
+        );
+        let alpha = if enabled {
+            fade
+        } else {
+            (f32::from(fade) * 0.42) as u8
+        };
+        painter.rect_filled(
+            rect,
+            SPLASH_CHIP_RADIUS as f32,
+            with_alpha(theme.bg_main, alpha.min(242)),
+        );
+        painter.rect_stroke(
+            rect,
+            SPLASH_CHIP_RADIUS as f32,
+            egui::Stroke::new(1.5, with_alpha(theme.border, alpha)),
+            egui::StrokeKind::Inside,
+        );
+        if splash.nav_hit() == nav && splash.nav_progress() > 0.02 {
+            let fill_h = rect.height() * splash.nav_progress() as f32;
+            let fill = egui::Rect::from_min_max(
+                egui::pos2(rect.left(), rect.bottom() - fill_h),
+                rect.right_bottom(),
+            );
+            painter.with_clip_rect(fill).rect_filled(
+                rect,
+                SPLASH_CHIP_RADIUS as f32,
+                with_alpha(theme.progress, alpha.min(180)),
+            );
+        }
+        let icon_rect = egui::Rect::from_center_size(
+            rect.center() - egui::vec2(0.0, 12.0),
+            egui::vec2(36.0, 36.0),
+        );
+        let _ = icons.paint(
+            ui.ctx(),
+            painter,
+            icon,
+            icon_rect,
+            theme.text.with_alpha(alpha),
         );
         painter.text(
-            viewport.center() + egui::vec2(0.0, 18.0),
+            rect.center() + egui::vec2(0.0, 28.0),
             egui::Align2::CENTER_CENTER,
-            "Look to dwell. Skip with the corner chip.",
-            egui::FontId::proportional(16.0),
-            with_alpha(theme.text_secondary, alpha.max(140)),
+            label,
+            egui::FontId::proportional(14.0),
+            with_alpha(theme.text, alpha),
         );
+        painted.push(rect);
     }
-    painted.push(viewport);
+    let _ = SPLASH_GAZE_RADIUS;
+}
+
+/// Border strips for the pause overlay, with Qt-style resume gaps punched out.
+pub(crate) fn dwell_suspend_strips(
+    viewport: egui::Rect,
+    border: f32,
+    gaps: &[egui::Rect],
+) -> Vec<egui::Rect> {
+    let strips = [
+        egui::Rect::from_min_size(viewport.min, egui::vec2(viewport.width(), border)),
+        egui::Rect::from_min_size(
+            egui::pos2(viewport.min.x, viewport.max.y - border),
+            egui::vec2(viewport.width(), border),
+        ),
+        egui::Rect::from_min_size(viewport.min, egui::vec2(border, viewport.height())),
+        egui::Rect::from_min_size(
+            egui::pos2(viewport.max.x - border, viewport.min.y),
+            egui::vec2(border, viewport.height()),
+        ),
+    ];
+    let mut pieces = Vec::new();
+    for strip in strips {
+        pieces.extend(subtract_gaps(strip, gaps));
+    }
+    pieces
+}
+
+fn subtract_gaps(strip: egui::Rect, gaps: &[egui::Rect]) -> Vec<egui::Rect> {
+    let mut pieces = vec![strip];
+    for gap in gaps {
+        let cut = gap.expand(12.0);
+        let mut next = Vec::new();
+        for piece in pieces {
+            next.extend(subtract_rect(piece, cut));
+        }
+        pieces = next;
+    }
+    pieces
+        .into_iter()
+        .filter(|rect| rect.width() > 0.5 && rect.height() > 0.5)
+        .collect()
+}
+
+fn subtract_rect(piece: egui::Rect, cut: egui::Rect) -> Vec<egui::Rect> {
+    let hit = piece.intersect(cut);
+    if hit.width() <= 0.0 || hit.height() <= 0.0 {
+        return vec![piece];
+    }
+    let mut out = Vec::new();
+    if hit.top() > piece.top() {
+        out.push(egui::Rect::from_min_max(
+            piece.left_top(),
+            egui::pos2(piece.right(), hit.top()),
+        ));
+    }
+    if hit.bottom() < piece.bottom() {
+        out.push(egui::Rect::from_min_max(
+            egui::pos2(piece.left(), hit.bottom()),
+            piece.right_bottom(),
+        ));
+    }
+    if hit.left() > piece.left() {
+        out.push(egui::Rect::from_min_max(
+            egui::pos2(piece.left(), hit.top()),
+            egui::pos2(hit.left(), hit.bottom()),
+        ));
+    }
+    if hit.right() < piece.right() {
+        out.push(egui::Rect::from_min_max(
+            egui::pos2(hit.right(), hit.top()),
+            egui::pos2(piece.right(), hit.bottom()),
+        ));
+    }
+    out
+}
+
+pub(crate) fn unpause_gap_rects(viewport: egui::Rect, targets: &[BoardTarget]) -> Vec<egui::Rect> {
+    let mut gaps = Vec::new();
+    for target in targets {
+        if !target.interactive || !is_unpause_target(target) {
+            continue;
+        }
+        let visual = egui::Rect::from_min_size(
+            viewport.min + egui::vec2(target.rect.x as f32, target.rect.y as f32),
+            egui::vec2(target.rect.w as f32, target.rect.h as f32),
+        );
+        let dwell = egui::Rect::from_min_size(
+            viewport.min + egui::vec2(target.dwell.x as f32, target.dwell.y as f32),
+            egui::vec2(target.dwell.w as f32, target.dwell.h as f32),
+        );
+        let united = visual.union(dwell).expand(16.0).intersect(viewport);
+        if united.width() > 0.0 && united.height() > 0.0 {
+            gaps.push(united);
+        }
+    }
+    gaps
+}
+
+fn is_unpause_target(target: &BoardTarget) -> bool {
+    target.effects.iter().any(|effect| match effect {
+        BoardEffect::ToggleAssist(name) => name == "dwellSuspend",
+        BoardEffect::Inject(name) => {
+            name == "toggleDwellSuspend" || name == "resumeDwell" || name == "suspendDwell"
+        }
+        _ => false,
+    })
 }
 
 fn paint_dwell_suspend(
     painter: &egui::Painter,
     viewport: egui::Rect,
+    gaps: &[egui::Rect],
     painted: &mut Vec<egui::Rect>,
 ) {
     let border = 6.0;
     let amber = egui::Color32::from_rgba_unmultiplied(255, 170, 60, 55);
-    painter.rect_filled(
-        egui::Rect::from_min_size(viewport.min, egui::vec2(viewport.width(), border)),
-        0.0,
-        amber,
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_size(
-            egui::pos2(viewport.min.x, viewport.max.y - border),
-            egui::vec2(viewport.width(), border),
-        ),
-        0.0,
-        amber,
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_size(viewport.min, egui::vec2(border, viewport.height())),
-        0.0,
-        amber,
-    );
-    painter.rect_filled(
-        egui::Rect::from_min_size(
-            egui::pos2(viewport.max.x - border, viewport.min.y),
-            egui::vec2(border, viewport.height()),
-        ),
-        0.0,
-        amber,
+    for strip in dwell_suspend_strips(viewport, border, gaps) {
+        painter.rect_filled(strip, 0.0, amber);
+        painted.push(strip);
+    }
+    let hint = egui::Rect::from_center_size(
+        egui::pos2(viewport.center().x, viewport.min.y + border + 16.0),
+        egui::vec2(420.0, 24.0),
     );
     painter.text(
-        egui::pos2(viewport.center().x, viewport.min.y + border + 16.0),
+        hint.center(),
         egui::Align2::CENTER_CENTER,
         "Dwell paused — look at the break to resume",
         egui::FontId::proportional(13.0),
         egui::Color32::from_rgba_unmultiplied(255, 200, 120, 120),
     );
-    painted.push(viewport);
+    painted.push(hint);
 }
 
 fn paint_tracking_loss(
@@ -930,6 +1426,88 @@ fn paint_left_drag(
                 center,
                 egui::vec2(fan.hit_radius as f32 * 2.0, fan.hit_radius as f32 * 2.0),
             ));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{dwell_suspend_strips, unpause_gap_rects};
+    use eframe::egui;
+    use gazer_core::assist::{splash_hit_nav, splash_nav_rect, AssistRect, SplashNav, SplashState};
+    use gazer_core::page::{layout_scene, load_page_file, BoardScreen};
+
+    #[test]
+    fn splash_nav_chips_hit_previous_next_and_skip() {
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        let next = splash_nav_rect(screen, SplashNav::Next);
+        assert_eq!(
+            splash_hit_nav(screen, next.x + 10.0, next.y + 10.0),
+            SplashNav::Next
+        );
+        let skip = splash_nav_rect(screen, SplashNav::Skip);
+        let mut splash = SplashState::default();
+        splash.start();
+        splash.on_gaze(
+            0,
+            true,
+            next.x + next.w * 0.5,
+            next.y + next.h * 0.5,
+            screen,
+        );
+        let mut now = 0;
+        while splash.phase() == gazer_core::assist::SplashPhase::Welcome && now < 900 {
+            now += 16;
+            splash.on_gaze(
+                now,
+                true,
+                next.x + next.w * 0.5,
+                next.y + next.h * 0.5,
+                screen,
+            );
+        }
+        assert_eq!(splash.phase(), gazer_core::assist::SplashPhase::Menu);
+        assert!(splash.click_nav(skip.x + 8.0, skip.y + 8.0, screen));
+        assert_eq!(splash.phase(), gazer_core::assist::SplashPhase::Fade);
+    }
+
+    #[test]
+    fn pause_border_strips_leave_the_viewport_interior_open() {
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
+        let strips = dwell_suspend_strips(viewport, 6.0, &[]);
+        assert!(!strips.is_empty());
+        for strip in &strips {
+            assert!(
+                strip.width() <= 6.5 || strip.height() <= 6.5,
+                "strip {strip:?} covers more than the border"
+            );
+            assert!(
+                !strip.contains(viewport.center()),
+                "pause border must not cover the desktop interior"
+            );
+        }
+        let page = load_page_file(&crate::paths::layout_file("main")).unwrap();
+        let layout = layout_scene(
+            &page,
+            BoardScreen::new(1920.0, 1080.0),
+            &page.show_layers,
+            &|_| false,
+            true,
+        );
+        let gaps = unpause_gap_rects(viewport, &layout.targets);
+        assert!(
+            !gaps.is_empty(),
+            "resume chips should punch gaps in the pause border"
+        );
+        let gapped = dwell_suspend_strips(viewport, 6.0, &gaps);
+        for gap in &gaps {
+            for strip in &gapped {
+                let hit = strip.intersect(*gap);
+                assert!(
+                    hit.width() <= 0.5 || hit.height() <= 0.5,
+                    "resume gap {gap:?} still covered by {strip:?}"
+                );
+            }
         }
     }
 }

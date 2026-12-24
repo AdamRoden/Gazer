@@ -7,11 +7,19 @@ use gazer_core::assist::{
     AssistRect, AssistSample, ClickLoop, ComboEvent, ComboMouse, DwellSuspendState, GazeFollow,
     GazeFollowProfile, GazeReticle, LeftDrag, LeftDragEvent, LeftDragPhase, LookToDest, LookToMaps,
     LookToOutput, LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState,
-    SplashState, TrackingLossState, LTS_PIXELS_PER_NOTCH,
+    SplashPhase, SplashState, TrackingLossState, LTS_PIXELS_PER_NOTCH, SPLASH_BLUR_RADIUS,
 };
 
 use crate::inject;
 use crate::vigem;
+
+/// RGBA8 bitmap captured for the splash frost / mini-screen.
+#[derive(Clone)]
+pub struct SplashBitmap {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
 
 /// Live assist tools driven each board frame.
 pub struct AssistRuntime {
@@ -41,6 +49,11 @@ pub struct AssistRuntime {
     view_h: f64,
     pix_w: f64,
     pix_h: f64,
+    pub splash_frost: Option<SplashBitmap>,
+    pub splash_grab: Option<SplashBitmap>,
+    pub splash_frost_tex: Option<eframe::egui::TextureHandle>,
+    pub splash_grab_tex: Option<eframe::egui::TextureHandle>,
+    splash_capture_phase: Option<SplashPhase>,
 }
 
 impl Default for AssistRuntime {
@@ -78,6 +91,11 @@ impl AssistRuntime {
             view_h: 1.0,
             pix_w: 1.0,
             pix_h: 1.0,
+            splash_frost: None,
+            splash_grab: None,
+            splash_frost_tex: None,
+            splash_grab_tex: None,
+            splash_capture_phase: None,
         }
     }
 
@@ -113,12 +131,52 @@ impl AssistRuntime {
         self.splash_started = true;
         if show {
             self.splash.start();
+            self.capture_splash();
         }
     }
 
     pub fn play_splash(&mut self) {
         self.splash_started = true;
         self.splash.start();
+        self.capture_splash();
+    }
+
+    pub fn capture_splash(&mut self) {
+        let (width, height) = inject::primary_pixels();
+        self.splash_grab = capture(0, 0, width, height).map(|rgba| SplashBitmap {
+            width: width.max(1) as u32,
+            height: height.max(1) as u32,
+            rgba,
+        });
+        self.splash_frost = self
+            .splash_grab
+            .as_ref()
+            .map(|grab| downscale_blur(grab, SPLASH_BLUR_RADIUS));
+        self.splash_frost_tex = None;
+        self.splash_grab_tex = None;
+        self.splash_capture_phase = Some(self.splash.phase());
+    }
+
+    fn maybe_recapture_splash(&mut self) {
+        if !self.splash.active() {
+            if self.splash_capture_phase.is_some() {
+                self.splash_frost = None;
+                self.splash_grab = None;
+                self.splash_frost_tex = None;
+                self.splash_grab_tex = None;
+                self.splash_capture_phase = None;
+            }
+            return;
+        }
+        let phase = self.splash.phase();
+        if self.splash_capture_phase == Some(phase) {
+            return;
+        }
+        if phase.spec().recapture_ms >= 0 {
+            self.capture_splash();
+        } else {
+            self.splash_capture_phase = Some(phase);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -205,6 +263,7 @@ impl AssistRuntime {
             self.splash.tick((now_ms - self.last_ms) as i32);
         }
         self.last_ms = now_ms;
+        self.maybe_recapture_splash();
 
         let sample = AssistSample {
             now_ms,
@@ -215,6 +274,13 @@ impl AssistRuntime {
         };
 
         if self.splash.active() {
+            self.splash.on_gaze(
+                now_ms,
+                valid,
+                x,
+                y,
+                AssistRect::new(0.0, 0.0, screen.w, screen.h),
+            );
             return;
         }
 
@@ -439,12 +505,6 @@ impl AssistRuntime {
         Some(name.to_string())
     }
 
-    pub fn skip_splash(&mut self) {
-        if self.splash.active() {
-            self.splash.skip();
-        }
-    }
-
     pub fn click_loop_armed(&self) -> bool {
         self.click_loop.armed()
     }
@@ -533,6 +593,56 @@ fn apply_look_output(
             let _ = vigem::set_axis("rx", out.stick_x);
             let _ = vigem::set_axis("ry", out.stick_y);
         }
+    }
+}
+
+/// Cheap frost: downscale then upscale. Matches Qt `downscaleBlur`.
+pub fn downscale_blur(src: &SplashBitmap, radius: f64) -> SplashBitmap {
+    if src.width == 0 || src.height == 0 || radius < 1.0 {
+        return src.clone();
+    }
+    let factor = ((radius / 2.0).round() as u32).clamp(2, 12);
+    let small_w = (src.width / factor).max(1);
+    let small_h = (src.height / factor).max(1);
+    let small = resample(src, small_w, small_h);
+    resample(&small, src.width, src.height)
+}
+
+fn resample(src: &SplashBitmap, width: u32, height: u32) -> SplashBitmap {
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    if src.width == 0 || src.height == 0 {
+        return SplashBitmap {
+            width,
+            height,
+            rgba,
+        };
+    }
+    for y in 0..height {
+        let src_y = (y as f32 + 0.5) * src.height as f32 / height as f32 - 0.5;
+        let y0 = src_y.floor().clamp(0.0, (src.height - 1) as f32) as u32;
+        let y1 = (y0 + 1).min(src.height - 1);
+        let fy = (src_y - y0 as f32).clamp(0.0, 1.0);
+        for x in 0..width {
+            let src_x = (x as f32 + 0.5) * src.width as f32 / width as f32 - 0.5;
+            let x0 = src_x.floor().clamp(0.0, (src.width - 1) as f32) as u32;
+            let x1 = (x0 + 1).min(src.width - 1);
+            let fx = (src_x - x0 as f32).clamp(0.0, 1.0);
+            let i00 = ((y0 * src.width + x0) * 4) as usize;
+            let i10 = ((y0 * src.width + x1) * 4) as usize;
+            let i01 = ((y1 * src.width + x0) * 4) as usize;
+            let i11 = ((y1 * src.width + x1) * 4) as usize;
+            let dst = ((y * width + x) * 4) as usize;
+            for c in 0..4 {
+                let top = src.rgba[i00 + c] as f32 * (1.0 - fx) + src.rgba[i10 + c] as f32 * fx;
+                let bot = src.rgba[i01 + c] as f32 * (1.0 - fx) + src.rgba[i11 + c] as f32 * fx;
+                rgba[dst + c] = (top * (1.0 - fy) + bot * fy).round() as u8;
+            }
+        }
+    }
+    SplashBitmap {
+        width,
+        height,
+        rgba,
     }
 }
 
