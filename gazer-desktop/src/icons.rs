@@ -271,9 +271,9 @@ mod tests {
     fn raster_fills_and_centers_real_svg_icon() {
         let svg_path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/icons/svg/settings.svg");
-        let image = raster(&svg_path, 48, Rgba::new(255, 255, 255, 255))
+        let image = raster(&svg_path, 48, Rgba { r: 255, g: 255, b: 255, a: 255 })
             .expect("settings.svg should rasterize");
-        assert_eq!(image.size, [48, 48]);
+        assert_eq!(image.size(), [48, 48]);
         let mut lit = 0usize;
         let mut min_x = 48usize;
         let mut max_x = 0usize;
@@ -281,7 +281,7 @@ mod tests {
         let mut max_y = 0usize;
         for y in 0..48 {
             for x in 0..48 {
-                if image.pixels[y * 48 + x].a() > 128 {
+                if image.pixels()[y * 48 + x].a() > 128 {
                     lit += 1;
                     min_x = min_x.min(x);
                     max_x = max_x.max(x);
