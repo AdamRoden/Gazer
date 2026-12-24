@@ -269,8 +269,8 @@ mod tests {
 
     #[test]
     fn raster_fills_and_centers_real_svg_icon() {
-        let svg_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../resources/icons/svg/settings.svg");
+        let svg_path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/icons/svg/settings.svg");
         let image = raster(&svg_path, 48, Rgba::new(255, 255, 255, 255))
             .expect("settings.svg should rasterize");
         assert_eq!(image.size, [48, 48]);
@@ -290,8 +290,17 @@ mod tests {
                 }
             }
         }
-        assert!(lit > 300, "expected substantial ink coverage, got {lit} pixels");
-        assert!(max_x - min_x >= 32, "icon width too small: {min_x}..={max_x}");
-        assert!(max_y - min_y >= 32, "icon height too small: {min_y}..={max_y}");
+        assert!(
+            lit > 300,
+            "expected substantial ink coverage, got {lit} pixels"
+        );
+        assert!(
+            max_x - min_x >= 32,
+            "icon width too small: {min_x}..={max_x}"
+        );
+        assert!(
+            max_y - min_y >= 32,
+            "icon height too small: {min_y}..={max_y}"
+        );
     }
 }
