@@ -76,6 +76,16 @@ pub struct BoardView {
     last_aim: Option<(f64, f64)>,
     lint_spans: Vec<(i32, i32)>,
     phrase_advances: Vec<f32>,
+    phrase_line_height: f32,
+    phrase_edit_ms: i64,
+    phrase_seen_caret: i32,
+    phrase_seen_text: String,
+    copy_ack_until_ms: i64,
+    copy_dwell_started_ms: i64,
+    copy_hot: bool,
+    frost_tex: Option<egui::TextureHandle>,
+    frost_size: (u32, u32),
+    frost_radius: f64,
     assist: AssistRuntime,
     head_preview: HeadPreview,
     preview_open: bool,
@@ -129,6 +139,16 @@ impl BoardView {
             last_aim: None,
             lint_spans: Vec::new(),
             phrase_advances: Vec::new(),
+            phrase_line_height: 24.0,
+            phrase_edit_ms: 0,
+            phrase_seen_caret: -1,
+            phrase_seen_text: String::new(),
+            copy_ack_until_ms: 0,
+            copy_dwell_started_ms: 0,
+            copy_hot: false,
+            frost_tex: None,
+            frost_size: (0, 0),
+            frost_radius: 0.0,
             assist: AssistRuntime::new(),
             head_preview: HeadPreview::new(),
             preview_open: false,
@@ -328,36 +348,169 @@ impl BoardView {
         let Some((x, y)) = self.last_aim else {
             return;
         };
-        let pad_x = 12.0;
-        let pad_y = 6.0;
-        let local_x = (x - hit.rect.x - pad_x) as f32;
-        let local_y = (y - hit.rect.y - pad_y) as f32;
-        let width = (hit.rect.w - pad_x * 2.0).max(1.0) as f32;
         let measured = crate::phrase::uniform_advances(&phrase.text, 10.0);
         let advances = if self.phrase_advances.len() == phrase.text.encode_utf16().count() {
             self.phrase_advances.as_slice()
         } else {
             measured.as_slice()
         };
-        if let Some((start, end)) =
-            crate::phrase::word_at_point(&phrase.text, advances, width, 22.0, local_x, local_y)
-        {
-            let picked = gazer_core::select_word_range(
-                phrase.caret_utf16,
-                phrase.sel_start,
-                phrase.sel_end,
-                start,
-                end,
-                phrase.shift || self.mods.down("shift"),
-            );
-            phrase.caret_utf16 = picked.caret;
-            phrase.sel_start = picked.sel_start;
-            phrase.sel_end = picked.sel_end;
+        let line_height = self.phrase_line_height.max(1.0);
+        let frame = phrase_frame_for_hit(hit, phrase, advances, line_height);
+        let local_x = (x - hit.rect.x) as f32 - frame.text.x;
+        let local_y = (y - hit.rect.y) as f32 - frame.text.y;
+        let lines = gazer_core::layout_phrase_in_frame(&phrase.text, advances, &frame, line_height);
+        let words = gazer_core::word_spans(&lines, &gazer_core::word_tokens(&phrase.text));
+        let word = gazer_core::word_index_at(&words, local_x, local_y);
+        if word >= 0 {
+            if let Some(span) = words.get(word as usize) {
+                let picked = gazer_core::select_word_range(
+                    phrase.caret_utf16,
+                    phrase.sel_start,
+                    phrase.sel_end,
+                    span.start,
+                    span.end,
+                    phrase.shift || self.mods.down("shift"),
+                );
+                phrase.caret_utf16 = picked.caret;
+                phrase.sel_start = picked.sel_start;
+                phrase.sel_end = picked.sel_end;
+                return;
+            }
+        }
+        phrase.caret_utf16 = gazer_core::caret_at_point(&lines, local_x, local_y);
+        phrase.clear_selection();
+    }
+
+    fn copy_phrase_selection(&mut self, phrase: &Phrase, now_ms: i64) {
+        let text = phrase.selected_text();
+        if text.is_empty() {
             return;
         }
-        phrase.caret_utf16 =
-            crate::phrase::caret_from_point(&phrase.text, advances, width, 22.0, local_x, local_y);
-        phrase.clear_selection();
+        self.session.set_clipboard(&text);
+        self.copy_ack_until_ms = now_ms + 1000;
+        self.copy_hot = false;
+        self.copy_dwell_started_ms = 0;
+    }
+
+    fn copy_bubble_shown(&self, phrase: &Phrase, now_ms: i64) -> bool {
+        (phrase.sel_end > phrase.sel_start && phrase.sel_start >= 0)
+            || self.copy_ack_until_ms > now_ms
+    }
+
+    fn copy_bubble_rect(layout: &BoardLayout, viewport: egui::Rect) -> Option<egui::Rect> {
+        let target = layout
+            .targets
+            .iter()
+            .find(|target| phrase_display(target))?;
+        let rect = chip_rect(viewport.min, target);
+        Some(copy_bubble_rect(rect, viewport))
+    }
+
+    fn copy_bubble_hit(
+        &self,
+        layout: &BoardLayout,
+        phrase: &Phrase,
+        viewport: egui::Rect,
+        pointer: egui::Pos2,
+    ) -> bool {
+        if !self.copy_bubble_shown(phrase, self.now_ms) || self.copy_ack_until_ms > self.now_ms {
+            return false;
+        }
+        Self::copy_bubble_rect(layout, viewport).is_some_and(|copy| copy.contains(pointer))
+    }
+
+    fn copy_bubble_view(&self, phrase: &Phrase, now_ms: i64, _progress: f32) -> CopyBubbleView {
+        let shown = self.copy_bubble_shown(phrase, now_ms);
+        let ack = self.copy_ack_until_ms > now_ms;
+        let dwell = if self.copy_hot && self.copy_dwell_started_ms > 0 && !ack {
+            ((now_ms - self.copy_dwell_started_ms) as f32 / 600.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        CopyBubbleView {
+            shown,
+            hot: self.copy_hot && !ack,
+            progress: dwell,
+            ack,
+        }
+    }
+
+    fn tick_copy_bubble(
+        &mut self,
+        layout: &BoardLayout,
+        phrase: &mut Phrase,
+        viewport: egui::Rect,
+        now_ms: i64,
+    ) {
+        if self.copy_ack_until_ms > 0 && now_ms >= self.copy_ack_until_ms {
+            self.copy_ack_until_ms = 0;
+        }
+        if !self.copy_bubble_shown(phrase, now_ms) {
+            self.copy_hot = false;
+            self.copy_dwell_started_ms = 0;
+            return;
+        }
+        let Some(copy) = Self::copy_bubble_rect(layout, viewport) else {
+            return;
+        };
+        let hot = self.last_aim.is_some_and(|(x, y)| {
+            copy.contains(egui::pos2(
+                viewport.min.x + x as f32,
+                viewport.min.y + y as f32,
+            ))
+        });
+        if hot && self.copy_ack_until_ms <= now_ms {
+            if !self.copy_hot {
+                self.copy_dwell_started_ms = now_ms;
+            }
+            self.copy_hot = true;
+            if now_ms - self.copy_dwell_started_ms >= 600 {
+                self.copy_phrase_selection(phrase, now_ms);
+            }
+        } else {
+            self.copy_hot = false;
+            self.copy_dwell_started_ms = 0;
+        }
+    }
+
+    fn refresh_frost(&mut self, ctx: &egui::Context, viewport: egui::Rect, layout: &BoardLayout) {
+        let radius = layout_max_blur(layout);
+        if radius <= 0.0 {
+            self.frost_tex = None;
+            self.frost_size = (0, 0);
+            self.frost_radius = 0.0;
+            return;
+        }
+        let width = viewport.width().round().max(1.0) as u32;
+        let height = viewport.height().round().max(1.0) as u32;
+        if self.frost_tex.is_some()
+            && self.frost_size == (width, height)
+            && (self.frost_radius - radius).abs() < 0.01
+        {
+            return;
+        }
+        let (screen_w, screen_h) = inject::primary_pixels();
+        let grab_w = screen_w.max(width as i32);
+        let grab_h = screen_h.max(height as i32);
+        let Some(rgba) = crate::assist::capture(0, 0, grab_w, grab_h) else {
+            self.frost_tex = None;
+            self.frost_size = (width, height);
+            self.frost_radius = radius;
+            return;
+        };
+        let grab = crate::assist::SplashBitmap {
+            width: grab_w.max(1) as u32,
+            height: grab_h.max(1) as u32,
+            rgba,
+        };
+        let blurred = crate::assist::downscale_blur(&grab, radius);
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [blurred.width as usize, blurred.height as usize],
+            &blurred.rgba,
+        );
+        self.frost_tex = Some(ctx.load_texture("gazer-frost", image, egui::TextureOptions::LINEAR));
+        self.frost_size = (width, height);
+        self.frost_radius = radius;
     }
 
     fn run_command(
@@ -585,6 +738,7 @@ impl BoardView {
             .capture_display()
             .unwrap_or_else(|| phrase.text.clone());
         self.phrase_advances = measure_phrase_advances(ui.ctx(), &phrase_text);
+        self.phrase_line_height = measure_phrase_line_height(ui.ctx());
         self.refresh_compose(phrase);
         self.session.set_frame(
             phrase.shift || self.mods.down("shift"),
@@ -611,6 +765,14 @@ impl BoardView {
         let now = ui.input(|input| input.time);
         let now_ms = (now * 1000.0) as i64;
         self.now_ms = now_ms;
+        if self.phrase_edit_ms == 0 {
+            self.phrase_edit_ms = now_ms;
+        }
+        if phrase.caret_utf16 != self.phrase_seen_caret || phrase.text != self.phrase_seen_text {
+            self.phrase_edit_ms = now_ms;
+            self.phrase_seen_caret = phrase.caret_utf16;
+            self.phrase_seen_text = phrase.text.clone();
+        }
         self.mods.set_now(now_ms);
         let _ = self.mods.tick_timeouts();
         if self.session.dwell_suspended() != self.last_dwell_suspend {
@@ -808,12 +970,22 @@ impl BoardView {
             || self.session.look_to_mouse()
             || self.session.dwell_suspended()
             || layout_has_head_preview(&layout)
+            || layout.targets.iter().any(phrase_display)
+            || phrase.sel_end > phrase.sel_start
+            || self.copy_ack_until_ms > now_ms
         {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
+        self.tick_copy_bubble(&layout, phrase, viewport, now_ms);
+        self.refresh_frost(ui.ctx(), viewport, &layout);
         self.painted.clear();
         let theme = Theme::from_settings(self.session.settings_doc());
+        let frost = FrostPaint {
+            texture: self.frost_tex.as_ref().map(egui::TextureHandle::id),
+            origin: viewport.min,
+            size: viewport.size(),
+        };
         let look = PaintLook {
             gaze_id: snap.hovered_id.clone(),
             progress: snap.progress as f32,
@@ -837,15 +1009,24 @@ impl BoardView {
             &theme,
             &mut self.icons,
             &mut self.painted,
+            frost,
         );
+        let caret_on = gazer_core::caret_shown(now_ms, self.phrase_edit_ms);
+        let copy_view = self.copy_bubble_view(phrase, now_ms, snap.progress as f32);
         paint_compose_chrome(
+            ui.ctx(),
             &painter,
+            &mut self.icons,
             viewport.min,
+            viewport,
             &layout,
             phrase,
             &self.lint_spans,
             &theme,
             &self.phrase_advances,
+            self.phrase_line_height,
+            caret_on,
+            copy_view,
         );
         paint_head_widgets(
             ui.ctx(),
@@ -889,6 +1070,10 @@ impl BoardView {
             }
             let x = f64::from(pointer.x - viewport.min.x);
             let y = f64::from(pointer.y - viewport.min.y);
+            if self.copy_bubble_hit(&layout, phrase, viewport, pointer) {
+                self.copy_phrase_selection(phrase, now_ms);
+                return;
+            }
             let Some(hit) = hit_board_scene(&layout.surfaces, &layout.targets, x, y) else {
                 return;
             };
@@ -898,20 +1083,6 @@ impl BoardView {
             }
             if !live_target(hit, self.session.dwell_suspended()) && !phrase_display(hit) {
                 return;
-            }
-            if phrase_display(hit) && phrase.sel_end > phrase.sel_start {
-                let rect = chip_rect(viewport.min, hit);
-                let copy = egui::Rect::from_center_size(
-                    egui::pos2(rect.center().x, rect.top() - 28.0),
-                    egui::vec2(56.0, 56.0),
-                );
-                if copy.contains(pointer) {
-                    let text = phrase.selected_text();
-                    if !text.is_empty() {
-                        self.session.set_clipboard(&text);
-                    }
-                    return;
-                }
             }
             if self.activate_target(hit, phrase) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1890,6 +2061,31 @@ impl PaintLook {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FrostPaint {
+    texture: Option<egui::TextureId>,
+    origin: egui::Pos2,
+    size: egui::Vec2,
+}
+
+impl FrostPaint {
+    fn none() -> Self {
+        Self {
+            texture: None,
+            origin: egui::Pos2::ZERO,
+            size: egui::Vec2::ZERO,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CopyBubbleView {
+    shown: bool,
+    hot: bool,
+    progress: f32,
+    ack: bool,
+}
+
 fn aim_key(target: &BoardTarget) -> String {
     format!("{}:{}", target.page_id, target.id)
 }
@@ -2101,8 +2297,37 @@ fn phrase_display(target: &BoardTarget) -> bool {
     target.page_id == "compose" && target.id == "phrase"
 }
 
+fn measure_phrase_line_height(ctx: &egui::Context) -> f32 {
+    let font = fonts::font_id(fonts::pt_to_px(gazer_core::PHRASE_FONT_PT), false, false);
+    ctx.fonts_mut(|fonts| fonts.row_height(&font)).max(1.0)
+}
+
+fn phrase_frame_for_hit(
+    hit: &BoardTarget,
+    phrase: &Phrase,
+    advances: &[f32],
+    line_height: f32,
+) -> gazer_core::PhraseTextFrame {
+    let raw = gazer_core::layout_phrase(
+        &phrase.text,
+        advances,
+        (hit.rect.w as f32 - gazer_core::PHRASE_PAD_X * 2.0).max(1.0),
+        line_height,
+    );
+    let block = gazer_core::phrase_block_height(&raw, line_height);
+    gazer_core::phrase_text_frame(
+        0.0,
+        0.0,
+        hit.rect.w as f32,
+        hit.rect.h as f32,
+        !hit.caption.is_empty(),
+        line_height,
+        block,
+    )
+}
+
 fn measure_phrase_advances(ctx: &egui::Context, text: &str) -> Vec<f32> {
-    let font = fonts::font_id(fonts::pt_to_px(18.0), false, false);
+    let font = fonts::font_id(fonts::pt_to_px(gazer_core::PHRASE_FONT_PT), false, false);
     let mut out = Vec::new();
     let mut utf16 = 0usize;
     for ch in text.chars() {
@@ -2127,6 +2352,7 @@ fn paint_layout(
     theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<PaintedRegion>,
+    frost: FrostPaint,
 ) {
     let origin = viewport.min;
     let screen = BoardRect {
@@ -2138,11 +2364,11 @@ fn paint_layout(
     for page_id in page_paint_order(layout) {
         paint_page_layer(
             ctx, painter, origin, screen, layout, &page_id, false, look, session, theme, icons,
-            painted,
+            painted, frost,
         );
         paint_page_layer(
             ctx, painter, origin, screen, layout, &page_id, true, look, session, theme, icons,
-            painted,
+            painted, frost,
         );
     }
 }
@@ -2180,13 +2406,14 @@ fn paint_page_layer(
     theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<PaintedRegion>,
+    frost: FrostPaint,
 ) {
     let canvas = page_canvas(layout, page_id, theme);
     let opacity = look.opacity_for(page_id);
     for surface in &layout.surfaces {
         if surface.page_id == page_id && surface.shell == shell {
             painted.push(painted_surface(origin, surface));
-            paint_surface(painter, origin, surface, theme, canvas, 1.0, opacity);
+            paint_surface(painter, origin, surface, theme, canvas, 1.0, opacity, frost);
         }
     }
     for pass_zones in [false, true] {
@@ -2200,7 +2427,7 @@ fn paint_page_layer(
             }
             paint_live_target(
                 ctx, painter, origin, screen, target, look, session, theme, canvas, opacity, icons,
-                painted,
+                painted, frost,
             );
         }
     }
@@ -2220,6 +2447,7 @@ fn paint_live_target(
     opacity: f32,
     icons: &mut Icons,
     painted: &mut Vec<PaintedRegion>,
+    frost: FrostPaint,
 ) {
     let key = aim_key(target);
     let on_hover = look.gaze_id == key;
@@ -2261,6 +2489,11 @@ fn paint_live_target(
             }
         }
     }
+    if role == "slider" {
+        if let Some(draft) = session.color_draft() {
+            live.progress_color = draft.to_string();
+        }
+    }
     let mut label =
         if role == "slider" && (live.id.ends_with("track_h") || live.id.ends_with("track_a")) {
             color_slider_label(session, &live)
@@ -2291,6 +2524,7 @@ fn paint_live_target(
         locked,
         &ProgressChrome::from_session(session),
         icons,
+        frost,
     );
 }
 
@@ -2432,6 +2666,7 @@ fn page_canvas(layout: &BoardLayout, page_id: &str, theme: &Theme) -> Rgba {
         .unwrap_or(theme.bg_main)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_surface(
     painter: &egui::Painter,
     origin: egui::Pos2,
@@ -2440,6 +2675,7 @@ fn paint_surface(
     canvas: Rgba,
     scale: f32,
     opacity: f32,
+    frost: FrostPaint,
 ) {
     paint_chrome(
         painter,
@@ -2458,6 +2694,7 @@ fn paint_surface(
         true,
         scale,
         opacity,
+        frost,
     );
 }
 
@@ -2479,6 +2716,7 @@ fn paint_target(
     locked: bool,
     chrome: &ProgressChrome,
     icons: &mut Icons,
+    frost: FrostPaint,
 ) {
     let painter = match target.clip {
         Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
@@ -2533,6 +2771,7 @@ fn paint_target(
                 false,
                 scale,
                 opacity,
+                frost,
             );
             paint_pie_preview(&painter, rect, &target.caption, theme, scale);
         }
@@ -2554,6 +2793,7 @@ fn paint_target(
                 false,
                 scale,
                 opacity,
+                frost,
             );
             paint_slider(
                 &painter, rect, theme, caption, progress, chrome, target, canvas, scale,
@@ -2577,6 +2817,7 @@ fn paint_target(
                 false,
                 scale,
                 opacity,
+                frost,
             );
             paint_scrollbar(&painter, rect, theme, &target.caption, scale);
         }
@@ -2617,6 +2858,7 @@ fn paint_target(
                 false,
                 scale,
                 opacity,
+                frost,
             );
             paint_chip_content(
                 ctx,
@@ -2649,6 +2891,7 @@ fn paint_target(
                 true,
                 scale,
                 opacity,
+                frost,
             );
             paint_toggle(
                 ctx,
@@ -2690,6 +2933,7 @@ fn paint_target(
                     true,
                     scale,
                     opacity,
+                    frost,
                 );
                 let content = rect.with_max_x(rect.right() - control_mark(rect));
                 paint_chip_content(
@@ -2716,6 +2960,7 @@ fn paint_target(
                 target.interactive,
                 scale,
                 opacity,
+                frost,
             );
             paint_chip_content(
                 ctx,
@@ -2804,6 +3049,7 @@ fn paint_chrome(
     interactive: bool,
     scale: f32,
     opacity: f32,
+    frost: FrostPaint,
 ) {
     let painter = match clip {
         Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
@@ -2814,8 +3060,10 @@ fn paint_chrome(
     if background.trim().is_empty() && interactive {
         fill = theme.resolve_fill("", canvas, hovered, active);
     }
-    if let Some(radius) = blur.filter(|value| *value > 0.0) {
+    let frosted = blur.filter(|value| *value > 0.0);
+    if let Some(radius) = frosted {
         fill = frost_fill(fill, canvas, radius);
+        paint_frost_backdrop(&painter, rect, corners, frost, fill.a);
     }
     fill = fade_color(fill, opacity);
     if fill.a > 0 {
@@ -3129,6 +3377,49 @@ fn frost_fill(fill: Rgba, canvas: Rgba, _blur: f64) -> Rgba {
     }
 }
 
+fn paint_frost_backdrop(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    corners: [f32; 4],
+    frost: FrostPaint,
+    _tint_alpha: u8,
+) {
+    let Some(texture) = frost.texture else {
+        return;
+    };
+    if frost.size.x < 1.0 || frost.size.y < 1.0 || rect.width() < 1.0 || rect.height() < 1.0 {
+        return;
+    }
+    let uv = egui::Rect::from_min_max(
+        egui::pos2(
+            ((rect.left() - frost.origin.x) / frost.size.x).clamp(0.0, 1.0),
+            ((rect.top() - frost.origin.y) / frost.size.y).clamp(0.0, 1.0),
+        ),
+        egui::pos2(
+            ((rect.right() - frost.origin.x) / frost.size.x).clamp(0.0, 1.0),
+            ((rect.bottom() - frost.origin.y) / frost.size.y).clamp(0.0, 1.0),
+        ),
+    );
+    let clipped = painter.with_clip_rect(rect);
+    clipped.image(texture, rect, uv, egui::Color32::WHITE);
+    let _ = corners;
+}
+
+fn layout_max_blur(layout: &BoardLayout) -> f64 {
+    let mut blur = 0.0;
+    for surface in &layout.surfaces {
+        if let Some(value) = surface.blur {
+            blur = f64::max(blur, value);
+        }
+    }
+    for target in &layout.targets {
+        if let Some(value) = target.blur {
+            blur = f64::max(blur, value);
+        }
+    }
+    blur
+}
+
 fn paint_edges(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -3415,6 +3706,9 @@ fn paint_chip_content(
     scale: f32,
     _row: bool,
 ) {
+    if phrase_display(target) {
+        return;
+    }
     let style = target.text_style.trim().to_ascii_lowercase();
     if style == "row" {
         paint_row_style(ctx, painter, icons, target, rect, caption, fg, theme, scale);
@@ -3473,12 +3767,18 @@ fn paint_chip_content(
         };
         let (start, min, bold, mono) = type_metrics(&style, scale);
         let key_fill = style == "key" && !has_icon;
+        let stacked = !target.caption.is_empty() && target.caption != caption;
+        let (label_box, cap_box) = if stacked {
+            stacked_label_caption(text_box, start, scale)
+        } else {
+            (text_box, egui::Rect::NOTHING)
+        };
         if key_fill {
-            paint_key_glyph(painter, text_box, caption, color32(fg), scale);
+            paint_key_glyph(painter, label_box, caption, color32(fg), scale);
         } else {
             paint_fitted_text_aligned(
                 painter,
-                text_box,
+                label_box,
                 caption,
                 start,
                 min,
@@ -3494,14 +3794,10 @@ fn paint_chip_content(
                 align,
             );
         }
-        if !target.caption.is_empty() && target.caption != caption {
-            let cap = egui::Rect::from_min_max(
-                egui::pos2(text_box.left(), text_box.center().y + 2.0 * scale),
-                text_box.max,
-            );
+        if stacked {
             paint_fitted_text_aligned(
                 painter,
-                cap,
+                cap_box,
                 &target.caption,
                 fonts::pt_to_px(12.0) * scale,
                 fonts::pt_to_px(9.0) * scale,
@@ -3509,22 +3805,6 @@ fn paint_chip_content(
                 false,
                 false,
                 align,
-            );
-        } else if !target.caption.is_empty() && caption == target.label {
-            let cap = egui::Rect::from_min_max(
-                egui::pos2(rect.left() + 6.0 * scale, rect.bottom() - 18.0 * scale),
-                egui::pos2(rect.right() - 6.0 * scale, rect.bottom() - 4.0 * scale),
-            );
-            paint_fitted_text_aligned(
-                painter,
-                cap,
-                &target.caption,
-                fonts::pt_to_px(12.0) * scale,
-                fonts::pt_to_px(9.0) * scale,
-                color32(theme.text_secondary),
-                false,
-                false,
-                TextAlign::Center,
             );
         }
     } else if !target.caption.is_empty() {
@@ -3544,6 +3824,108 @@ fn paint_chip_content(
 
 fn phrase_pad(rect: egui::Rect, scale: f32) -> egui::Rect {
     rect.shrink2(egui::vec2(12.0 * scale, 6.0 * scale))
+}
+
+/// Label in the upper band, caption below it. Matches Qt `paintLabel` / `phraseTextFrame`.
+pub(crate) fn stacked_label_caption(
+    pad: egui::Rect,
+    label_px: f32,
+    scale: f32,
+) -> (egui::Rect, egui::Rect) {
+    let cap_line = fonts::pt_to_px(12.0) * scale;
+    let reserved = cap_line + 2.0 * scale;
+    let _ = label_px;
+    let label_h = (pad.height() - reserved)
+        .max(1.0)
+        .min(pad.height().max(1.0));
+    let label = egui::Rect::from_min_size(pad.min, egui::vec2(pad.width(), label_h));
+    let cap_top = (label.bottom() + 2.0 * scale).min(pad.bottom());
+    let caption = egui::Rect::from_min_max(
+        egui::pos2(pad.left(), cap_top),
+        egui::pos2(pad.right(), pad.bottom().max(cap_top + 1.0)),
+    );
+    (label, caption)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RowStyleSplit {
+    pub name_limit: f32,
+    pub meta_w: f32,
+}
+
+/// Place the caption after the label when both fit; otherwise elide. Matches Qt `paintRowStyle`.
+pub(crate) fn row_style_split(
+    name_width: f32,
+    natural_name: f32,
+    natural_meta: f32,
+    gap: f32,
+    scale: f32,
+) -> RowStyleSplit {
+    if natural_meta <= 0.0 || name_width <= gap + 48.0 * scale {
+        return RowStyleSplit {
+            name_limit: name_width,
+            meta_w: 0.0,
+        };
+    }
+    if natural_name + gap + natural_meta <= name_width {
+        return RowStyleSplit {
+            name_limit: natural_name,
+            meta_w: natural_meta,
+        };
+    }
+    let mut meta_w = natural_meta.min((name_width * 0.40).max(48.0 * scale));
+    meta_w = meta_w.min(name_width - 24.0 * scale - gap);
+    let name_limit = (name_width - meta_w - gap).max(24.0 * scale);
+    RowStyleSplit { name_limit, meta_w }
+}
+
+fn text_width(painter: &egui::Painter, text: &str, font: egui::FontId) -> f32 {
+    if text.is_empty() {
+        return 0.0;
+    }
+    painter
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE)
+        .size()
+        .x
+}
+
+fn elide_to_width(painter: &egui::Painter, text: &str, font: egui::FontId, max_w: f32) -> String {
+    if text.is_empty() || max_w <= 0.0 {
+        return String::new();
+    }
+    if text_width(painter, text, font.clone()) <= max_w + 0.5 {
+        return text.to_string();
+    }
+    let ellipsis = "…";
+    let ellipsis_w = text_width(painter, ellipsis, font.clone());
+    if ellipsis_w >= max_w {
+        return ellipsis.to_string();
+    }
+    let mut chars: Vec<char> = text.chars().collect();
+    while !chars.is_empty() {
+        chars.pop();
+        let mut candidate: String = chars.iter().collect();
+        candidate.push('…');
+        if text_width(painter, &candidate, font.clone()) <= max_w + 0.5 {
+            return candidate;
+        }
+    }
+    ellipsis.to_string()
+}
+
+fn paint_line_text(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+) {
+    if text.is_empty() || rect.width() < 1.0 || rect.height() < 1.0 {
+        return;
+    }
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let pos = egui::pos2(rect.left(), rect.center().y - galley.size().y * 0.5);
+    painter.galley(pos, galley, color);
 }
 
 fn text_align_for(target: &BoardTarget) -> TextAlign {
@@ -3616,42 +3998,38 @@ fn paint_row_style(
     let name_width = (box_.right() - text_left).max(0.0);
     let caption_meta = target.caption.trim();
     let gap = 10.0 * scale;
-    let mut name_limit = name_width;
-    let mut meta_w = 0.0;
-    if !caption_meta.is_empty() && name_width > gap + 48.0 * scale {
-        meta_w = (name_width * 0.40)
-            .max(48.0 * scale)
-            .min(name_width - 24.0 * scale - gap);
-        name_limit = (name_width - meta_w - gap).max(24.0 * scale);
-    }
-    paint_fitted_text_aligned(
+    let name_font = fonts::font_id(fonts::pt_to_px(16.0) * scale, true, false);
+    let meta_font = fonts::font_id(fonts::pt_to_px(13.0) * scale, false, false);
+    let natural_name = text_width(painter, caption, name_font.clone());
+    let natural_meta = if caption_meta.is_empty() {
+        0.0
+    } else {
+        text_width(painter, caption_meta, meta_font.clone())
+    };
+    let split = row_style_split(name_width, natural_name, natural_meta, gap, scale);
+    let name = elide_to_width(painter, caption, name_font.clone(), split.name_limit);
+    let name_drawn = text_width(painter, &name, name_font.clone()).min(split.name_limit);
+    paint_line_text(
         painter,
         egui::Rect::from_min_size(
             egui::pos2(text_left, box_.top()),
-            egui::vec2(name_limit.max(1.0), box_.height()),
+            egui::vec2(split.name_limit.max(1.0), box_.height()),
         ),
-        caption,
-        fonts::pt_to_px(16.0) * scale,
-        fonts::pt_to_px(10.0) * scale,
+        &name,
+        name_font,
         color32(fg),
-        true,
-        false,
-        TextAlign::Left,
     );
-    if meta_w > 1.0 {
-        paint_fitted_text_aligned(
+    if split.meta_w > 1.0 {
+        let meta = elide_to_width(painter, caption_meta, meta_font.clone(), split.meta_w);
+        paint_line_text(
             painter,
             egui::Rect::from_min_size(
-                egui::pos2(text_left + name_limit + gap, box_.top()),
-                egui::vec2(meta_w, box_.height()),
+                egui::pos2(text_left + name_drawn + gap, box_.top()),
+                egui::vec2(split.meta_w, box_.height()),
             ),
-            caption_meta,
-            fonts::pt_to_px(13.0) * scale,
-            fonts::pt_to_px(9.0) * scale,
+            &meta,
+            meta_font,
             color32(theme.text_secondary),
-            false,
-            false,
-            TextAlign::Left,
         );
     }
 }
@@ -4078,6 +4456,249 @@ fn paint_slider(
     canvas: Rgba,
     scale: f32,
 ) {
+    let channel = target.caption.trim().to_ascii_lowercase();
+    if channel == "volume" {
+        paint_volume_slider(
+            painter, rect, theme, label, progress, chrome, target, canvas, scale,
+        );
+        return;
+    }
+    let geom = slider_visual(rect, false, scale);
+    let preview = crate::theme::parse_css_color(&target.progress_color)
+        .or_else(|| crate::theme::parse_css_color(&target.background))
+        .unwrap_or(theme.accent);
+    let (t, value_text) = slider_channel_value(&channel, label, preview);
+    paint_slider_channel(painter, geom.track, &channel, preview, scale);
+    painter.rect_stroke(
+        geom.track.shrink(0.5 * scale),
+        geom.track.height() * 0.5,
+        egui::Stroke::new(
+            1.1 * scale,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let name = if target.label.is_empty() {
+        slider_channel_name(&channel)
+    } else {
+        target.label.clone()
+    };
+    paint_line_text(
+        painter,
+        geom.header,
+        &name,
+        fonts::font_id(fonts::pt_to_px(10.0) * scale, true, false),
+        color32(theme.text),
+    );
+    let value_galley = painter.layout_no_wrap(
+        value_text.clone(),
+        fonts::font_id(fonts::pt_to_px(10.0) * scale, false, false),
+        color32(theme.text_secondary),
+    );
+    painter.galley(
+        egui::pos2(
+            geom.header.right() - value_galley.size().x,
+            geom.header.center().y - value_galley.size().y * 0.5,
+        ),
+        value_galley,
+        color32(theme.text_secondary),
+    );
+    let thumb_x = geom.value_left + (geom.value_right - geom.value_left) * t;
+    let thumb = egui::pos2(thumb_x, geom.track_cy);
+    let ring_r = geom.ring_diameter * 0.5;
+    painter.circle_filled(thumb, ring_r, color32(theme.bg_main));
+    painter.circle_stroke(
+        thumb,
+        ring_r,
+        egui::Stroke::new(2.0 * scale, egui::Color32::WHITE),
+    );
+    painter.circle_stroke(
+        thumb,
+        (ring_r - 1.5 * scale).max(1.0),
+        egui::Stroke::new(
+            1.0 * scale,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 90),
+        ),
+    );
+    if progress > 0.01 {
+        let ring =
+            egui::Rect::from_center_size(thumb, egui::vec2(geom.ring_diameter, geom.ring_diameter))
+                .expand(3.0 * scale);
+        paint_progress(
+            painter,
+            ring,
+            f64::from(progress),
+            target,
+            theme,
+            canvas,
+            theme.bg_main,
+            theme.text,
+            chrome,
+            scale,
+            1.0,
+        );
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct SliderVisual {
+    pub header: egui::Rect,
+    pub track: egui::Rect,
+    pub value_left: f32,
+    pub value_right: f32,
+    pub track_cy: f32,
+    pub ring_diameter: f32,
+}
+
+/// Header, 40 px track, and 40/52 px thumb. Matches Qt `SliderTrack::visual`.
+pub(crate) fn slider_visual(cell: egui::Rect, scrubbing: bool, scale: f32) -> SliderVisual {
+    let header_h = (cell.height() * 0.30).clamp(16.0 * scale, 22.0 * scale);
+    let header = egui::Rect::from_min_size(
+        egui::pos2(cell.left() + 8.0 * scale, cell.top() + 2.0 * scale),
+        egui::vec2((cell.width() - 16.0 * scale).max(1.0), header_h),
+    );
+    let track_h = 40.0 * scale;
+    let ring_diameter = if scrubbing {
+        52.0 * scale
+    } else {
+        40.0 * scale
+    };
+    let inset = ring_diameter * 0.5;
+    let band_top = header.bottom();
+    let band_h = (track_h + 10.0 * scale).max(cell.bottom() - band_top);
+    let track_cy = band_top + band_h * 0.5;
+    let track = egui::Rect::from_min_size(
+        egui::pos2(cell.left() + 6.0 * scale, track_cy - track_h * 0.5),
+        egui::vec2((cell.width() - 12.0 * scale).max(8.0 * scale), track_h),
+    );
+    let mut value_left = track.left() + inset;
+    let mut value_right = track.right() - inset;
+    if value_right <= value_left + 1.0 {
+        let mid = track.center().x;
+        value_left = mid - 1.0;
+        value_right = mid + 1.0;
+    }
+    SliderVisual {
+        header,
+        track,
+        value_left,
+        value_right,
+        track_cy,
+        ring_diameter,
+    }
+}
+
+fn slider_channel_name(channel: &str) -> String {
+    match channel {
+        "h" | "hue" => "Hue".to_string(),
+        "s" | "sat" => "Saturation".to_string(),
+        "l" | "light" | "lightness" => "Lightness".to_string(),
+        "a" | "alpha" | "opacity" => "Opacity".to_string(),
+        other if !other.is_empty() => other.to_string(),
+        _ => "Value".to_string(),
+    }
+}
+
+fn slider_channel_value(channel: &str, label: &str, preview: Rgba) -> (f32, String) {
+    let parsed = label
+        .trim()
+        .trim_end_matches('%')
+        .parse::<f32>()
+        .ok()
+        .map(|n| (n / 100.0).clamp(0.0, 1.0));
+    match channel {
+        "h" | "hue" => {
+            let (h, _, _, _) = crate::theme::rgb_to_hsv(preview);
+            let t = parsed.unwrap_or(h as f32 / 359.0);
+            (
+                (t).clamp(0.0, 1.0),
+                format!("{}", (t * 359.0).round() as i32),
+            )
+        }
+        "a" | "alpha" | "opacity" => {
+            let t = parsed.unwrap_or(f32::from(preview.a) / 255.0);
+            (
+                t.clamp(0.0, 1.0),
+                format!("{}%", (t * 100.0).round() as i32),
+            )
+        }
+        _ => {
+            let t = parsed.unwrap_or(0.0);
+            let text = if label.trim().is_empty() {
+                format!("{}%", (t * 100.0).round() as i32)
+            } else if label.contains('%') {
+                label.to_string()
+            } else {
+                format!("{}%", label.trim())
+            };
+            (t, text)
+        }
+    }
+}
+
+fn paint_slider_channel(
+    painter: &egui::Painter,
+    track: egui::Rect,
+    channel: &str,
+    preview: Rgba,
+    scale: f32,
+) {
+    let radius = track.height() * 0.5;
+    if matches!(channel, "a" | "alpha" | "opacity") {
+        paint_checker(painter, track, 6.0 * scale);
+    }
+    let steps = 24;
+    for i in 0..steps {
+        let t0 = i as f32 / steps as f32;
+        let t1 = (i + 1) as f32 / steps as f32;
+        let color = slider_channel_color(channel, preview, (t0 + t1) * 0.5);
+        let slice = egui::Rect::from_min_max(
+            egui::pos2(track.left() + track.width() * t0, track.top()),
+            egui::pos2(track.left() + track.width() * t1, track.bottom()),
+        );
+        painter.rect_filled(slice, 0.0, color32(color));
+    }
+    painter.rect_stroke(
+        track,
+        radius,
+        egui::Stroke::new(0.0, egui::Color32::TRANSPARENT),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn slider_channel_color(channel: &str, preview: Rgba, t: f32) -> Rgba {
+    let t = t.clamp(0.0, 1.0);
+    match channel {
+        "h" | "hue" => {
+            let (r, g, b) = hsv_rgb((t * 359.0).round() as i32, 255, 255);
+            Rgba::rgb(r, g, b)
+        }
+        "a" | "alpha" | "opacity" => preview.with_alpha((t * 255.0).round() as u8),
+        _ => {
+            let mut fill = preview;
+            fill.a = ((t * 255.0).round() as u8).max(24);
+            fill
+        }
+    }
+}
+
+fn hsv_rgb(h: i32, s: i32, v: i32) -> (u8, u8, u8) {
+    let color = crate::theme::hsv_to_rgb(h, s as u8, v as u8, 255);
+    (color.r, color.g, color.b)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_volume_slider(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    theme: &Theme,
+    label: &str,
+    progress: f32,
+    chrome: &ProgressChrome,
+    target: &BoardTarget,
+    canvas: Rgba,
+    scale: f32,
+) {
     let t = label
         .trim()
         .trim_end_matches('%')
@@ -4247,7 +4868,16 @@ pub(crate) fn paint_preview(
                 .iter()
                 .filter(|s| s.page_id == page_id && s.shell == shell)
             {
-                paint_surface(painter, origin, surface, theme, canvas, scale, 1.0);
+                paint_surface(
+                    painter,
+                    origin,
+                    surface,
+                    theme,
+                    canvas,
+                    scale,
+                    1.0,
+                    FrostPaint::none(),
+                );
             }
             for pass_zones in [false, true] {
                 for target in layout.targets.iter().filter(|t| {
@@ -4288,6 +4918,7 @@ fn paint_preview_target(
         false,
         &ProgressChrome::preview(),
         icons,
+        FrostPaint::none(),
     );
 }
 
@@ -4493,27 +5124,77 @@ fn paint_arc(
     painter.add(egui::Shape::line(points, stroke));
 }
 
+fn copy_bubble_rect(phrase: egui::Rect, screen: egui::Rect) -> egui::Rect {
+    let r = 28.0;
+    let mut mid_x = phrase.center().x;
+    let min_x = screen.left() + 8.0 + r;
+    let max_x = screen.right() - 8.0 - r;
+    if min_x <= max_x {
+        mid_x = mid_x.clamp(min_x, max_x);
+    }
+    let mut cy = phrase.top() - r;
+    let min_y = screen.top() + 8.0 + r;
+    let max_y = screen.bottom() - 8.0 - r;
+    if min_y <= max_y {
+        cy = cy.clamp(min_y, max_y);
+    }
+    egui::Rect::from_center_size(egui::pos2(mid_x, cy), egui::vec2(r * 2.0, r * 2.0))
+}
+
+fn utf16_slice(text: &str, start: i32, end: i32) -> String {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let start = start.max(0) as usize;
+    let end = (end.max(0) as usize).min(units.len()).max(start);
+    String::from_utf16_lossy(&units[start..end])
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_compose_chrome(
+    ctx: &egui::Context,
     painter: &egui::Painter,
+    icons: &mut Icons,
     origin: egui::Pos2,
+    viewport: egui::Rect,
     layout: &BoardLayout,
     phrase: &Phrase,
     lints: &[(i32, i32)],
     theme: &Theme,
     advances: &[f32],
+    line_height: f32,
+    caret_on: bool,
+    copy: CopyBubbleView,
 ) {
     let Some(target) = layout.targets.iter().find(|target| phrase_display(target)) else {
         return;
     };
     let rect = chip_rect(origin, target);
-    let pad = rect.shrink2(egui::vec2(12.0, 6.0));
     let fallback = crate::phrase::uniform_advances(&phrase.text, 10.0);
     let advances = if advances.len() == phrase.text.encode_utf16().count() {
         advances
     } else {
         fallback.as_slice()
     };
-    let lines = crate::phrase::layout_wrapped(&phrase.text, advances, pad.width().max(1.0), 22.0);
+    let line_height = line_height.max(1.0);
+    let raw = gazer_core::layout_phrase(
+        &phrase.text,
+        advances,
+        (rect.width() - gazer_core::PHRASE_PAD_X * 2.0).max(1.0),
+        line_height,
+    );
+    let block = gazer_core::phrase_block_height(&raw, line_height);
+    let frame = gazer_core::phrase_text_frame(
+        rect.left(),
+        rect.top(),
+        rect.width(),
+        rect.height(),
+        !target.caption.is_empty(),
+        line_height,
+        block,
+    );
+    let lines = gazer_core::layout_phrase_in_frame(&phrase.text, advances, &frame, line_height);
+    let text_origin = egui::pos2(frame.text.x, frame.text.y);
+    let font = fonts::font_id(fonts::pt_to_px(gazer_core::PHRASE_FONT_PT), false, false);
+    let ink = theme.text;
     if phrase.sel_end > phrase.sel_start && phrase.sel_start >= 0 {
         for line in &lines {
             let a = phrase.sel_start.max(line.start);
@@ -4533,51 +5214,177 @@ fn paint_compose_chrome(
                 .unwrap_or(x1);
             painter.rect_filled(
                 egui::Rect::from_min_max(
-                    egui::pos2(pad.left() + x1, pad.top() + line.y),
+                    egui::pos2(text_origin.x + x1, text_origin.y + line.y),
                     egui::pos2(
-                        pad.left() + x2.max(x1 + 2.0),
-                        pad.top() + line.y + line.height,
+                        text_origin.x + x2.max(x1 + 2.0),
+                        text_origin.y + line.y + line.height,
                     ),
                 ),
                 2.0,
                 color32(theme.accent).linear_multiply(0.35),
             );
         }
-        let copy = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.top() - 28.0),
-            egui::vec2(56.0, 56.0),
-        );
-        painter.circle_filled(copy.center(), 28.0, color32(theme.bg_main));
-        painter.circle_stroke(
-            copy.center(),
-            28.0,
-            egui::Stroke::new(2.0, color32(theme.accent)),
-        );
+    }
+    for line in &lines {
+        let slice = utf16_slice(&phrase.text, line.start, line.end);
+        if slice.is_empty() {
+            continue;
+        }
         painter.text(
-            copy.center(),
-            egui::Align2::CENTER_CENTER,
-            "Copy",
-            egui::FontId::proportional(14.0),
-            color32(theme.text),
+            egui::pos2(text_origin.x, text_origin.y + line.y),
+            egui::Align2::LEFT_TOP,
+            slice,
+            font.clone(),
+            color32(ink),
         );
     }
-    let (cx, cy, ch) = gazer_core::caret_xy(&lines, phrase.caret_utf16);
-    painter.line_segment(
-        [
-            egui::pos2(pad.left() + cx, pad.top() + cy),
-            egui::pos2(pad.left() + cx, pad.top() + cy + ch),
-        ],
-        egui::Stroke::new(2.0, color32(theme.accent)),
-    );
+    if caret_on {
+        let (cx, cy, ch) = gazer_core::caret_xy(&lines, phrase.caret_utf16);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(text_origin.x + cx, text_origin.y + cy),
+                egui::vec2(2.0, ch.max(10.0)),
+            ),
+            0.0,
+            color32(ink),
+        );
+    }
+    let proof = theme.danger;
     for (start, end) in lints {
-        let (x1, y1, h1) = gazer_core::caret_xy(&lines, *start);
-        let (x2, _, _) = gazer_core::caret_xy(&lines, *end);
-        painter.line_segment(
-            [
-                egui::pos2(pad.left() + x1, pad.top() + y1 + h1 - 2.0),
-                egui::pos2(pad.left() + x2.max(x1 + 4.0), pad.top() + y1 + h1 - 2.0),
-            ],
-            egui::Stroke::new(1.5, egui::Color32::from_rgb(220, 80, 80)),
+        paint_wavy_proof(painter, &lines, text_origin, *start, *end, proof);
+    }
+    if let Some(caption) = frame.caption {
+        if !target.caption.is_empty() {
+            paint_fitted_text_aligned(
+                painter,
+                egui::Rect::from_min_size(
+                    egui::pos2(caption.x, caption.y),
+                    egui::vec2(caption.w, caption.h),
+                ),
+                &target.caption,
+                fonts::pt_to_px(gazer_core::PHRASE_CAPTION_PT),
+                fonts::pt_to_px(9.0),
+                color32(theme.text_secondary),
+                false,
+                false,
+                TextAlign::Left,
+            );
+        }
+    }
+    if copy.shown {
+        paint_copy_bubble(
+            ctx,
+            painter,
+            icons,
+            copy_bubble_rect(rect, viewport),
+            theme,
+            copy,
+        );
+    }
+}
+
+fn paint_wavy_proof(
+    painter: &egui::Painter,
+    lines: &[gazer_core::PhraseLine],
+    origin: egui::Pos2,
+    start: i32,
+    end: i32,
+    color: Rgba,
+) {
+    if end <= start {
+        return;
+    }
+    let stroke = egui::Stroke::new(1.6, color32(color));
+    for line in lines {
+        let from = start.max(line.start);
+        let to = end.min(line.end);
+        if from >= to {
+            continue;
+        }
+        let x1 = line
+            .cursor_x
+            .get((from - line.start) as usize)
+            .copied()
+            .unwrap_or(0.0);
+        let x2 = line
+            .cursor_x
+            .get((to - line.start) as usize)
+            .copied()
+            .unwrap_or(x1);
+        let left = origin.x + x1.min(x2);
+        let right = origin.x + x1.max(x2);
+        let base = origin.y + line.y + line.height - 2.0;
+        let mut points = Vec::new();
+        let mut x = left;
+        let mut i = 0;
+        while x <= right {
+            let amp = if i & 1 == 1 { 1.15 } else { -1.15 };
+            points.push(egui::pos2(x, base + amp));
+            x += 3.0;
+            i += 1;
+        }
+        if points.len() >= 2 {
+            painter.add(egui::Shape::line(points, stroke));
+        }
+    }
+}
+
+fn paint_copy_bubble(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    icons: &mut Icons,
+    disc: egui::Rect,
+    theme: &Theme,
+    view: CopyBubbleView,
+) {
+    let c = disc.center();
+    let r = disc.width() * 0.5;
+    painter.circle_filled(
+        egui::pos2(c.x, c.y + 2.0),
+        r,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+    );
+    let fill = if view.hot {
+        egui::Color32::from_rgba_unmultiplied(48, 54, 64, 242)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(28, 32, 40, 235)
+    };
+    painter.circle_filled(c, r, fill);
+    painter.circle_stroke(c, r, egui::Stroke::new(2.0, color32(theme.accent)));
+    if view.hot && !view.ack {
+        painter.circle_stroke(
+            c,
+            r + 8.0,
+            egui::Stroke::new(
+                2.0,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+            ),
+        );
+        if view.progress > 0.001 {
+            paint_arc(
+                painter,
+                c,
+                r + 8.0,
+                f64::from(view.progress),
+                egui::Stroke::new(4.0, egui::Color32::WHITE),
+            );
+        }
+    }
+    let side = r * 1.35;
+    let icon = egui::Rect::from_center_size(c, egui::vec2(side, side));
+    let tint = if view.ack {
+        Rgba::rgb(0x34, 0xA8, 0x53)
+    } else {
+        Rgba::rgba(255, 255, 255, 235)
+    };
+    let name = if view.ack { "check" } else { "contentCopy" };
+    if !icons.paint(ctx, painter, name, icon, tint) {
+        painter.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            if view.ack { "✓" } else { "⧉" },
+            egui::FontId::proportional(16.0),
+            color32(tint),
         );
     }
 }
@@ -5083,5 +5890,59 @@ mod tests {
             board.assist.rescue.mode(),
             gazer_core::assist::RescueMode::Hidden
         );
+    }
+
+    #[test]
+    fn row_style_places_caption_after_the_label_when_both_fit() {
+        let split = row_style_split(300.0, 80.0, 60.0, 10.0, 1.0);
+        assert_eq!(split.name_limit, 80.0);
+        assert_eq!(split.meta_w, 60.0);
+        assert!(
+            (split.name_limit + 10.0 + split.meta_w - 150.0).abs() < 0.01,
+            "caption follows the label instead of a reserved 40% gap"
+        );
+        let tight = row_style_split(120.0, 90.0, 80.0, 10.0, 1.0);
+        assert!(tight.meta_w > 1.0);
+        assert!(tight.name_limit + 10.0 + tight.meta_w <= 120.5);
+        assert!(tight.name_limit < 90.0);
+    }
+
+    #[test]
+    fn stacked_label_and_caption_do_not_overlap() {
+        let pad = egui::Rect::from_min_size(egui::pos2(12.0, 6.0), egui::vec2(200.0, 80.0));
+        let (label, caption) = stacked_label_caption(pad, 24.0, 1.0);
+        assert!(caption.top() >= label.bottom() + 1.5);
+        assert!(label.bottom() <= caption.top());
+        assert!(caption.bottom() <= pad.bottom() + 0.01);
+        assert!(label.top() >= pad.top() - 0.01);
+    }
+
+    #[test]
+    fn slider_visual_matches_qt_header_track_and_thumb() {
+        let cell = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(320.0, 96.0));
+        let idle = slider_visual(cell, false, 1.0);
+        assert!((idle.header.height() - 22.0).abs() < 0.01 || idle.header.height() >= 16.0);
+        assert!((idle.track.height() - 40.0).abs() < 0.01);
+        assert!((idle.ring_diameter - 40.0).abs() < 0.01);
+        assert!(idle.header.bottom() <= idle.track.top() + 0.01);
+        let scrub = slider_visual(cell, true, 1.0);
+        assert!((scrub.ring_diameter - 52.0).abs() < 0.01);
+        assert!(idle.value_right > idle.value_left);
+    }
+
+    #[test]
+    fn phrase_layout_keeps_18pt_and_centers_caret_with_selection() {
+        let line_h = 24.0;
+        let frame = gazer_core::phrase_text_frame(0.0, 0.0, 400.0, 96.0, false, line_h, line_h);
+        assert_eq!(frame.font_pt, 18.0);
+        let text = "Hello";
+        let advances: Vec<f32> = text.encode_utf16().map(|_| 10.0).collect();
+        let lines = gazer_core::layout_phrase_in_frame(text, &advances, &frame, line_h);
+        let expected = ((frame.text.h - line_h) * 0.5).max(0.0);
+        assert!((lines[0].y - expected).abs() < 0.01);
+        let (_, cy, ch) = gazer_core::caret_xy(&lines, 2);
+        assert!((cy - lines[0].y).abs() < 0.01);
+        assert_eq!(ch, line_h);
+        assert!(lines[0].y + lines[0].height <= frame.text.h + 0.01);
     }
 }

@@ -74,7 +74,6 @@ pub fn stamp_compose(doc: &mut PageDocument, live: &ComposeLive<'_>) {
 fn stamp_phrase(doc: &mut PageDocument, live: &ComposeLive<'_>) {
     if let Some(cell) = find_cell_mut(&mut doc.grids, "phrase") {
         cell.leaf.label = live.phrase.to_string();
-        cell.leaf.role.clear();
         cell.leaf.caption = phrase_caption(live);
         cell.leaf.active_state = if live.sel_end > live.sel_start && live.sel_start >= 0 {
             format!("sel:{}:{}", live.sel_start, live.sel_end)
@@ -575,7 +574,8 @@ mod tests {
         );
         let phrase = doc.find_cell("phrase").unwrap();
         assert_eq!(phrase.leaf.label, "Hi");
-        assert!(phrase.leaf.role.is_empty());
+        assert_eq!(phrase.leaf.role, "display");
+        assert_eq!(phrase.leaf.text_style, "body");
         assert_eq!(doc.find_cell("topic_0").unwrap().leaf.label, "Everyday");
         assert_eq!(
             doc.find_cell("topic_1").unwrap().leaf.actions[0].command,
@@ -654,5 +654,23 @@ mod tests {
             doc.find_cell("phrase").unwrap().leaf.caption,
             "Dwell a phrase to edit, or an empty cell to add"
         );
+        assert_eq!(doc.find_cell("phrase").unwrap().leaf.role, "display");
+    }
+
+    #[test]
+    fn stamp_phrase_keeps_display_role() {
+        let mut doc = compose_doc();
+        stamp_compose(
+            &mut doc,
+            &ComposeLive {
+                phrase: "Hello",
+                caret_utf16: 5,
+                ..ComposeLive::default()
+            },
+        );
+        let phrase = doc.find_cell("phrase").unwrap();
+        assert_eq!(phrase.leaf.role, "display");
+        assert_eq!(phrase.leaf.text_style, "body");
+        assert_eq!(phrase.leaf.label, "Hello");
     }
 }
