@@ -199,10 +199,10 @@ fn raster(path: &Path, size: u32, tint: Rgba) -> Option<egui::ColorImage> {
     let dx = (width as f32 - dest_w) * 0.5;
     let dy = (height as f32 - dest_h) * 0.5;
     let transform = resvg::tiny_skia::Transform::from_row(
-        svg.width() / PROBE as f32 * scale,
+        (PROBE as f32 / svg.width()) * scale,
         0.0,
         0.0,
-        svg.height() / PROBE as f32 * scale,
+        (PROBE as f32 / svg.height()) * scale,
         dx - x0 as f32 * scale,
         dy - y0 as f32 * scale,
     );
@@ -265,5 +265,33 @@ mod tests {
         assert!(above.bottom() <= under.top() + 0.5);
         let only = icon_rect(chip, "center", false, 1.0);
         assert!(only.width() > 40.0);
+    }
+
+    #[test]
+    fn raster_fills_and_centers_real_svg_icon() {
+        let svg_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../resources/icons/svg/settings.svg");
+        let image = raster(&svg_path, 48, Rgba::new(255, 255, 255, 255))
+            .expect("settings.svg should rasterize");
+        assert_eq!(image.size, [48, 48]);
+        let mut lit = 0usize;
+        let mut min_x = 48usize;
+        let mut max_x = 0usize;
+        let mut min_y = 48usize;
+        let mut max_y = 0usize;
+        for y in 0..48 {
+            for x in 0..48 {
+                if image.pixels[y * 48 + x].a() > 128 {
+                    lit += 1;
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                    min_y = min_y.min(y);
+                    max_y = max_y.max(y);
+                }
+            }
+        }
+        assert!(lit > 300, "expected substantial ink coverage, got {lit} pixels");
+        assert!(max_x - min_x >= 32, "icon width too small: {min_x}..={max_x}");
+        assert!(max_y - min_y >= 32, "icon height too small: {min_y}..={max_y}");
     }
 }
