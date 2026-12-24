@@ -111,6 +111,7 @@ pub struct BoardView {
     grow_start: i32,
     grow_end: i32,
     grow_scale: f32,
+    pending_inbound: Vec<String>,
 }
 
 impl BoardView {
@@ -186,6 +187,7 @@ impl BoardView {
             grow_start: -1,
             grow_end: -1,
             grow_scale: 1.0,
+            pending_inbound: Vec::new(),
         }
     }
 
@@ -215,6 +217,29 @@ impl BoardView {
         self.session.set_tracker_pref(0);
         self.tracker.retry();
         self.tracker.set_tracker_pref(0);
+    }
+
+    /// Lock/suspend releases holds. Unlock/resume rebinds Tobii.
+    pub fn apply_session_action(&mut self, action: crate::session_watch::Action) {
+        match action {
+            crate::session_watch::Action::None => {}
+            crate::session_watch::Action::PauseInject => {
+                self.loops.stop_all();
+                self.cancel_sequence();
+                self.assist.stop_assist_output();
+                self.release_held_outputs();
+                self.head.release_output();
+            }
+            crate::session_watch::Action::ResumeAndRebind => {
+                if !self.tracker.mouse_only() {
+                    self.tracker.rebind();
+                }
+            }
+        }
+    }
+
+    pub fn queue_inbound(&mut self, payload: String) {
+        self.pending_inbound.push(payload);
     }
 
     pub fn use_mouse_tracker(&mut self) {
@@ -1038,6 +1063,11 @@ impl BoardView {
             }
         }
         crate::guard::beat();
+        self.drain_inbound(phrase);
+        if crate::session_watch::inject_paused() {
+            self.release_held_outputs();
+            self.head.release_output();
+        }
         if self.tracker.using_eyes() {
             self.had_live_eyes = true;
         }
@@ -1992,12 +2022,29 @@ impl BoardView {
         }
     }
 
+    fn drain_inbound(&mut self, phrase: &mut Phrase) {
+        let pending = std::mem::take(&mut self.pending_inbound);
+        for payload in pending {
+            if crate::inbound::is_raise(&payload) || crate::inbound::is_ping(&payload) {
+                continue;
+            }
+            match crate::inbound::parse_actions(&payload) {
+                Ok(actions) if !actions.is_empty() => {
+                    let _ = self.start_sequence(actions, "inbound", "inbound", phrase);
+                }
+                Ok(_) => {}
+                Err(_) => {}
+            }
+        }
+    }
+
     fn release_held_outputs(&mut self) {
         let _ = self.pointer.release_all_holds();
         let _ = self.mods.release_all();
         for (key, _) in self.key_holds.drain(..) {
             let _ = inject::key_up(&key);
         }
+        self.head.release_output();
     }
 
     fn panic_reset(&mut self) {

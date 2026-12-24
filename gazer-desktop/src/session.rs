@@ -2824,11 +2824,11 @@ impl Session {
                 self.vigem_caption = crate::vigem::describe_install();
                 Ok(self.vigem_caption.clone())
             }
-            "settings.vigem.install" => {
-                let _ = open_url("https://github.com/nefarius/ViGEmBus/releases/latest");
-                Ok("ViGEmBus setup".to_string())
-            }
-            "settings.update.check" => check_for_update(),
+            "settings.vigem.install" => crate::vigem_installer::start(),
+            "settings.vigem.launchSetup" => crate::vigem_installer::launch_pending(),
+            "settings.update.check" => crate::updater::check_now(),
+            "settings.update.now" => crate::updater::update_now(),
+            "settings.update.later" => crate::updater::update_later(),
             "settings.session.showSplash.play" => {
                 self.pending_splash = true;
                 Ok("Splash".to_string())
@@ -3213,23 +3213,6 @@ fn open_log_folder() -> Result<String, String> {
         let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
     }
     Ok(dir.display().to_string())
-}
-
-fn check_for_update() -> Result<String, String> {
-    let body = ureq::get("https://api.github.com/repos/AdamRoden/Gazer/releases?per_page=1")
-        .set("User-Agent", "Gazer")
-        .call()
-        .map_err(|err| err.to_string())?
-        .into_string()
-        .map_err(|err| err.to_string())?;
-    let json: Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
-    let tag = json
-        .as_array()
-        .and_then(|items| items.first())
-        .and_then(|item| item.get("tag_name"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown");
-    Ok(format!("Latest release {tag}"))
 }
 
 impl Session {

@@ -23,7 +23,7 @@ Rust now runs the desktop surfaces that used to live only in the Qt app:
 - OS input injection for mapped keys, mouse buttons, holds, nudges, scrolls, and click-at-gaze. Gamepad steps wait for ViGEm.
 - Look-to maps and the pie editor, plus the other settings editors (numpad, array, color, hex, Harper keys, speech key).
 - Compose and the soundboard: phrase capture, predictions, Harper lint, voices, styles, tags, history, and the file browser for board and settings import/export.
-- Overlays, the tray, single-instance IPC, and the `--guard` watchdog.
+- Overlays, the tray, single-instance IPC, `--action` inbound payloads, lock/sleep session watch, crash minidumps, the Authenticode updater, ViGEm setup, and the `--guard` watchdog.
 - The slim XML layout editor: live preview, validation, `write_page_xml`, and sending a parsed page to the live board. Save refuses `resources/` and `%AppData%\Gazer`.
 
 At startup the window reads `%AppData%\Gazer\settings.json`. Dialect, dictionary, prediction and grammar switches, category switches, abbreviations, gaze and dwell, head pose, speech extras, and the Speak output device come from that file. A missing or unreadable file uses the same defaults as before. Save settings writes those keys and creates `settings.json` (and `%AppData%\Gazer`) when the file is missing. Unknown keys stay in place.

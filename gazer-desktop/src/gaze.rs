@@ -92,6 +92,11 @@ impl Tracker {
             .unwrap_or_else(|err| err.into_inner())
     }
 
+    /// Rebind Tobii after unlock or resume. Mouse-only stays off.
+    pub fn rebind(&mut self) {
+        self.retry();
+    }
+
     /// Stop the worker and start Tobii again. Mouse-only stays off.
     pub fn retry(&mut self) {
         let mouse_only = self.shared.mouse_only.load(Ordering::Relaxed);

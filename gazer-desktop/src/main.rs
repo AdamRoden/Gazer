@@ -12,6 +12,7 @@ mod commands;
 mod compose;
 mod compose_autotype;
 mod compose_borrow;
+mod crash_dump;
 mod dll;
 mod editor;
 mod fonts;
@@ -21,6 +22,7 @@ mod harper;
 mod head;
 mod head_preview;
 mod icons;
+mod inbound;
 mod inject;
 mod instance;
 mod key_glyphs;
@@ -33,6 +35,7 @@ mod phrase;
 mod phrase_grow;
 mod pixel_scroll;
 mod session;
+mod session_watch;
 mod settings;
 mod settings_defaults;
 mod settings_head;
@@ -41,7 +44,9 @@ mod speak;
 mod theme;
 mod tray;
 mod tts;
+mod updater;
 mod vigem;
+mod vigem_installer;
 mod volume;
 
 use eframe::egui;
@@ -54,16 +59,31 @@ fn main() -> eframe::Result {
         guard::watch();
         return Ok(());
     }
-    let startup = instance::command_from_args(std::env::args());
+    crash_dump::install();
+    let _ = paths::crash_dir();
+    let args: Vec<String> = std::env::args().collect();
+    let action_payload = inbound::payload_from_args(args.iter().map(String::as_str));
+    if !action_payload.is_empty()
+        && inbound::send_to_peer(&inbound::forward_payload(args.iter().map(String::as_str))).is_ok()
+    {
+        return Ok(());
+    }
+    let startup = instance::command_from_args(args.iter().map(String::as_str));
     let host = match instance::claim(startup) {
         Ok(host) => host,
-        Err(error) if instance::is_already_running(&error) => return Ok(()),
+        Err(error) if instance::is_already_running(&error) => {
+            if !action_payload.is_empty() {
+                let _ = inbound::send_to_peer(&action_payload);
+            }
+            return Ok(());
+        }
         Err(error) => {
             eprintln!("{error}");
             return Ok(());
         }
     };
-    let _ = paths::crash_dir();
+    let inbound = inbound::Channel::listen().ok();
+    let session = session_watch::Watch::start();
     guard::spawn();
     assist::remember_desktop();
     overlay::install_transparent_window();
@@ -95,7 +115,13 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             fonts::install(&cc.egui_ctx);
-            Ok(Box::new(SpeakApp::new(startup, host)))
+            Ok(Box::new(SpeakApp::new(
+                startup,
+                host,
+                inbound,
+                session,
+                action_payload,
+            )))
         }),
     )
 }
@@ -116,11 +142,20 @@ struct SpeakApp {
     tools_open: bool,
     tray: tray::Tray,
     host: instance::Host,
+    inbound: Option<inbound::Channel>,
+    session: session_watch::Watch,
+    pending_inbound: String,
     host_monitor: usize,
 }
 
 impl SpeakApp {
-    fn new(startup: Command, host: instance::Host) -> Self {
+    fn new(
+        startup: Command,
+        host: instance::Host,
+        inbound: Option<inbound::Channel>,
+        session: session_watch::Watch,
+        pending_inbound: String,
+    ) -> Self {
         let speak = speak::SpeakPane::open();
         let mut board = board::BoardView::load_dock();
         board.apply_desktop(speak.desktop());
@@ -136,6 +171,9 @@ impl SpeakApp {
             tools_open: false,
             tray: tray::Tray::start(),
             host,
+            inbound,
+            session,
+            pending_inbound,
             host_monitor: overlay::selected_monitor().index,
         };
         app.apply_command(startup);
@@ -201,6 +239,22 @@ impl SpeakApp {
         }
         while let Some(command) = self.host.try_recv() {
             self.apply_command(command);
+        }
+        while let Some((_, action)) = self.session.try_recv() {
+            self.board.apply_session_action(action);
+        }
+        if self.session.paused() {
+            self.board
+                .apply_session_action(session_watch::Action::PauseInject);
+        }
+        if let Some(channel) = &self.inbound {
+            while let Some(payload) = channel.try_recv() {
+                self.board.queue_inbound(payload);
+            }
+        }
+        if !self.pending_inbound.is_empty() {
+            let payload = std::mem::take(&mut self.pending_inbound);
+            self.board.queue_inbound(payload);
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
