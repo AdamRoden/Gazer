@@ -127,6 +127,7 @@ enum LiveEditor {
         dest: String,
     },
     LookToPie,
+    DefaultsChoice,
 }
 
 /// Live editor page ids the board opens and closes.
@@ -148,6 +149,7 @@ pub const LIVE_EDITOR_IDS: &[&str] = &[
     gazer_core::LIVE_HISTORY,
     gazer_core::LIVE_ITEM_EDIT,
     gazer_core::LIVE_FILES,
+    crate::settings_defaults::LIVE_DEFAULTS_CHOICE,
 ];
 
 pub struct Session {
@@ -172,6 +174,13 @@ pub struct Session {
     redo: Vec<(String, i32)>,
     editor_dirty: bool,
     defaults_query: String,
+    defaults_choice_id: String,
+    defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind,
+    defaults_draft_on: bool,
+    defaults_draft_token: String,
+    defaults_draft_mask: i32,
+    theme_assign_primary: bool,
+    head_point_index: usize,
     clipboard: String,
     api_key: String,
     link_open: bool,
@@ -237,6 +246,13 @@ impl Session {
             redo: Vec::new(),
             editor_dirty: false,
             defaults_query: String::new(),
+            defaults_choice_id: String::new(),
+            defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind::None,
+            defaults_draft_on: false,
+            defaults_draft_token: String::new(),
+            defaults_draft_mask: 0,
+            theme_assign_primary: true,
+            head_point_index: 0,
             clipboard: String::new(),
             api_key: crate::tts::load_api_key(),
             devices: crate::audio_out::playback_devices(),
@@ -303,6 +319,13 @@ impl Session {
             redo: Vec::new(),
             editor_dirty: false,
             defaults_query: String::new(),
+            defaults_choice_id: String::new(),
+            defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind::None,
+            defaults_draft_on: false,
+            defaults_draft_token: String::new(),
+            defaults_draft_mask: 0,
+            theme_assign_primary: true,
+            head_point_index: 0,
             clipboard: String::new(),
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
@@ -557,15 +580,37 @@ impl Session {
             name if name.starts_with("lookTo.map.") => self.look_to_map_lit(name),
             name if name.starts_with("settings.defaults.draft.") => {
                 let rest = name.trim_start_matches("settings.defaults.draft.");
-                json_text(&self.doc, "defaultsDraft") == rest
-                    || json_text(&self.doc, "defaultsDraftId") == rest
+                crate::settings_defaults::draft_active(
+                    rest,
+                    &self.defaults_choice_id,
+                    self.defaults_draft_kind,
+                    self.defaults_draft_on,
+                    &self.defaults_draft_token,
+                    self.defaults_draft_mask,
+                )
+            }
+            name if name.starts_with("settings.defaults.filter.") => {
+                let want = name.trim_start_matches("settings.defaults.filter.");
+                let filter = json_text(&self.doc, "defaultsFilter");
+                if filter.is_empty() {
+                    want == "All"
+                } else {
+                    filter == want
+                }
+            }
+            "settings.defaults.filterMenu" => self.bool("defaultsFilterMenu"),
+            name if name.starts_with("settings.defaults.pick.") => {
+                let id = name.trim_start_matches("settings.defaults.pick.");
+                picked_from_doc(&self.doc).iter().any(|item| item == id)
             }
             "settings.theme.assign.primary" => {
-                json_text(&self.doc, "themeAssign") != "secondary"
+                self.theme_assign_primary
+                    && json_text(&self.doc, "themeAssign") != "secondary"
                     && json_text(&self.doc, "themeAssignTarget") != "secondary"
             }
             "settings.theme.assign.secondary" => {
-                json_text(&self.doc, "themeAssign") == "secondary"
+                !self.theme_assign_primary
+                    || json_text(&self.doc, "themeAssign") == "secondary"
                     || json_text(&self.doc, "themeAssignTarget") == "secondary"
             }
             other if self.live.loop_keys.iter().any(|key| key == other) => true,
@@ -647,7 +692,6 @@ impl Session {
             .rev()
             .find_map(|editor| match editor {
                 LiveEditor::LookTo { dest } => Some(dest.as_str()),
-                LiveEditor::LookToPie => Some("scroll"),
                 _ => None,
             })
             .unwrap_or("scroll");
@@ -904,42 +948,7 @@ impl Session {
         &self,
         dest: gazer_core::assist::LookToDest,
     ) -> gazer_core::assist::LookToMapSettings {
-        use gazer_core::assist::{LookToDest, LookToMapSettings, LookToPartChrome};
-        let key = match dest {
-            LookToDest::Mouse => "mouse",
-            LookToDest::LeftStick => "leftStick",
-            LookToDest::RightStick => "rightStick",
-            LookToDest::Scroll => "scroll",
-        };
-        let mut settings = LookToMapSettings::for_dest(dest);
-        let Some(map) = self.doc.get("lookToMaps").and_then(|maps| maps.get(key)) else {
-            return settings;
-        };
-        if let Some(hub) = map.get("hubRadius").and_then(Value::as_i64) {
-            settings.hub_px = hub as i32;
-        }
-        if let Some(deadzone) = map.get("deadzone").and_then(Value::as_i64) {
-            settings.deadzone_px = deadzone as i32;
-        }
-        if let Some(max) = map.get("maxRadius").and_then(Value::as_i64) {
-            settings.max_px = max as i32;
-        }
-        if let Some(speed) = map.get("speed").and_then(Value::as_f64) {
-            settings.max_speed = speed;
-        }
-        let chrome = |border_key: &str, fill_key: &str| LookToPartChrome {
-            border: map.get(border_key).and_then(Value::as_bool).unwrap_or(true),
-            fill: map.get(fill_key).and_then(Value::as_bool).unwrap_or(true),
-        };
-        settings.chrome_pause = chrome("borderPause", "fillPause");
-        settings.chrome_inner = chrome("borderInner", "fillInner");
-        settings.chrome_max = chrome("borderMax", "fillMax");
-        settings.chrome_outer = chrome("borderOuter", "fillOuter");
-        if let Some(count) = map.get("pieCount").and_then(Value::as_u64) {
-            settings.pie.count = count as usize;
-            gazer_core::assist::clamp_look_to_pie(&mut settings.pie);
-        }
-        settings
+        crate::settings_lookto::load_map(&self.doc, dest)
     }
 
     pub fn show_splash(&self) -> bool {
@@ -1302,6 +1311,9 @@ impl Session {
             api_key: self.api_key.clone(),
             vigem_caption: self.vigem_caption.clone(),
             devices: self.devices.clone(),
+            defaults_choice_id: self.defaults_choice_id.clone(),
+            defaults_draft_kind: self.defaults_draft_kind,
+            defaults_draft_on: self.defaults_draft_on,
         }
     }
 
@@ -1342,7 +1354,64 @@ impl Session {
                 let (hub, deadzone, max, speed) = lookto_values(&self.doc, dest);
                 lookto_map_page(dest, hub, deadzone, max, speed)
             }
-            LiveEditor::LookToPie => lookto_pie_page(5),
+            LiveEditor::LookToPie => {
+                let dest = self.lookto_dest();
+                let settings = crate::settings_lookto::load_map(
+                    &self.doc,
+                    crate::settings_lookto::dest_from_id(&dest),
+                );
+                let mut page = lookto_pie_page(settings.pie.count as i32);
+                let place = {
+                    let current = json_text(&self.doc, "lookToPiePlace");
+                    if current.is_empty() {
+                        "c".to_string()
+                    } else {
+                        current
+                    }
+                };
+                let slot = self
+                    .doc
+                    .get("lookToPieSlot")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1) as i32;
+                if let Some(cell) = page
+                    .grids
+                    .iter_mut()
+                    .flat_map(|grid| grid.cells.iter_mut())
+                    .find(|cell| cell.leaf.id == "pie_view")
+                {
+                    cell.leaf.caption =
+                        crate::settings_lookto::preview_caption(&place, slot, &settings);
+                }
+                page
+            }
+            LiveEditor::DefaultsChoice => {
+                let devices: Vec<(String, String)> = self
+                    .devices
+                    .iter()
+                    .map(|device| (device.key.clone(), device.name.clone()))
+                    .collect();
+                let mut choices = crate::settings_defaults::choices(
+                    &self.doc,
+                    &self.defaults_choice_id,
+                    &devices,
+                );
+                if self.defaults_draft_kind == crate::settings_defaults::DefaultsDraftKind::Mask {
+                    for choice in &mut choices {
+                        let flag = crate::settings_defaults::mouse_pick_flag(&choice.token);
+                        choice.selected = flag != 0 && (self.defaults_draft_mask & flag) != 0;
+                    }
+                } else {
+                    for choice in &mut choices {
+                        choice.selected = choice.token == self.defaults_draft_token;
+                    }
+                }
+                crate::settings_defaults::choice_page(
+                    &self.defaults_choice_id,
+                    &choices,
+                    self.defaults_draft_kind,
+                )
+            }
         }
     }
 
@@ -1407,6 +1476,15 @@ impl Session {
         if let Some(note) = self.editor_command(command)? {
             return Ok(note);
         }
+        if command.starts_with("headPose.") {
+            if let Some(note) =
+                crate::settings_head::apply(&mut self.doc, command, &mut self.head_point_index)
+            {
+                self.editor_dirty = true;
+                self.refresh_from_doc()?;
+                return Ok(note);
+            }
+        }
         let Some(outcome) = apply_board_command(&mut self.doc, command) else {
             return Ok(command.to_string());
         };
@@ -1466,6 +1544,15 @@ impl Session {
         }
         if command.starts_with("settings.color.") {
             return self.color_command(command).map(Some);
+        }
+        if command == "settings.speech.clearKey" {
+            return self.clear_speech_key().map(Some);
+        }
+        if command.starts_with("settings.theme.assign.") {
+            return self.theme_assign_command(command).map(Some);
+        }
+        if command.starts_with("settings.defaults.") {
+            return self.defaults_command(command).map(Some);
         }
         Ok(None)
     }
@@ -1664,6 +1751,11 @@ impl Session {
             "settings.color.save" => {
                 let Some(LiveEditor::Color { key, buffer }) = self.color_editor().cloned() else {
                     return Ok(command.to_string());
+                };
+                let key = if key == "customPrimaryColor" || key == "customSecondaryColor" {
+                    self.active_theme_color_key().to_string()
+                } else {
+                    key
                 };
                 let hex = set_color(&mut self.doc, &key, &buffer)?;
                 self.editors.clear();
@@ -1894,6 +1986,12 @@ impl Session {
         }
         if let Some(rest) = key.strip_prefix("headPoint.") {
             return self.save_head_point(rest, buffer);
+        }
+        if let Some(field) = key.strip_prefix("lookTo.") {
+            let dest = self.lookto_dest();
+            let label = crate::settings_lookto::set_field(&mut self.doc, &dest, field, buffer)?;
+            self.refresh_from_doc()?;
+            return Ok(label);
         }
         set_numeric(&mut self.doc, key, buffer)
     }
@@ -2165,14 +2263,94 @@ impl Session {
         Ok(text.to_string())
     }
 
+    fn lookto_dest(&self) -> String {
+        self.editors
+            .iter()
+            .rev()
+            .find_map(|editor| match editor {
+                LiveEditor::LookTo { dest } => Some(dest.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| "scroll".to_string())
+    }
+
     fn lookto_command(&mut self, command: &str) -> Result<String, String> {
-        if command == "lookTo.map.done" || command == "lookTo.map.pie.done" {
+        if command == "lookTo.map.done" {
+            self.editors.retain(|editor| {
+                !matches!(editor, LiveEditor::LookTo { .. } | LiveEditor::LookToPie)
+            });
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok("Done".to_string());
+        }
+        if command == "lookTo.map.pie.done" {
             self.pop_editor();
+            self.refresh_from_doc()?;
             return Ok("Done".to_string());
         }
         if command == "lookTo.map.pie.edit" {
+            if !self
+                .editors
+                .iter()
+                .any(|editor| matches!(editor, LiveEditor::LookTo { .. }))
+            {
+                return Err("Open a look-to editor first".to_string());
+            }
+            self.doc["lookToPieSlot"] = json!(-1);
+            self.doc["lookToPiePlace"] = json!("c");
             self.open_lookto_pie();
             return Ok("Dial buttons".to_string());
+        }
+        if command == "lookTo.map.preview.toggle" {
+            let next = !self.bool("lookToPreview");
+            self.doc["lookToPreview"] = json!(next);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok(if next {
+                "Look-to preview on".to_string()
+            } else {
+                "Look-to preview off".to_string()
+            });
+        }
+        let dest = self.lookto_dest();
+        if command == "lookTo.map.hub.toggle" {
+            crate::settings_lookto::toggle_hub(&mut self.doc, &dest);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok("Hub".to_string());
+        }
+        if command == "lookTo.map.outerDeadzone.toggle" {
+            crate::settings_lookto::toggle_outer(&mut self.doc, &dest);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok("Outer deadzone".to_string());
+        }
+        if let Some(mode) = command.strip_prefix("lookTo.map.mode.") {
+            let mode = match mode {
+                "vertical" => gazer_core::assist::LtsScrollMode::Vertical,
+                "horizontal" => gazer_core::assist::LtsScrollMode::Horizontal,
+                _ => gazer_core::assist::LtsScrollMode::Both,
+            };
+            crate::settings_lookto::set_mode(&mut self.doc, &dest, mode);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok(mode_label(mode).to_string());
+        }
+        if let Some(rest) = command.strip_prefix("lookTo.map.border.") {
+            if let Some(part) = rest.strip_suffix(".toggle") {
+                crate::settings_lookto::toggle_part(&mut self.doc, &dest, part, true);
+                self.editor_dirty = true;
+                self.refresh_from_doc()?;
+                return Ok(command.to_string());
+            }
+        }
+        if let Some(rest) = command.strip_prefix("lookTo.map.fill.") {
+            if let Some(part) = rest.strip_suffix(".toggle") {
+                crate::settings_lookto::toggle_part(&mut self.doc, &dest, part, false);
+                self.editor_dirty = true;
+                self.refresh_from_doc()?;
+                return Ok(command.to_string());
+            }
         }
         if let Some(place) = command.strip_prefix("lookTo.map.pie.place.") {
             self.doc["lookToPiePlace"] = json!(place);
@@ -2180,58 +2358,412 @@ impl Session {
             return Ok(place.to_string());
         }
         if let Some(count) = command.strip_prefix("lookTo.map.pie.count.") {
-            if let Ok(n) = count.parse::<u64>() {
-                self.doc["lookToPieCount"] = json!(n);
-                let dest = self
-                    .editors
-                    .iter()
-                    .rev()
-                    .find_map(|editor| match editor {
-                        LiveEditor::LookTo { dest } => Some(dest.clone()),
-                        LiveEditor::LookToPie => Some("scroll".to_string()),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| "scroll".to_string());
-                let key = lookto_map_key(&dest);
-                if !self.doc.get("lookToMaps").is_some_and(Value::is_object) {
-                    self.doc["lookToMaps"] = json!({});
+            if let Ok(n) = count.parse::<usize>() {
+                crate::settings_lookto::set_pie_count(&mut self.doc, &dest, n);
+                let slot = self
+                    .doc
+                    .get("lookToPieSlot")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1);
+                if slot >= n as i64 {
+                    self.doc["lookToPieSlot"] = json!(-1);
                 }
-                if !self.doc["lookToMaps"]
-                    .get(key)
-                    .is_some_and(Value::is_object)
-                {
-                    self.doc["lookToMaps"][key] = json!({});
-                }
-                self.doc["lookToMaps"][key]["pieCount"] = json!(n);
                 self.editor_dirty = true;
+                self.refresh_from_doc()?;
             }
             return Ok(count.to_string());
         }
         if let Some(slot) = command.strip_prefix("lookTo.map.pie.select.") {
             if let Ok(n) = slot.parse::<i64>() {
-                self.doc["lookToPieSlot"] = json!(n);
+                let count = crate::settings_lookto::load_map(
+                    &self.doc,
+                    crate::settings_lookto::dest_from_id(&dest),
+                )
+                .pie
+                .count as i64;
+                let next = if n < 0 { -1 } else { n.clamp(0, count - 1) };
+                self.doc["lookToPieSlot"] = json!(next);
                 self.editor_dirty = true;
             }
             return Ok(slot.to_string());
         }
-        if let Some(field) = command.strip_prefix("lookTo.map.nudge.") {
-            let dest = match self.editors.iter().rev().find_map(|editor| match editor {
-                LiveEditor::LookTo { dest } => Some(dest.clone()),
-                _ => None,
-            }) {
-                Some(dest) => dest,
-                None => return Ok(command.to_string()),
-            };
-            nudge_lookto(&mut self.doc, &dest, field);
+        if let Some(action) = command
+            .strip_prefix("lookTo.map.pie.assign.")
+            .or_else(|| command.strip_prefix("lookTo.map.pie.action."))
+        {
+            let slot = self
+                .doc
+                .get("lookToPieSlot")
+                .and_then(Value::as_i64)
+                .unwrap_or(-1) as i32;
+            crate::settings_lookto::assign_pie_action(
+                &mut self.doc,
+                &dest,
+                slot,
+                crate::settings_lookto::action_from_id(action),
+            );
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok(action.to_string());
+        }
+        if command == "lookTo.map.pie.reset" || command == "lookTo.map.pie.clear" {
+            crate::settings_lookto::reset_pie(&mut self.doc, &dest);
+            self.doc["lookToPieSlot"] = json!(0);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok("Reset".to_string());
+        }
+        if command == "lookTo.map.pie.apply" {
+            self.pop_editor();
+            self.refresh_from_doc()?;
+            return Ok("Done".to_string());
+        }
+        if command == "lookTo.map.pie.move.left" || command == "lookTo.map.pie.move.right" {
+            let slot = self
+                .doc
+                .get("lookToPieSlot")
+                .and_then(Value::as_i64)
+                .unwrap_or(-1) as i32;
+            let dir = if command.ends_with("right") { 1 } else { -1 };
+            let next = crate::settings_lookto::move_pie_slot(&mut self.doc, &dest, slot, dir);
+            self.doc["lookToPieSlot"] = json!(next);
             self.editor_dirty = true;
             self.refresh_from_doc()?;
             return Ok(command.to_string());
         }
-        if command == "lookTo.map.edit.deadzone" {
-            self.open_numpad("lookToDeadzone");
-            return Ok("Deadzone".to_string());
+        if let Some(field) = command.strip_prefix("lookTo.map.nudge.") {
+            crate::settings_lookto::nudge(&mut self.doc, &dest, field);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok(command.to_string());
+        }
+        if let Some(field) = command.strip_prefix("lookTo.map.edit.") {
+            let settings = crate::settings_lookto::load_map(
+                &self.doc,
+                crate::settings_lookto::dest_from_id(&dest),
+            );
+            let seed = crate::settings_lookto::field_seed(&settings, field);
+            if seed.is_empty() {
+                return Ok(command.to_string());
+            }
+            self.editors.push(LiveEditor::Numpad {
+                key: format!("lookTo.{field}"),
+                buffer: seed,
+                sequence: false,
+            });
+            self.editor_dirty = true;
+            return Ok(field.to_string());
         }
         Ok(command.to_string())
+    }
+
+    fn clear_speech_key(&mut self) -> Result<String, String> {
+        crate::tts::save_api_key("")?;
+        self.api_key.clear();
+        self.configure_speech();
+        self.editor_dirty = true;
+        Ok("API key cleared".to_string())
+    }
+
+    fn active_theme_color_key(&self) -> &'static str {
+        if self.theme_assign_primary
+            && json_text(&self.doc, "themeAssign") != "secondary"
+            && json_text(&self.doc, "themeAssignTarget") != "secondary"
+        {
+            "customPrimaryColor"
+        } else {
+            "customSecondaryColor"
+        }
+    }
+
+    fn theme_assign_command(&mut self, command: &str) -> Result<String, String> {
+        let primary = command.ends_with(".primary");
+        if let Some(LiveEditor::Color { key, buffer }) = self.color_editor().cloned() {
+            if key == "customPrimaryColor" || key == "customSecondaryColor" {
+                let _ = set_color(&mut self.doc, &key, &buffer);
+            }
+        }
+        self.theme_assign_primary = primary;
+        self.doc["themeAssign"] = json!(if primary { "primary" } else { "secondary" });
+        let next_key = if primary {
+            "customPrimaryColor"
+        } else {
+            "customSecondaryColor"
+        };
+        if let Some(LiveEditor::Color { key, buffer }) = self
+            .editors
+            .iter_mut()
+            .rev()
+            .find(|editor| matches!(editor, LiveEditor::Color { .. }))
+        {
+            *key = next_key.to_string();
+            *buffer = swatch_color(&self.doc, next_key, "");
+        }
+        self.editor_dirty = true;
+        self.refresh_from_doc()?;
+        Ok(if primary {
+            "Editing Primary".to_string()
+        } else {
+            "Editing Secondary".to_string()
+        })
+    }
+
+    fn close_defaults_editor(&mut self) {
+        self.defaults_choice_id.clear();
+        self.defaults_draft_kind = crate::settings_defaults::DefaultsDraftKind::None;
+        self.defaults_draft_on = false;
+        self.defaults_draft_token.clear();
+        self.defaults_draft_mask = 0;
+        self.editors
+            .retain(|editor| !matches!(editor, LiveEditor::DefaultsChoice));
+        self.editor_dirty = true;
+    }
+
+    fn defaults_command(&mut self, command: &str) -> Result<String, String> {
+        let rest = command.trim_start_matches("settings.defaults.");
+        if rest == "search" {
+            self.open_harper("search");
+            return Ok("Search".to_string());
+        }
+        if rest == "filterMenu" {
+            self.close_defaults_editor();
+            let next = !self.bool("defaultsFilterMenu");
+            self.doc["defaultsFilterMenu"] = json!(next);
+            self.refresh_from_doc()?;
+            return Ok("Filter".to_string());
+        }
+        if let Some(page) = rest.strip_prefix("filter.") {
+            self.close_defaults_editor();
+            self.doc["defaultsFilter"] = json!(page);
+            self.doc["defaultsFilterMenu"] = json!(false);
+            self.refresh_from_doc()?;
+            return Ok(format!("Filter {page}"));
+        }
+        if rest == "selectAll" {
+            let filter = json_text(&self.doc, "defaultsFilter");
+            let filter = if filter.is_empty() { "All" } else { &filter };
+            let picked: Vec<String> = SETTINGS_CATALOG
+                .iter()
+                .filter(|entry| catalog_entry_visible(entry, filter, &self.defaults_query))
+                .map(|entry| entry.id.to_string())
+                .collect();
+            self.doc["defaultsPicked"] = json!(picked);
+            self.refresh_from_doc()?;
+            return Ok("Selected all".to_string());
+        }
+        if rest == "deselectAll" {
+            self.doc["defaultsPicked"] = json!([]);
+            self.refresh_from_doc()?;
+            return Ok("Cleared selection".to_string());
+        }
+        if rest == "resetSelected" {
+            let picked = picked_from_doc(&self.doc);
+            if picked.is_empty() {
+                return Ok("Select settings to reset".to_string());
+            }
+            gazer_core::reset_selected_settings(&mut self.doc, &picked);
+            self.doc["defaultsPicked"] = json!([]);
+            self.refresh_from_doc()?;
+            return Ok(format!("Reset {} settings", picked.len()));
+        }
+        if let Some(id) = rest.strip_prefix("pick.") {
+            let mut picked = picked_from_doc(&self.doc);
+            if let Some(index) = picked.iter().position(|item| item == id) {
+                picked.remove(index);
+            } else {
+                picked.push(id.to_string());
+            }
+            self.doc["defaultsPicked"] = json!(picked);
+            self.refresh_from_doc()?;
+            return Ok(format!("Pick {id}"));
+        }
+        if let Some(id) = rest.strip_prefix("edit.") {
+            return self.edit_default_setting(id);
+        }
+        if let Some(value) = rest.strip_prefix("value.") {
+            let Some((id, token)) = value.split_once('.') else {
+                return Ok(command.to_string());
+            };
+            return self.apply_defaults_choice(id, token);
+        }
+        Ok(command.to_string())
+    }
+
+    fn edit_default_setting(&mut self, id: &str) -> Result<String, String> {
+        if gazer_core::settings_catalog::find_catalog_entry(id).is_none() {
+            return Err("Unknown setting".to_string());
+        }
+        if self.defaults_choice_id == id {
+            self.close_defaults_editor();
+            return Ok("Closed".to_string());
+        }
+        self.close_defaults_editor();
+        self.doc["defaultsFilterMenu"] = json!(false);
+        match crate::settings_defaults::editor_kind(id) {
+            crate::settings_defaults::DefaultsEditorKind::Sequence => {
+                self.open_array(id);
+                Ok(format!("Edit {id}"))
+            }
+            crate::settings_defaults::DefaultsEditorKind::Number => {
+                self.open_numpad(id);
+                Ok(format!("Edit {id}"))
+            }
+            crate::settings_defaults::DefaultsEditorKind::Color => {
+                self.open_color(id);
+                Ok(format!("Color {id}"))
+            }
+            crate::settings_defaults::DefaultsEditorKind::LookTo => {
+                let dest = match id {
+                    "lookToMouse" => "mouse",
+                    "lookToLeftStick" => "leftStick",
+                    "lookToRightStick" => "rightStick",
+                    _ => "scroll",
+                };
+                self.open_lookto(dest);
+                Ok(format!("Look-to {dest}"))
+            }
+            crate::settings_defaults::DefaultsEditorKind::Bool => {
+                self.defaults_choice_id = id.to_string();
+                self.defaults_draft_kind = crate::settings_defaults::DefaultsDraftKind::Bool;
+                self.defaults_draft_on =
+                    crate::settings_defaults::bool_value(&self.doc, id).unwrap_or(false);
+                self.editor_dirty = true;
+                Ok(format!("Edit {id}"))
+            }
+            crate::settings_defaults::DefaultsEditorKind::Choice => {
+                let devices: Vec<(String, String)> = self
+                    .devices
+                    .iter()
+                    .map(|device| (device.key.clone(), device.name.clone()))
+                    .collect();
+                let choices = crate::settings_defaults::choices(&self.doc, id, &devices);
+                if choices.is_empty() {
+                    return Err("This setting has no editor".to_string());
+                }
+                self.defaults_choice_id = id.to_string();
+                if id == "mousePickStyle" {
+                    self.defaults_draft_kind = crate::settings_defaults::DefaultsDraftKind::Mask;
+                    self.defaults_draft_mask = gazer_core::mouse_pick_flags(&self.doc) & 0b111;
+                } else {
+                    self.defaults_draft_kind = crate::settings_defaults::DefaultsDraftKind::Token;
+                    self.defaults_draft_token = choices
+                        .iter()
+                        .find(|choice| choice.selected)
+                        .map(|choice| choice.token.clone())
+                        .unwrap_or_default();
+                }
+                self.editors.push(LiveEditor::DefaultsChoice);
+                self.editor_dirty = true;
+                Ok(format!("Edit {id}"))
+            }
+            crate::settings_defaults::DefaultsEditorKind::Page => {
+                let Some(fragment) = crate::settings_defaults::page_fragment(id) else {
+                    return Err("This setting has no editor".to_string());
+                };
+                self.pending_page = Some(fragment.to_string());
+                Ok(fragment.to_string())
+            }
+        }
+    }
+
+    fn apply_defaults_choice(&mut self, id: &str, token: &str) -> Result<String, String> {
+        if token == "cancel" {
+            if !self.defaults_choice_id.is_empty() && id != self.defaults_choice_id {
+                return Ok(token.to_string());
+            }
+            self.close_defaults_editor();
+            return Ok("Cancel".to_string());
+        }
+        if token == "commit" {
+            if id != self.defaults_choice_id {
+                return Ok(token.to_string());
+            }
+            return self.commit_defaults_draft();
+        }
+        if id != self.defaults_choice_id {
+            return Ok(token.to_string());
+        }
+        match self.defaults_draft_kind {
+            crate::settings_defaults::DefaultsDraftKind::Bool => {
+                if token != "flip" {
+                    return Ok(token.to_string());
+                }
+                self.defaults_draft_on = !self.defaults_draft_on;
+                self.editor_dirty = true;
+                Ok(if self.defaults_draft_on { "On" } else { "Off" }.to_string())
+            }
+            crate::settings_defaults::DefaultsDraftKind::Mask => {
+                let flag = crate::settings_defaults::mouse_pick_flag(token);
+                if flag == 0 {
+                    return Ok(token.to_string());
+                }
+                self.defaults_draft_mask = (self.defaults_draft_mask ^ flag) & 0b111;
+                self.editor_dirty = true;
+                Ok(token.to_string())
+            }
+            crate::settings_defaults::DefaultsDraftKind::Token => {
+                let devices: Vec<(String, String)> = self
+                    .devices
+                    .iter()
+                    .map(|device| (device.key.clone(), device.name.clone()))
+                    .collect();
+                let known = crate::settings_defaults::choices(&self.doc, id, &devices)
+                    .iter()
+                    .any(|choice| choice.token == token);
+                if !known {
+                    return Ok(token.to_string());
+                }
+                self.defaults_draft_token = token.to_string();
+                self.editor_dirty = true;
+                Ok(token.to_string())
+            }
+            crate::settings_defaults::DefaultsDraftKind::None => Ok(token.to_string()),
+        }
+    }
+
+    fn commit_defaults_draft(&mut self) -> Result<String, String> {
+        let id = self.defaults_choice_id.clone();
+        if id.is_empty() {
+            return Ok("Pick a value".to_string());
+        }
+        match self.defaults_draft_kind {
+            crate::settings_defaults::DefaultsDraftKind::Bool => {
+                let next = self.defaults_draft_on;
+                crate::settings_defaults::assign_bool(&mut self.doc, &id, next);
+                self.close_defaults_editor();
+                self.refresh_from_doc()?;
+                Ok(format!(
+                    "{}: {}",
+                    gazer_core::settings_catalog::find_catalog_entry(&id)
+                        .map(|entry| entry.title)
+                        .unwrap_or(id.as_str()),
+                    if next { "ON" } else { "OFF" }
+                ))
+            }
+            crate::settings_defaults::DefaultsDraftKind::Mask => {
+                let note =
+                    crate::settings_defaults::apply_mask(&mut self.doc, self.defaults_draft_mask);
+                self.close_defaults_editor();
+                self.refresh_from_doc()?;
+                Ok(note)
+            }
+            crate::settings_defaults::DefaultsDraftKind::Token => {
+                let token = self.defaults_draft_token.clone();
+                if token.is_empty() {
+                    return Err("Pick a value".to_string());
+                }
+                if id == "headPoseOrigin" && token == "set" {
+                    self.pending_recenter = true;
+                    self.close_defaults_editor();
+                    return Ok("Recenter".to_string());
+                }
+                let note = crate::settings_defaults::apply_token(&mut self.doc, &id, &token)?;
+                self.close_defaults_editor();
+                self.refresh_from_doc()?;
+                Ok(note)
+            }
+            crate::settings_defaults::DefaultsDraftKind::None => Ok("Pick a value".to_string()),
+        }
     }
 
     fn host_command(&mut self, command: &str) -> Result<String, String> {
@@ -2466,6 +2998,9 @@ pub struct SettingsStamp {
     pub api_key: String,
     pub vigem_caption: String,
     pub devices: Vec<PlaybackDevice>,
+    pub defaults_choice_id: String,
+    pub defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind,
+    pub defaults_draft_on: bool,
 }
 
 impl SettingsStamp {
@@ -2480,6 +3015,18 @@ impl SettingsStamp {
             api_key: &self.api_key,
             vigem_caption: &self.vigem_caption,
             devices: &self.devices,
+        }
+    }
+
+    pub fn stamp_defaults(&self, doc: &mut gazer_core::page::PageDocument) {
+        if self.defaults_draft_kind == crate::settings_defaults::DefaultsDraftKind::Bool
+            && !self.defaults_choice_id.is_empty()
+        {
+            crate::settings_defaults::stamp_bool_row(
+                doc,
+                &self.defaults_choice_id,
+                self.defaults_draft_on,
+            );
         }
     }
 }
@@ -2562,64 +3109,22 @@ fn numpad_title(key: &str) -> String {
     }
 }
 
-fn lookto_map_key(dest: &str) -> &'static str {
-    match dest {
-        "mouse" => "mouse",
-        "leftStick" => "leftStick",
-        "rightStick" => "rightStick",
-        _ => "scroll",
-    }
-}
-
 fn lookto_values(doc: &Value, dest: &str) -> (i32, i32, i32, f64) {
-    let map = doc
-        .get("lookToMaps")
-        .and_then(|maps| maps.get(lookto_map_key(dest)));
-    let hub = map
-        .and_then(|map| map.get("hubRadius"))
-        .and_then(Value::as_i64)
-        .unwrap_or(40) as i32;
-    let deadzone = map
-        .and_then(|map| map.get("deadzone"))
-        .and_then(Value::as_i64)
-        .unwrap_or(80) as i32;
-    let max = map
-        .and_then(|map| map.get("maxRadius"))
-        .and_then(Value::as_i64)
-        .unwrap_or(380) as i32;
-    let speed = map
-        .and_then(|map| map.get("speed"))
-        .and_then(Value::as_f64)
-        .unwrap_or(1.0);
-    (hub, deadzone, max, speed)
+    let settings =
+        crate::settings_lookto::load_map(doc, crate::settings_lookto::dest_from_id(dest));
+    (
+        settings.hub_px,
+        settings.deadzone_px,
+        settings.max_px,
+        settings.max_speed,
+    )
 }
 
-fn nudge_lookto(doc: &mut Value, dest: &str, field: &str) {
-    let (name, dir) = if let Some(name) = field.strip_suffix(".inc") {
-        (name, 1)
-    } else if let Some(name) = field.strip_suffix(".dec") {
-        (name, -1)
-    } else {
-        return;
-    };
-    let key = lookto_map_key(dest);
-    if !doc.get("lookToMaps").is_some_and(Value::is_object) {
-        doc["lookToMaps"] = json!({});
-    }
-    if !doc["lookToMaps"].get(key).is_some_and(Value::is_object) {
-        doc["lookToMaps"][key] = json!({});
-    }
-    let map = &mut doc["lookToMaps"][key];
-    match name {
-        "hub" => {
-            let current = map.get("hubRadius").and_then(Value::as_i64).unwrap_or(40);
-            map["hubRadius"] = json!((current + dir * 4).clamp(16, 120));
-        }
-        "speed" => {
-            let current = map.get("speed").and_then(Value::as_f64).unwrap_or(1.0);
-            map["speed"] = json!((current + (dir as f64) * 0.1).clamp(0.2, 4.0));
-        }
-        _ => {}
+fn mode_label(mode: gazer_core::assist::LtsScrollMode) -> &'static str {
+    match mode {
+        gazer_core::assist::LtsScrollMode::Vertical => "Vertical",
+        gazer_core::assist::LtsScrollMode::Horizontal => "Horizontal",
+        gazer_core::assist::LtsScrollMode::Both => "Both",
     }
 }
 
@@ -2961,6 +3466,13 @@ mod tests {
             redo: Vec::new(),
             editor_dirty: false,
             defaults_query: String::new(),
+            defaults_choice_id: String::new(),
+            defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind::None,
+            defaults_draft_on: false,
+            defaults_draft_token: String::new(),
+            defaults_draft_mask: 0,
+            theme_assign_primary: true,
+            head_point_index: 0,
             clipboard: String::new(),
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
@@ -3029,6 +3541,13 @@ mod tests {
             redo: Vec::new(),
             editor_dirty: false,
             defaults_query: String::new(),
+            defaults_choice_id: String::new(),
+            defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind::None,
+            defaults_draft_on: false,
+            defaults_draft_token: String::new(),
+            defaults_draft_mask: 0,
+            theme_assign_primary: true,
+            head_point_index: 0,
             clipboard: String::new(),
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
@@ -3306,5 +3825,207 @@ mod tests {
         session.setting("settings.speech.linkKey").unwrap();
         session.setting("settings.speech.linkCancel").unwrap();
         assert!(session.editor_page().is_none());
+    }
+
+    fn reload_doc(session: &Session) -> Session {
+        let raw = serde_json::to_string(session.settings_doc()).unwrap();
+        let mut next = Session::blank();
+        next.doc = serde_json::from_str(&raw).unwrap();
+        next.raw = raw.clone();
+        next.desktop = apply_desktop_settings(&DesktopSettings::default(), &raw);
+        next
+    }
+
+    #[test]
+    fn speech_clear_key_and_theme_assign_update_live_state() {
+        let mut session = Session::blank();
+        crate::tts::save_api_key("sk_0123456789abcdef0123").unwrap();
+        session.api_key = "sk_0123456789abcdef0123".to_string();
+        assert!(session.prop("settings.speech.hasKey"));
+        session.setting("settings.speech.clearKey").unwrap();
+        assert!(!session.prop("speech.hasKey"));
+        assert!(session.api_key.is_empty());
+        assert!(crate::tts::load_api_key().is_empty());
+
+        assert!(session.prop("settings.theme.assign.primary"));
+        session
+            .setting("settings.edit.color.customPrimaryColor")
+            .unwrap();
+        session.setting("settings.theme.assign.secondary").unwrap();
+        assert!(session.prop("settings.theme.assign.secondary"));
+        assert!(!session.prop("settings.theme.assign.primary"));
+        session.setting("settings.color.palette.0").unwrap();
+        session.setting("settings.color.save").unwrap();
+        assert!(session
+            .settings_doc()
+            .get("customSecondaryColor")
+            .and_then(Value::as_str)
+            .is_some());
+        let reloaded = reload_doc(&session);
+        assert_eq!(
+            reloaded
+                .settings_doc()
+                .get("themeAssign")
+                .and_then(Value::as_str),
+            Some("secondary")
+        );
+    }
+
+    #[test]
+    fn defaults_sub_editor_filters_picks_and_commits_drafts() {
+        let mut session = Session::blank();
+        session.doc = json!({
+            "scanGraceMs": 400,
+            "composePredictions": true,
+            "themeAppearance": "dark"
+        });
+        session.setting("settings.defaults.filterMenu").unwrap();
+        assert!(session.prop("settings.defaults.filterMenu"));
+        session.setting("settings.defaults.filter.Speak").unwrap();
+        assert!(session.prop("settings.defaults.filter.Speak"));
+        assert!(!session.prop("settings.defaults.filterMenu"));
+        session
+            .setting("settings.defaults.pick.composePredictions")
+            .unwrap();
+        assert!(session.prop("settings.defaults.pick.composePredictions"));
+        session.setting("settings.defaults.selectAll").unwrap();
+        session.setting("settings.defaults.deselectAll").unwrap();
+        assert!(!session.prop("settings.defaults.pick.composePredictions"));
+
+        session
+            .setting("settings.defaults.edit.composePredictions")
+            .unwrap();
+        assert!(session.prop("settings.defaults.draft.composePredictions"));
+        session
+            .setting("settings.defaults.value.composePredictions.flip")
+            .unwrap();
+        assert!(!session.prop("settings.defaults.draft.composePredictions"));
+        session
+            .setting("settings.defaults.value.composePredictions.commit")
+            .unwrap();
+        assert_eq!(session.settings_doc()["composePredictions"], json!(false));
+
+        session
+            .setting("settings.defaults.edit.themeAppearance")
+            .unwrap();
+        assert_eq!(
+            session.editor_page().unwrap().id,
+            crate::settings_defaults::LIVE_DEFAULTS_CHOICE
+        );
+        session
+            .setting("settings.defaults.value.themeAppearance.light")
+            .unwrap();
+        assert!(session.prop("settings.defaults.draft.themeAppearance.light"));
+        session
+            .setting("settings.defaults.value.themeAppearance.commit")
+            .unwrap();
+        assert_eq!(session.settings_doc()["themeAppearance"], json!("light"));
+
+        session
+            .setting("settings.defaults.edit.scanGraceMs")
+            .unwrap();
+        session.setting("settings.numpad.clear").unwrap();
+        session.setting("settings.numpad.digit.2").unwrap();
+        session.setting("settings.numpad.digit.0").unwrap();
+        session.setting("settings.numpad.digit.0").unwrap();
+        session.setting("settings.numpad.save").unwrap();
+        let reloaded = reload_doc(&session);
+        assert_eq!(reloaded.settings_doc()["scanGraceMs"], json!(200));
+        assert_eq!(reloaded.settings_doc()["themeAppearance"], json!("light"));
+        assert_eq!(reloaded.settings_doc()["composePredictions"], json!(false));
+    }
+
+    #[test]
+    fn look_to_map_and_pie_editor_persist_and_light_binds() {
+        let mut session = Session::blank();
+        session.setting("lookTo.edit.scroll").unwrap();
+        session.setting("lookTo.map.hub.toggle").unwrap();
+        assert!(!session.prop("lookTo.map.hub"));
+        session.setting("lookTo.map.outerDeadzone.toggle").unwrap();
+        assert!(session.prop("lookTo.map.outerDeadzone"));
+        session.setting("lookTo.map.mode.vertical").unwrap();
+        assert!(session.prop("lookTo.map.mode.vertical"));
+        session.setting("lookTo.map.nudge.hub.inc").unwrap();
+        session.setting("lookTo.map.nudge.deadzone.inc").unwrap();
+        session.setting("lookTo.map.preview.toggle").unwrap();
+        assert!(session.prop("lookTo.map.preview"));
+        session.setting("lookTo.map.pie.edit").unwrap();
+        session.setting("lookTo.map.pie.count.4").unwrap();
+        session.setting("lookTo.map.pie.place.tl").unwrap();
+        session.setting("lookTo.map.pie.select.1").unwrap();
+        session.setting("lookTo.map.pie.assign.reset").unwrap();
+        assert!(session.prop("lookTo.map.pie.count.4"));
+        assert!(session.prop("lookTo.map.pie.place.tl"));
+        assert!(session.prop("lookTo.map.pie.slot.1"));
+        assert!(session.prop("lookTo.map.pie.action.reset"));
+        let page = session.editor_page().unwrap();
+        let caption = page.grids[0]
+            .cells
+            .iter()
+            .find(|cell| cell.leaf.id == "pie_view")
+            .map(|cell| cell.leaf.caption.clone())
+            .unwrap_or_default();
+        assert!(caption.starts_with("tl|1|"), "{caption}");
+        session.setting("lookTo.map.pie.reset").unwrap();
+        session.setting("lookTo.map.pie.done").unwrap();
+        session.setting("lookTo.map.done").unwrap();
+
+        let reloaded = reload_doc(&session);
+        let map = reloaded.look_to_map_settings(gazer_core::assist::LookToDest::Scroll);
+        assert!(!map.hub_enabled);
+        assert!(map.outer_deadzone_enabled);
+        assert_eq!(map.axis_mode, gazer_core::assist::LtsScrollMode::Vertical);
+        assert_eq!(map.pie.count, 5);
+        assert_eq!(
+            reloaded
+                .settings_doc()
+                .get("lookToMaps")
+                .and_then(|maps| maps.get("scroll"))
+                .and_then(|map| map.get("hubPx"))
+                .and_then(Value::as_i64),
+            Some(50)
+        );
+    }
+
+    #[test]
+    fn head_pose_chart_and_map_editor_persist_and_light_binds() {
+        let mut session = Session::blank();
+        session.setting("headPose.enabled.toggle").unwrap();
+        assert!(session.prop("headPose.enabled"));
+        session.setting("headPose.chart.axis.pitch").unwrap();
+        assert!(session.prop("headPose.chart.axis.pitch"));
+        session.setting("headPose.axis.pitch.add").unwrap();
+        let id = session.settings_doc()["headPoseMaps"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        session
+            .setting(&format!("headPose.chart.map.{id}"))
+            .unwrap();
+        assert!(session.prop(&format!("headPose.chart.map.{id}")));
+        session.setting(&format!("headPose.edit.{id}")).unwrap();
+        session.setting("headPose.map.enabled.toggle").unwrap();
+        assert!(!session.prop("headPose.map.enabled"));
+        session.setting("headPose.map.source.yaw").unwrap();
+        assert!(session.prop("headPose.map.source.yaw"));
+        session.setting("headPose.map.dest.command").unwrap();
+        assert!(session.prop("headPose.map.dest.command"));
+        session.setting("headPose.map.pickCommand").unwrap();
+        session.setting("headPose.cmd.compose.speak").unwrap();
+        assert!(session.prop("headPose.map.command.compose.speak"));
+        session.setting("headPose.map.commandAt.inc").unwrap();
+        session.setting("headPose.map.point.add").unwrap();
+        session.setting("headPose.map.point.0.out.inc").unwrap();
+        session.setting("headPose.duplicate.pitch1").ok();
+        session.setting("headPose.map.done").unwrap();
+
+        let reloaded = reload_doc(&session);
+        assert!(reloaded.desktop().head.enabled);
+        assert!(!reloaded.desktop().head.maps.is_empty());
+        assert_eq!(reloaded.desktop().head.maps[0].source, "yaw");
+        let raw = serde_json::to_string(reloaded.settings_doc()).unwrap();
+        let head = gazer_core::HeadConfig::from_json(&raw);
+        assert!(head.enabled);
+        assert_eq!(head.maps[0].command, "compose.speak");
     }
 }
