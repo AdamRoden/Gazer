@@ -109,6 +109,16 @@ pub fn crash_dir() -> PathBuf {
     crash_dir_in(&user_root())
 }
 
+/// `%LOCALAPPDATA%\Gazer\logs`, matching the Qt session log folder.
+pub fn log_dir() -> PathBuf {
+    let root = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(user_root);
+    let dir = root.join("Gazer").join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 fn crash_dir_in(root: &Path) -> PathBuf {
     let dir = root.join("crashes");
     let _ = std::fs::create_dir_all(&dir);

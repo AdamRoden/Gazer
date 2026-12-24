@@ -45,6 +45,9 @@ pub enum CommandOut {
     RecenterHead,
     Scroll(i32),
     AssistTool(String),
+    OpenPreview,
+    OpenLogFolder,
+    CycleMod(&'static str),
     Inject,
 }
 
@@ -65,13 +68,46 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         "toggleGazeReticle" => CommandOut::Note(session.toggle("gazeReticle")),
         "toggleGazeMouseFollow" => CommandOut::Note(session.toggle("gazeMouseFollow")),
         "toggleMouseMoveMagPick" => CommandOut::Note(session.toggle("mouseMoveMagPick")),
-        "mouseLeftDrag"
+        "toggleMouseMoveMagPickCenter" => {
+            CommandOut::Note(session.toggle_setting("mouseMoveMagPickCenterOnDwell", true))
+        }
+        "toggleMouseMoveMagPickFullScreen" => {
+            CommandOut::Note(session.toggle_setting("mouseMoveMagPickFullScreen", false))
+        }
+        "mouseLeftClick"
+        | "mouseRightClick"
+        | "mouseMiddleClick"
+        | "mouseLeftDownUp"
+        | "mouseRightDownUp"
+        | "mouseMiddleDownUp"
+        | "mouseMoveUp"
+        | "mouseMoveDown"
+        | "mouseMoveLeft"
+        | "mouseMoveRight"
+        | "mouseMoveToTop"
+        | "mouseMoveToBottom"
+        | "mouseMoveToLeft"
+        | "mouseMoveToRight"
+        | "mouseLeftDrag"
+        | "leftDragFrom"
+        | "leftDragTo"
         | "mouseMoveToGaze"
         | "mouseMoveToGazeClickLoop"
         | "mouseLeftClickAtGaze"
         | "mouseMiddleClickAtGaze"
         | "mouseRightClickAtGaze"
         | "stopAllActionLoops" => CommandOut::AssistTool(name.to_string()),
+        "openPreview" => CommandOut::OpenPreview,
+        "openLogFolder" => CommandOut::OpenLogFolder,
+        "leftShift" => CommandOut::CycleMod("Shift"),
+        "rightShift" => CommandOut::CycleMod("RShift"),
+        "leftCtrl" => CommandOut::CycleMod("Control"),
+        "rightCtrl" => CommandOut::CycleMod("RControl"),
+        "leftAlt" => CommandOut::CycleMod("Alt"),
+        "rightAlt" => CommandOut::CycleMod("RAlt"),
+        "leftWin" => CommandOut::CycleMod("LWin"),
+        "rightWin" => CommandOut::CycleMod("RWin"),
+        "releaseModifiers" => CommandOut::CycleMod(""),
         other
             if other.starts_with("lts.")
                 || other.starts_with("lookTo.scroll.")
@@ -1014,6 +1050,56 @@ mod tests {
         assert_eq!(
             classify(&mut session, "", 0, "compose.open"),
             CommandOut::OpenPage("compose".to_string())
+        );
+    }
+
+    #[test]
+    fn classify_registers_mouse_preview_and_shift_commands() {
+        let mut session = Session::blank();
+        for name in [
+            "mouseLeftClick",
+            "mouseRightClick",
+            "mouseMiddleClick",
+            "mouseLeftDownUp",
+            "mouseRightDownUp",
+            "mouseMiddleDownUp",
+            "mouseMoveUp",
+            "mouseMoveDown",
+            "mouseMoveLeft",
+            "mouseMoveRight",
+            "mouseMoveToTop",
+            "mouseMoveToBottom",
+            "mouseMoveToLeft",
+            "mouseMoveToRight",
+            "leftDragFrom",
+            "leftDragTo",
+            "stopAllActionLoops",
+        ] {
+            assert_eq!(
+                classify(&mut session, "", 0, name),
+                CommandOut::AssistTool(name.to_string()),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            classify(&mut session, "", 0, "openPreview"),
+            CommandOut::OpenPreview
+        );
+        assert_eq!(
+            classify(&mut session, "", 0, "openLogFolder"),
+            CommandOut::OpenLogFolder
+        );
+        assert_eq!(
+            classify(&mut session, "", 0, "leftShift"),
+            CommandOut::CycleMod("Shift")
+        );
+        assert_eq!(
+            classify(&mut session, "", 0, "rightShift"),
+            CommandOut::CycleMod("RShift")
+        );
+        assert_eq!(
+            classify(&mut session, "", 0, "rescue.reset"),
+            CommandOut::Rescue
         );
     }
 

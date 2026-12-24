@@ -14,6 +14,10 @@ pub enum TrayEvent {
     ToggleTools,
     OpenEditor,
     OpenSettings,
+    OpenPreview,
+    OpenLogFolder,
+    RetryTracker,
+    UseMouseTracker,
     Quit,
 }
 
@@ -43,6 +47,10 @@ fn start_impl() -> Tray {
         TrayEvent::ToggleTools,
         TrayEvent::OpenEditor,
         TrayEvent::OpenSettings,
+        TrayEvent::OpenPreview,
+        TrayEvent::OpenLogFolder,
+        TrayEvent::RetryTracker,
+        TrayEvent::UseMouseTracker,
         TrayEvent::Quit,
     ];
     Tray { events }
@@ -85,6 +93,10 @@ mod windows_tray {
     const ID_EDITOR: usize = 3;
     const ID_SETTINGS: usize = 4;
     const ID_QUIT: usize = 5;
+    const ID_PREVIEW: usize = 6;
+    const ID_LOGS: usize = 7;
+    const ID_RETRY: usize = 8;
+    const ID_MOUSE: usize = 9;
 
     static SENDER: OnceLock<Mutex<Option<Sender<TrayEvent>>>> = OnceLock::new();
 
@@ -236,8 +248,12 @@ mod windows_tray {
             }
             append(menu, ID_SUSPEND, "Toggle Suspend/Resume Dwell");
             append(menu, ID_TOOLS, "Show/Hide Tools Drawer (Speak)");
+            append(menu, ID_PREVIEW, "Head-pose preview");
             append(menu, ID_EDITOR, "Open Layout Editor");
             append(menu, ID_SETTINGS, "Open Settings");
+            append(menu, ID_LOGS, "Open log folder");
+            append(menu, ID_RETRY, "Retry eye tracker");
+            append(menu, ID_MOUSE, "Use mouse tracker");
             append(menu, ID_QUIT, "Quit");
             let mut point = Point { x: 0, y: 0 };
             GetCursorPos(&mut point);
@@ -271,6 +287,10 @@ mod windows_tray {
             ID_TOOLS => TrayEvent::ToggleTools,
             ID_EDITOR => TrayEvent::OpenEditor,
             ID_SETTINGS => TrayEvent::OpenSettings,
+            ID_PREVIEW => TrayEvent::OpenPreview,
+            ID_LOGS => TrayEvent::OpenLogFolder,
+            ID_RETRY => TrayEvent::RetryTracker,
+            ID_MOUSE => TrayEvent::UseMouseTracker,
             ID_QUIT => TrayEvent::Quit,
             _ => return,
         };
@@ -445,6 +465,10 @@ mod tests {
         let _ = [
             TrayEvent::ToggleTools,
             TrayEvent::OpenSettings,
+            TrayEvent::OpenPreview,
+            TrayEvent::OpenLogFolder,
+            TrayEvent::RetryTracker,
+            TrayEvent::UseMouseTracker,
             TrayEvent::ToggleTools,
         ];
     }

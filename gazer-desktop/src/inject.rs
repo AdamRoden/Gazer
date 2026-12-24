@@ -351,6 +351,58 @@ pub(crate) fn type_text(value: &str) -> Result<(), String> {
     send_text(value)
 }
 
+/// Launch a page `Run` action. Python uses `python` / `py`; AHK reuses the AHK launcher.
+pub fn run_script(
+    kind: gazer_core::page::RunKind,
+    file: &str,
+    args: &str,
+) -> Result<String, String> {
+    let file = file.trim();
+    if file.is_empty() {
+        return Ok(String::new());
+    }
+    match kind {
+        gazer_core::page::RunKind::Ahk => {
+            let exe_args = if args.trim().is_empty() {
+                file.to_string()
+            } else {
+                format!("{file} {args}")
+            };
+            ahk_launch_file(&exe_args)
+        }
+        gazer_core::page::RunKind::Python => python_launch(file, args),
+    }
+}
+
+fn python_launch(file: &str, args: &str) -> Result<String, String> {
+    let mut command = std::process::Command::new(if cfg!(windows) { "py" } else { "python3" });
+    if cfg!(windows) {
+        command.arg("-3");
+    }
+    command.arg(file);
+    for arg in args.split_whitespace() {
+        command.arg(arg);
+    }
+    command.spawn().map_err(|error| error.to_string())?;
+    Ok("Run".to_string())
+}
+
+#[cfg(windows)]
+fn ahk_launch_file(file_and_args: &str) -> Result<String, String> {
+    let exe = find_ahk().ok_or_else(|| "AutoHotkey is not installed".to_string())?;
+    let mut command = std::process::Command::new(exe);
+    for part in file_and_args.split_whitespace() {
+        command.arg(part);
+    }
+    command.spawn().map_err(|error| error.to_string())?;
+    Ok("AHK".to_string())
+}
+
+#[cfg(not(windows))]
+fn ahk_launch_file(_file_and_args: &str) -> Result<String, String> {
+    Err("AutoHotkey is not installed".to_string())
+}
+
 /// Launch an AutoHotkey snippet. Empty source is a no-op success.
 pub fn run_ahk(source: &str) -> Result<String, String> {
     let source = source.trim();

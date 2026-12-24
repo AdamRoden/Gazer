@@ -33,7 +33,7 @@ use gazer_core::page::{
     uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, AutoClosePhase,
     BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DispatchDecision,
     DrawerPhase, DwellPhaseBank, DwellStateMachine, FillDir, KeyGravityCell, KeyGravityQuery,
-    MoveMode, PageAction, PageDocument, ProgressStyle, HOVER_DELAY_MS,
+    MoveMode, PageAction, PageDocument, ProgressStyle, StartHold, HOVER_DELAY_MS,
 };
 
 enum ActionRun {
@@ -78,6 +78,12 @@ pub struct BoardView {
     phrase_advances: Vec<f32>,
     assist: AssistRuntime,
     head_preview: HeadPreview,
+    preview_open: bool,
+    dwell_hold: StartHold,
+    tracking_pages_closed: bool,
+    tracking_hold_active: bool,
+    had_live_eyes: bool,
+    last_dwell_suspend: bool,
     splash_board_active: bool,
     splash_saved_suspend: bool,
     splash_saved_layers: Vec<i32>,
@@ -125,6 +131,12 @@ impl BoardView {
             phrase_advances: Vec::new(),
             assist: AssistRuntime::new(),
             head_preview: HeadPreview::new(),
+            preview_open: false,
+            dwell_hold: StartHold::default(),
+            tracking_pages_closed: false,
+            tracking_hold_active: false,
+            had_live_eyes: false,
+            last_dwell_suspend: false,
             splash_board_active: false,
             splash_saved_suspend: false,
             splash_saved_layers: Vec::new(),
@@ -147,6 +159,22 @@ impl BoardView {
     pub fn toggle_dwell_suspend(&mut self) {
         let on = !self.session.dwell_suspended();
         self.session.set_dwell_suspend(on);
+        self.dwell_hold.arm(500);
+    }
+
+    pub fn open_preview(&mut self) {
+        self.preview_open = !self.preview_open;
+    }
+
+    pub fn retry_eye_tracker(&mut self) {
+        self.session.set_tracker_pref(0);
+        self.tracker.retry();
+        self.tracker.set_tracker_pref(0);
+    }
+
+    pub fn use_mouse_tracker(&mut self) {
+        self.session.set_tracker_pref(1);
+        self.tracker.set_tracker_pref(1);
     }
 
     pub fn screen_capture(&self) -> String {
@@ -484,14 +512,30 @@ impl BoardView {
                 false
             }
             CommandOut::Rescue => {
-                self.loops.stop_all();
-                let _ = self.mods.release_all();
-                self.session.set_dwell_suspend(false);
-                let _ = self.stack.effect(&BoardEffect::CloseAll, "");
-                self.assist
-                    .rescue
-                    .set_mode(gazer_core::assist::RescueMode::Yield);
+                self.panic_reset();
                 notes.push("Rescue".to_string());
+                false
+            }
+            CommandOut::OpenPreview => {
+                self.preview_open = true;
+                notes.push("Preview".to_string());
+                false
+            }
+            CommandOut::OpenLogFolder => {
+                notes.push(open_log_folder());
+                false
+            }
+            CommandOut::CycleMod(key) => {
+                match actions::apply(
+                    phrase,
+                    &mut self.pointer,
+                    &mut self.mods,
+                    &BoardEffect::Mod(key.to_string()),
+                ) {
+                    Ok(Some(note)) => notes.push(note),
+                    Ok(None) => {}
+                    Err(error) => notes.push(error),
+                }
                 false
             }
             CommandOut::RecenterHead => {
@@ -569,6 +613,10 @@ impl BoardView {
         self.now_ms = now_ms;
         self.mods.set_now(now_ms);
         let _ = self.mods.tick_timeouts();
+        if self.session.dwell_suspended() != self.last_dwell_suspend {
+            self.last_dwell_suspend = self.session.dwell_suspended();
+            self.dwell_hold.arm(500);
+        }
         self.tick_key_holds();
         self.tick_drawer(now_ms);
         self.tick_auto_close(now_ms);
@@ -609,9 +657,23 @@ impl BoardView {
                 );
             }
         }
-        self.head.tick(&self.tracker, &self.profile, now);
+        if !self.assist.tracking.hold() {
+            let head_commands = self.head.tick(&self.tracker, now);
+            for name in head_commands {
+                let _ = self.run_command(&name, "main", phrase, &mut Vec::new());
+            }
+        }
         crate::guard::beat();
-        let sample = gaze_sample(&self.tracker, &response, viewport, self.head.gaze_offset());
+        if self.tracker.using_eyes() {
+            self.had_live_eyes = true;
+        }
+        let sample = gaze_sample(
+            &self.tracker,
+            &response,
+            viewport,
+            self.head.gaze_offset(),
+            self.had_live_eyes,
+        );
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
         self.pick_open_color(&layout, sample);
         self.drive_assist(viewport, sample, now_ms);
@@ -672,8 +734,12 @@ impl BoardView {
         });
         let aimed = hit_index.and_then(|index| layout.targets.get(index));
         let item_id = aimed.map(aim_key).unwrap_or_default();
-        let blocked =
-            self.session.dwell_suspended() && aimed.is_some_and(|target| !target.suspend_exempt);
+        let hold_block = self.dwell_hold.blocking(now_ms);
+        let tracking_block = self.assist.tracking.hold();
+        let blocked = hold_block
+            || tracking_block
+            || (self.session.dwell_suspended()
+                && aimed.is_some_and(|target| !target.suspend_exempt));
         if let Some(target) = aimed {
             if !blocked && self.gaze.hovered_item_id() != item_id {
                 apply_dwell_for(&mut self.gaze, target, &self.session);
@@ -793,6 +859,18 @@ impl BoardView {
             &mut self.head_preview,
         );
         self.paint_assist(ui, &painter, viewport, snap.progress, &layout.targets);
+        if self.preview_open {
+            paint_floating_preview(
+                ui.ctx(),
+                &painter,
+                viewport,
+                &self.session,
+                self.tracker.head(),
+                self.last_aim,
+                &theme,
+                &mut self.head_preview,
+            );
+        }
         if response.clicked() {
             let Some(pointer) = response.interact_pointer_pos() else {
                 return;
@@ -969,6 +1047,14 @@ impl BoardView {
         }
         if action.ty == ActionType::Ahk {
             match inject::run_ahk(&action.ahk_source) {
+                Ok(note) if !note.is_empty() => notes.push(note),
+                Ok(_) => {}
+                Err(error) => notes.push(error),
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::Run {
+            match inject::run_script(action.run_kind, &action.run_file, &action.args) {
                 Ok(note) if !note.is_empty() => notes.push(note),
                 Ok(_) => {}
                 Err(error) => notes.push(error),
@@ -1362,10 +1448,18 @@ impl BoardView {
         self.assist.maybe_start_splash(self.session.show_splash());
         let profile =
             gazer_core::assist::GazeFollowProfile::from_token(self.session.mag_follow_token());
-        self.assist.sync_pick_window(
+        self.assist.sync_pick_settings(
             self.session.pick_zoom(),
             self.session.pick_window_px(),
             self.session.pick_window_round(),
+            self.session.mag_pick_center_on_dwell(),
+            self.session.mag_pick_full_screen(),
+            self.session.mouse_move_select_timeout_ms(),
+        );
+        self.assist.sync_pie_chrome(
+            self.session.combo_inner_radius_px(),
+            self.session.combo_shared_radius_px(),
+            self.session.combo_outer_radius_px(),
         );
         for dest in [
             gazer_core::assist::LookToDest::Scroll,
@@ -1409,7 +1503,7 @@ impl BoardView {
             pause_input,
             screen,
             pointer,
-            self.tracker.using_eyes(),
+            self.tracker_stream_up(),
             dwell_ms,
         );
         if !self
@@ -1445,6 +1539,55 @@ impl BoardView {
             self.session.set_look_to_right(false);
         }
         self.session.set_click_loop(self.assist.click_loop_armed());
+        self.apply_tracking_safety(now_ms);
+    }
+
+    fn tracker_stream_up(&self) -> bool {
+        self.tracker.mouse_only() || self.tracker.stream_running() || !self.had_live_eyes
+    }
+
+    fn apply_tracking_safety(&mut self, now_ms: i64) {
+        if !self.assist.tracking.hold() {
+            if self.tracking_hold_active {
+                self.dwell_hold.arm(500);
+                self.tracking_hold_active = false;
+            }
+            self.tracking_pages_closed = false;
+            return;
+        }
+        if !self.tracking_hold_active {
+            self.dwell_hold.arm(500);
+            self.tracking_hold_active = true;
+        }
+        self.release_held_outputs();
+        self.gaze.leave();
+        self.cancel_sequence();
+        self.loops.stop_all();
+        if self.assist.tracking.pages_should_close(now_ms) && !self.tracking_pages_closed {
+            let _ = self.stack.effect(&BoardEffect::CloseAll, "");
+            self.tracking_pages_closed = true;
+        }
+    }
+
+    fn release_held_outputs(&mut self) {
+        let _ = self.pointer.release_all_holds();
+        let _ = self.mods.release_all();
+        for (key, _) in self.key_holds.drain(..) {
+            let _ = inject::key_up(&key);
+        }
+    }
+
+    fn panic_reset(&mut self) {
+        self.loops.stop_all();
+        self.cancel_sequence();
+        self.assist.stop_assist_output();
+        self.session.disable_live_assist();
+        self.release_held_outputs();
+        self.session.set_dwell_suspend(false);
+        let _ = self.stack.effect(&BoardEffect::CloseAll, "");
+        self.assist
+            .rescue
+            .set_mode(gazer_core::assist::RescueMode::Hidden);
     }
 
     fn sync_splash_board(&mut self) -> bool {
@@ -1530,9 +1673,58 @@ impl BoardView {
 
     fn run_assist_tool(&mut self, name: &str) -> String {
         match name {
+            "mouseLeftClick" => self.pointer.click_now("left").unwrap_or_else(|error| error),
+            "mouseRightClick" => self
+                .pointer
+                .click_now("right")
+                .unwrap_or_else(|error| error),
+            "mouseMiddleClick" => self
+                .pointer
+                .click_now("middle")
+                .unwrap_or_else(|error| error),
+            "mouseLeftDownUp" => self
+                .pointer
+                .toggle_hold("left")
+                .unwrap_or_else(|error| error),
+            "mouseRightDownUp" => self
+                .pointer
+                .toggle_hold("right")
+                .unwrap_or_else(|error| error),
+            "mouseMiddleDownUp" => self
+                .pointer
+                .toggle_hold("middle")
+                .unwrap_or_else(|error| error),
+            "mouseMoveUp" => self.pointer.nudge_step(0, -1).unwrap_or_else(|error| error),
+            "mouseMoveDown" => self.pointer.nudge_step(0, 1).unwrap_or_else(|error| error),
+            "mouseMoveLeft" => self.pointer.nudge_step(-1, 0).unwrap_or_else(|error| error),
+            "mouseMoveRight" => self.pointer.nudge_step(1, 0).unwrap_or_else(|error| error),
+            "mouseMoveToTop" => self
+                .pointer
+                .move_to_edge(crate::actions::PointerEdge::Top)
+                .unwrap_or_else(|error| error),
+            "mouseMoveToBottom" => self
+                .pointer
+                .move_to_edge(crate::actions::PointerEdge::Bottom)
+                .unwrap_or_else(|error| error),
+            "mouseMoveToLeft" => self
+                .pointer
+                .move_to_edge(crate::actions::PointerEdge::Left)
+                .unwrap_or_else(|error| error),
+            "mouseMoveToRight" => self
+                .pointer
+                .move_to_edge(crate::actions::PointerEdge::Right)
+                .unwrap_or_else(|error| error),
             "mouseLeftDrag" => {
                 self.assist.arm_left_drag();
                 "Left drag".to_string()
+            }
+            "leftDragFrom" => {
+                self.assist.arm_left_drag_from_cursor();
+                "Left drag from".to_string()
+            }
+            "leftDragTo" => {
+                self.assist.arm_left_drag_to_cursor();
+                "Left drag to".to_string()
             }
             "mouseMoveToGaze" => {
                 self.assist.arm_gaze_move();
@@ -1563,6 +1755,8 @@ impl BoardView {
                 self.assist.stop_loops();
                 self.session.set_click_loop(false);
                 self.loops.stop_all();
+                self.cancel_sequence();
+                self.release_held_outputs();
                 "Stopped".to_string()
             }
             other => self
@@ -1774,6 +1968,7 @@ fn gaze_sample(
     response: &egui::Response,
     viewport: egui::Rect,
     gaze_offset: (f64, f64),
+    had_live_eyes: bool,
 ) -> Option<(f64, f64, bool)> {
     if tracker.using_eyes() {
         let Some((nx, ny)) = tracker.normalized() else {
@@ -1786,6 +1981,9 @@ fn gaze_sample(
             f64::from(viewport.height()),
         );
         return Some((x + gaze_offset.0, y + gaze_offset.1, true));
+    }
+    if had_live_eyes && !tracker.mouse_only() {
+        return Some((0.0, 0.0, false));
     }
     if let Some(pointer) = response.hover_pos() {
         return Some((
@@ -4461,6 +4659,78 @@ fn paint_head_preview(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn paint_floating_preview(
+    ctx: &egui::Context,
+    painter: &egui::Painter,
+    viewport: egui::Rect,
+    session: &Session,
+    pose: Option<gazer_core::Pose>,
+    gaze: Option<(f64, f64)>,
+    theme: &Theme,
+    preview: &mut HeadPreview,
+) {
+    let side = 220.0;
+    let rect = egui::Rect::from_min_size(
+        egui::pos2(viewport.right() - side - 16.0, viewport.top() + 16.0),
+        egui::vec2(side, side),
+    );
+    painter.rect_filled(rect, 12.0, color32(theme.bg_main));
+    let ppp = ctx.pixels_per_point();
+    let width = (rect.width() * ppp).round().max(0.0) as u32;
+    let height = (rect.height() * ppp).round().max(0.0) as u32;
+    let config = &session.desktop().head;
+    if preview.mesh_ready() {
+        if let Some(id) = preview.texture(
+            ctx,
+            PreviewFrame {
+                pose: pose.unwrap_or_default(),
+                origin: config.origin,
+                origin_set: config.origin_set,
+                gaze,
+                desktop: (f64::from(viewport.width()), f64::from(viewport.height())),
+                bg: theme.bg_main.with_alpha(255),
+                width,
+                height,
+            },
+        ) {
+            painter.image(
+                id,
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+}
+
+fn open_log_folder() -> String {
+    let dir = crate::paths::log_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    if open_folder(&dir) {
+        "Log folder".to_string()
+    } else {
+        "Could not open the log folder".to_string()
+    }
+}
+
+fn open_folder(path: &std::path::Path) -> bool {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("explorer")
+            .arg(path)
+            .spawn()
+            .is_ok()
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .is_ok()
+    }
+}
+
 fn paint_curve_field(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -4760,5 +5030,58 @@ mod tests {
         for point in &right {
             assert!(point.x <= 80.0 + 0.05);
         }
+    }
+
+    #[test]
+    fn stop_all_and_rescue_clear_holds_without_yield() {
+        let mut board = BoardView::load_dock();
+        board.assist.arm_gaze_move();
+        board.session.toggle("lookToScroll");
+        board.session.toggle("comboMouse");
+        board.session.toggle("magnifier");
+        let _ = board.pointer.toggle_hold("left");
+        let _ = board.run_assist_tool("stopAllActionLoops");
+        assert!(!board.assist.placing());
+        assert!(!board.pointer.holding("left"));
+        assert!(!board.mods.down("shift"));
+
+        board.assist.arm_gaze_click("left");
+        board.session.toggle("lookToMouse");
+        let mut notes = Vec::new();
+        let mut phrase = Phrase::new();
+        let _ = board.run_command("rescue.reset", "main", &mut phrase, &mut notes);
+        assert!(!board.assist.placing());
+        assert!(!board.session.look_to_mouse());
+        assert!(!board.session.combo_mouse());
+        assert!(!board.session.show_magnifier());
+        assert_eq!(
+            board.assist.rescue.mode(),
+            gazer_core::assist::RescueMode::Hidden
+        );
+    }
+
+    #[test]
+    fn tracking_loss_closes_pages_after_ten_seconds() {
+        let mut board = BoardView::load_dock();
+        let _ = board.stack.open_page("compose");
+        assert!(board.stack.has_open_pages());
+        board.assist.tracking.note_running(0);
+        board.assist.tracking.on_gaze(0, true);
+        board.assist.tracking.on_gaze(100, false);
+        board
+            .assist
+            .tracking
+            .on_gaze(100 + gazer_core::assist::GAZE_ABSENT_MS, false);
+        board.apply_tracking_safety(100 + gazer_core::assist::GAZE_ABSENT_MS);
+        assert!(board.assist.tracking.hold());
+        assert!(board.stack.has_open_pages());
+        board.apply_tracking_safety(
+            100 + gazer_core::assist::GAZE_ABSENT_MS + gazer_core::assist::GAZE_LOSS_NOTICE_MS,
+        );
+        assert!(!board.stack.has_open_pages());
+        assert_eq!(
+            board.assist.rescue.mode(),
+            gazer_core::assist::RescueMode::Hidden
+        );
     }
 }
