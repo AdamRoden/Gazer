@@ -39,8 +39,10 @@ pub use head_pose::{
 };
 pub use phrase_caret::{caret_at_ratio, move_caret, utf16_len, CaretMove};
 pub use phrase_layout::{
-    caret_at_point, caret_xy, layout_phrase, select_word_range, word_index_at, word_spans,
-    word_tokens, PhraseLine, PhraseSelect,
+    caret_at_point, caret_shown, caret_xy, center_phrase_lines, layout_phrase,
+    layout_phrase_in_frame, phrase_block_height, phrase_pad, phrase_text_frame, select_word_range,
+    word_index_at, word_spans, word_tokens, PhraseBand, PhraseLine, PhraseSelect, PhraseTextFrame,
+    PHRASE_CAPTION_PT, PHRASE_CARET_BLINK_MS, PHRASE_FONT_PT, PHRASE_PAD_X, PHRASE_PAD_Y,
 };
 pub use settings_board::{
     apply_array_command, apply_board_command, mouse_pick_flags, parse_hex_draft,

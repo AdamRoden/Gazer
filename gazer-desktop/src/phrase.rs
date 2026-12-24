@@ -230,6 +230,7 @@ pub fn uniform_advances(text: &str, width: f32) -> Vec<f32> {
 }
 
 /// Wrapped layout for caret, selection, and word hits.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn layout_wrapped(
     text: &str,
     advances: &[f32],
@@ -240,6 +241,7 @@ pub fn layout_wrapped(
 }
 
 /// Caret at a pad-relative point on the wrapped phrase.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn caret_from_point(
     text: &str,
     advances: &[f32],
@@ -253,6 +255,7 @@ pub fn caret_from_point(
 }
 
 /// Word under a pad-relative point, if any.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn word_at_point(
     text: &str,
     advances: &[f32],
