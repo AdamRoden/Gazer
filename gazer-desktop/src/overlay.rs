@@ -52,6 +52,27 @@ impl PaintedRegion {
     }
 }
 
+/// Temporarily make the host click-through around synthetic clicks, drags, and scrolls.
+pub struct InputPassThrough {
+    active: bool,
+}
+
+impl InputPassThrough {
+    pub fn begin() -> Self {
+        punch_host();
+        Self { active: true }
+    }
+}
+
+impl Drop for InputPassThrough {
+    fn drop(&mut self) {
+        if self.active {
+            restore_host();
+            self.active = false;
+        }
+    }
+}
+
 pub struct Overlay {
     hwnd: usize,
     last: Vec<PixelRegion>,
@@ -482,6 +503,89 @@ fn apply_capture(hwnd: *mut std::ffi::c_void, exclude: bool) {
 fn apply_capture(_hwnd: *mut std::ffi::c_void, _exclude: bool) {}
 
 #[cfg(windows)]
+static PASS_DEPTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+#[cfg(windows)]
+static PUNCHED: std::sync::Mutex<Option<(usize, isize)>> = std::sync::Mutex::new(None);
+
+fn punch_host() {
+    #[cfg(windows)]
+    {
+        let depth = PASS_DEPTH.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if depth > 0 {
+            return;
+        }
+        let hwnd = find_hwnd();
+        if hwnd.is_null() || unsafe { IsWindowVisible(hwnd) } == 0 {
+            return;
+        }
+        const GWL_EXSTYLE: i32 = -20;
+        const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+        let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+        if (ex & WS_EX_TRANSPARENT) != 0 {
+            return;
+        }
+        unsafe {
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TRANSPARENT);
+        }
+        if let Ok(mut slot) = PUNCHED.lock() {
+            *slot = Some((hwnd as usize, ex));
+        }
+        flush_hit_test();
+    }
+}
+
+fn restore_host() {
+    #[cfg(windows)]
+    {
+        let prev = PASS_DEPTH.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        if prev != 1 {
+            return;
+        }
+        let saved = PUNCHED.lock().ok().and_then(|mut slot| slot.take());
+        if let Some((hwnd, ex)) = saved {
+            let hwnd = hwnd as *mut std::ffi::c_void;
+            if unsafe { IsWindow(hwnd) } != 0 {
+                const GWL_EXSTYLE: i32 = -20;
+                unsafe {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+                }
+            }
+        }
+        flush_hit_test();
+    }
+}
+
+#[cfg(windows)]
+fn flush_hit_test() {
+    #[repr(C)]
+    struct MouseStroke {
+        kind: u32,
+        _pad: u32,
+        dx: i32,
+        dy: i32,
+        data: u32,
+        flags: u32,
+        time: u32,
+        _pad2: u32,
+        extra: usize,
+    }
+    let input = MouseStroke {
+        kind: 0,
+        _pad: 0,
+        dx: 0,
+        dy: 0,
+        data: 0,
+        flags: 0x0001,
+        time: 0,
+        _pad2: 0,
+        extra: 0,
+    };
+    unsafe {
+        SendInput(1, (&input as *const MouseStroke).cast(), 40);
+    }
+}
+
+#[cfg(windows)]
 fn find_hwnd() -> *mut std::ffi::c_void {
     struct Search {
         pid: u32,
@@ -575,6 +679,8 @@ extern "system" {
     fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
     fn SetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: u32) -> i32;
+    fn IsWindowVisible(hwnd: *mut std::ffi::c_void) -> i32;
+    fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
 }
 
 #[cfg(windows)]

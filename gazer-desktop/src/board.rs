@@ -30,11 +30,10 @@ use gazer_core::page::{
     dispatch_decision, drawer_finished, drawer_scale, effects_of, hides_until_progress,
     hit_board_scene, hit_gaze_scene_engaged, hover_shown, key_gravity_pick, layout_scene,
     map_drawer_rect, progress_fill_slice, radial_ring_geom, resolved_corners, resolved_edges,
-    uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, ArmKind,
-    ArmedPointer, AutoClosePhase, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface,
-    BoardTarget, DispatchDecision, DragPhase, DrawerPhase, DwellPhaseBank, DwellStateMachine,
-    FillDir, KeyGravityCell, KeyGravityQuery, MoveMode, PageAction, PageDocument, ProgressStyle,
-    HOVER_DELAY_MS,
+    uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, AutoClosePhase,
+    BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DispatchDecision,
+    DrawerPhase, DwellPhaseBank, DwellStateMachine, FillDir, KeyGravityCell, KeyGravityQuery,
+    MoveMode, PageAction, PageDocument, ProgressStyle, HOVER_DELAY_MS,
 };
 
 enum ActionRun {
@@ -67,8 +66,6 @@ pub struct BoardView {
     sequence: ActionSequence,
     loops: ActionLoopBank,
     phases: DwellPhaseBank,
-    pointer_arm: ArmedPointer,
-    arm_source: String,
     last_hover: String,
     now_ms: i64,
     speak_wait: bool,
@@ -116,8 +113,6 @@ impl BoardView {
             sequence: ActionSequence::default(),
             loops: ActionLoopBank::default(),
             phases: DwellPhaseBank::default(),
-            pointer_arm: ArmedPointer::default(),
-            arm_source: String::new(),
             last_hover: String::new(),
             now_ms: 0,
             speak_wait: false,
@@ -579,7 +574,7 @@ impl BoardView {
         self.tick_auto_close(now_ms);
         if self.session.dwell_suspended() {
             let _ = self.mods.release_all();
-            let _ = inject::apply_pointer_events(&self.pointer_arm.cancel());
+            self.assist.stop_loops();
             self.cancel_sequence();
             self.loops.stop_all();
         }
@@ -699,7 +694,7 @@ impl BoardView {
             self.last_hover = item_id.clone();
         }
         self.tick_sequence(phrase);
-        self.tick_armed_pointer(sample, &item_id, phrase);
+        self.tick_assist_place(phrase);
         self.tick_loops(phrase);
         if blocked {
             self.gaze.leave();
@@ -739,7 +734,6 @@ impl BoardView {
             || !fade_ids.is_empty()
             || self.sequence.is_waiting()
             || self.loops.any_active()
-            || self.pointer_arm.armed()
             || self.assist.owns_gaze()
             || self.session.show_magnifier()
             || self.session.show_reticle()
@@ -854,13 +848,6 @@ impl BoardView {
     fn activate_target(&mut self, hit: &BoardTarget, phrase: &mut Phrase) -> bool {
         if phrase_display(hit) {
             self.place_phrase_caret(hit, phrase);
-            return false;
-        }
-        if self.pointer_arm.drag_phase() == DragPhase::Pressed {
-            if let Some((x, y)) = self.aim_pixels() {
-                let events = self.pointer_arm.release_at(x, y);
-                let _ = inject::apply_pointer_events(&events);
-            }
             return false;
         }
         if !hit.phases.is_empty() {
@@ -989,19 +976,8 @@ impl BoardView {
             return ActionRun::Continue;
         }
         if action.ty == ActionType::LeftDrag {
-            if self.pointer_arm.armed() {
-                let events = self.pointer_arm.cancel();
-                let _ = inject::apply_pointer_events(&events);
-                notes.push("Drag cancel".to_string());
-            } else {
-                self.pointer_arm.arm(ArmKind::LeftDrag);
-                self.arm_source = format!(
-                    "{}:{}",
-                    self.sequence.source_page_id(),
-                    self.sequence.target_id()
-                );
-                notes.push("Drag".to_string());
-            }
+            self.assist.arm_xml_left_drag(action);
+            notes.push("Drag".to_string());
             return ActionRun::Continue;
         }
         if action.ty == ActionType::Move
@@ -1020,24 +996,15 @@ impl BoardView {
             return ActionRun::Continue;
         }
         if action.ty == ActionType::Move && action.move_mode == MoveMode::Gaze {
-            self.pointer_arm.arm(ArmKind::Move);
-            self.arm_source = format!(
-                "{}:{}",
-                self.sequence.source_page_id(),
-                self.sequence.target_id()
-            );
+            self.assist
+                .arm_gaze_move_zoom(action.zoom_mode, action.zoom_level);
             self.sequence.start_wait(action);
             notes.push("Gaze move".to_string());
             return ActionRun::Wait;
         }
         if action.ty == ActionType::MoveAndClick {
-            self.pointer_arm
-                .arm_click(&action.button, action.click_kind);
-            self.arm_source = format!(
-                "{}:{}",
-                self.sequence.source_page_id(),
-                self.sequence.target_id()
-            );
+            self.assist
+                .arm_gaze_click_zoom(&action.button, action.zoom_mode, action.zoom_level);
             self.sequence.start_wait(action);
             notes.push("Gaze click".to_string());
             return ActionRun::Wait;
@@ -1208,9 +1175,9 @@ impl BoardView {
                     self.assist.arm_gaze_move();
                     Ok(Some("Move to gaze".to_string()))
                 }
-                BoardEffect::GazeClick { .. } => {
-                    let point = self.aim_pixels();
-                    actions::at_gaze(&mut self.pointer, effect, point)
+                BoardEffect::GazeClick { button, .. } => {
+                    self.assist.arm_gaze_click(button);
+                    Ok(Some("Gaze click".to_string()))
                 }
                 BoardEffect::LeftDrag { .. } => {
                     self.assist.arm_left_drag();
@@ -1317,35 +1284,11 @@ impl BoardView {
         }
     }
 
-    fn tick_armed_pointer(
-        &mut self,
-        sample: Option<(f64, f64, bool)>,
-        item_id: &str,
-        phrase: &mut Phrase,
-    ) {
-        if self.pointer_arm.drag_phase() == DragPhase::Pressed {
-            if let Some((x, y)) = self.aim_pixels() {
-                let events = self.pointer_arm.follow(x, y);
-                let _ = inject::apply_pointer_events(&events);
-            }
+    fn tick_assist_place(&mut self, phrase: &mut Phrase) {
+        if !self.assist.take_place_finished() {
             return;
         }
-        if !self.pointer_arm.armed() {
-            return;
-        }
-        let Some((_, _, true)) = sample else {
-            return;
-        };
-        if !item_id.is_empty() && item_id == self.arm_source {
-            return;
-        }
-        let Some((x, y)) = self.aim_pixels() else {
-            return;
-        };
-        let kind = self.pointer_arm.kind();
-        let events = self.pointer_arm.place(x, y);
-        let _ = inject::apply_pointer_events(&events);
-        if kind == Some(ArmKind::LeftDrag) {
+        if self.sequence.wait() != ActionWait::GazeMove {
             return;
         }
         self.sequence.note_gaze_moved();
@@ -1354,7 +1297,6 @@ impl BoardView {
         } else if self.sequence.aborted() {
             self.finish_cancelled();
         }
-        self.arm_source.clear();
     }
 
     fn commit_phase(&mut self, key: &str, phrase: &mut Phrase) {
@@ -1385,8 +1327,7 @@ impl BoardView {
         let waiting_gaze = self.sequence.wait() == ActionWait::GazeMove;
         self.finish_cancelled();
         if waiting_gaze {
-            let events = self.pointer_arm.cancel();
-            let _ = inject::apply_pointer_events(&events);
+            self.assist.stop_loops();
         }
     }
 
@@ -1421,6 +1362,20 @@ impl BoardView {
         self.assist.maybe_start_splash(self.session.show_splash());
         let profile =
             gazer_core::assist::GazeFollowProfile::from_token(self.session.mag_follow_token());
+        self.assist.sync_pick_window(
+            self.session.pick_zoom(),
+            self.session.pick_window_px(),
+            self.session.pick_window_round(),
+        );
+        for dest in [
+            gazer_core::assist::LookToDest::Scroll,
+            gazer_core::assist::LookToDest::Mouse,
+            gazer_core::assist::LookToDest::LeftStick,
+            gazer_core::assist::LookToDest::RightStick,
+        ] {
+            self.assist
+                .apply_look_settings(dest, self.session.look_to_map_settings(dest));
+        }
         self.assist.sync_flags(
             self.session.look_to_scroll(),
             self.session.look_to_mouse(),
@@ -1561,6 +1516,11 @@ impl BoardView {
             self.last_aim,
             dwell_progress,
             crate::overlays::PickPaint::from_session(&self.session, &theme),
+            crate::overlays::LensPaint {
+                size: self.session.mag_lens_size(),
+                zoom: self.session.mag_zoom(),
+            },
+            crate::overlays::PieColors::from_session(&self.session, &theme),
             targets,
             &pause_gaps,
         );
@@ -1610,17 +1570,6 @@ impl BoardView {
                 .apply_look_command(other)
                 .unwrap_or_else(|| other.to_string()),
         }
-    }
-
-    fn aim_pixels(&self) -> Option<(i32, i32)> {
-        if self.tracker.using_eyes() {
-            let (nx, ny) = self.tracker.normalized()?;
-            let (width, height) = inject::primary_pixels();
-            let (x, y) = actions::gaze_pixels(nx, ny, width, height);
-            let (dx, dy) = self.head.gaze_offset();
-            return Some((x + dx.round() as i32, y + dy.round() as i32));
-        }
-        inject::cursor()
     }
 
     fn tick_drawer(&mut self, now_ms: i64) {
@@ -1711,8 +1660,7 @@ impl BoardView {
 impl Drop for BoardView {
     fn drop(&mut self) {
         let _ = self.mods.release_all();
-        let events = self.pointer_arm.cancel();
-        let _ = inject::apply_pointer_events(&events);
+        self.assist.stop_loops();
         self.loops.stop_all();
         self.sequence.cancel();
     }
@@ -1839,12 +1787,30 @@ fn gaze_sample(
         );
         return Some((x + gaze_offset.0, y + gaze_offset.1, true));
     }
-    let pointer = response.hover_pos()?;
-    Some((
-        f64::from(pointer.x - viewport.min.x),
-        f64::from(pointer.y - viewport.min.y),
-        true,
-    ))
+    if let Some(pointer) = response.hover_pos() {
+        return Some((
+            f64::from(pointer.x - viewport.min.x),
+            f64::from(pointer.y - viewport.min.y),
+            true,
+        ));
+    }
+    let (px, py) = inject::cursor()?;
+    let (pix_w, pix_h) = inject::primary_pixels();
+    let (x, y) = cursor_viewport_point(px, py, viewport, pix_w, pix_h);
+    Some((x + gaze_offset.0, y + gaze_offset.1, true))
+}
+
+pub(crate) fn cursor_viewport_point(
+    px: i32,
+    py: i32,
+    viewport: egui::Rect,
+    pix_w: i32,
+    pix_h: i32,
+) -> (f64, f64) {
+    (
+        f64::from(px) * f64::from(viewport.width()) / f64::from(pix_w.max(1)),
+        f64::from(py) * f64::from(viewport.height()) / f64::from(pix_h.max(1)),
+    )
 }
 
 fn apply_drawer_motion(layout: &mut BoardLayout, scale: f64) {
@@ -4600,6 +4566,36 @@ mod tests {
             .find(|target| target.id == "sleep")
             .unwrap();
         assert!(sleep.suspend_exempt);
+    }
+
+    #[test]
+    fn mouse_tracker_maps_desktop_cursor_into_the_viewport() {
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1920.0, 1080.0));
+        let (x, y) = cursor_viewport_point(960, 540, viewport, 1920, 1080);
+        assert!((x - 960.0).abs() < 0.01);
+        assert!((y - 540.0).abs() < 0.01);
+        let scaled = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 720.0));
+        let (sx, sy) = cursor_viewport_point(960, 540, scaled, 1920, 1080);
+        assert!((sx - 640.0).abs() < 0.01);
+        assert!((sy - 360.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn suspend_blocks_keyboard_letters() {
+        let sleep_page =
+            gazer_core::page::load_page_file(&crate::paths::layout_file("main")).unwrap();
+        let layout = layout_scene(
+            &sleep_page,
+            BoardScreen::new(1920.0, 1080.0),
+            &sleep_page.show_layers,
+            &|_| false,
+            true,
+        );
+        let sleep = layout
+            .targets
+            .iter()
+            .find(|target| target.id == "sleep")
+            .unwrap();
         assert!(live_target(sleep, true));
 
         let keyboard =

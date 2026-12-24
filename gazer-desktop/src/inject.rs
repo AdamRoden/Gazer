@@ -22,7 +22,16 @@ const MIDDLE_UP: u32 = 0x0040;
 const WHEEL: u32 = 0x0800;
 const HWHEEL: u32 = 0x1000;
 const ABSOLUTE: u32 = 0x8000;
+const VIRTUALDESK: u32 = 0x4000;
 const WHEEL_DELTA: i32 = 120;
+const VK_LBUTTON: i32 = 0x01;
+const VK_RBUTTON: i32 = 0x02;
+const VK_MBUTTON: i32 = 0x04;
+
+/// Flags for a virtual-desktop absolute warp. Matches the multi-monitor `SendInput` path.
+pub(crate) fn absolute_move_flags() -> u32 {
+    MOVE | ABSOLUTE | VIRTUALDESK
+}
 
 #[repr(C)]
 struct KeyStroke {
@@ -237,7 +246,11 @@ fn mouse_buttons(button: &str) -> Result<(u32, u32), String> {
 
 fn mouse_click(button: &str, times: u32) -> Result<(), String> {
     let (down, up) = mouse_buttons(button)?;
+    let _pass = crate::overlay::InputPassThrough::begin();
     let mut inputs = Vec::new();
+    if button_is_down(button) {
+        inputs.push(mouse_input(0, 0, 0, up));
+    }
     for _ in 0..times {
         inputs.push(mouse_input(0, 0, 0, down));
         inputs.push(mouse_input(0, 0, 0, up));
@@ -247,6 +260,7 @@ fn mouse_click(button: &str, times: u32) -> Result<(), String> {
 
 fn mouse_flag(button: &str, down: bool) -> Result<(), String> {
     let (press, release) = mouse_buttons(button)?;
+    let _pass = crate::overlay::InputPassThrough::begin();
     send_mouse(&[mouse_input(0, 0, 0, if down { press } else { release })])
 }
 
@@ -260,12 +274,23 @@ fn mouse_move(dx: i32, dy: i32, absolute: bool) -> Result<(), String> {
     let height = system_metric(79).max(1);
     let x = (dx - origin_x) * 65535 / (width - 1).max(1);
     let y = (dy - origin_y) * 65535 / (height - 1).max(1);
-    send_mouse(&[mouse_input(x, y, 0, MOVE | ABSOLUTE)])
+    send_mouse(&[mouse_input(x, y, 0, absolute_move_flags())])
 }
 
 fn mouse_wheel(notches: i32, horizontal: bool) -> Result<(), String> {
     let flag = if horizontal { HWHEEL } else { WHEEL };
+    let _pass = crate::overlay::InputPassThrough::begin();
     send_mouse(&[mouse_input(0, 0, (notches * WHEEL_DELTA) as u32, flag)])
+}
+
+fn button_is_down(button: &str) -> bool {
+    let vk = match button.trim().to_ascii_lowercase().as_str() {
+        "" | "left" => VK_LBUTTON,
+        "right" => VK_RBUTTON,
+        "middle" => VK_MBUTTON,
+        _ => return false,
+    };
+    async_key_down(vk)
 }
 
 fn mouse_input(dx: i32, dy: i32, data: u32, flags: u32) -> MouseStroke {
@@ -304,6 +329,7 @@ pub(crate) fn wheel(notches: i32, horizontal: bool) -> Result<(), String> {
 
 pub(crate) fn wheel_units(delta: i32, horizontal: bool) -> Result<(), String> {
     let flag = if horizontal { HWHEEL } else { WHEEL };
+    let _pass = crate::overlay::InputPassThrough::begin();
     send_mouse(&[mouse_input(0, 0, delta as u32, flag)])
 }
 
@@ -411,19 +437,6 @@ fn find_ahk() -> Option<std::path::PathBuf> {
     None
 }
 
-pub(crate) fn apply_pointer_events(
-    events: &[gazer_core::page::PointerEvent],
-) -> Result<(), String> {
-    for event in events {
-        match event {
-            gazer_core::page::PointerEvent::MoveTo { x, y } => move_to(*x, *y)?,
-            gazer_core::page::PointerEvent::Button { button: name, down } => button(name, *down)?,
-            gazer_core::page::PointerEvent::Click { button, times } => click(button, *times)?,
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn cursor() -> Option<(i32, i32)> {
     cursor_pos()
 }
@@ -473,6 +486,16 @@ fn map_virtual_key(_code: u32) -> u32 {
 }
 
 #[cfg(windows)]
+fn async_key_down(vk: i32) -> bool {
+    unsafe { GetAsyncKeyState(vk) as u16 & 0x8000 != 0 }
+}
+
+#[cfg(not(windows))]
+fn async_key_down(_vk: i32) -> bool {
+    false
+}
+
+#[cfg(windows)]
 fn cursor_pos() -> Option<(i32, i32)> {
     let mut point = WinPoint { x: 0, y: 0 };
     if unsafe { GetCursorPos(&mut point) } == 0 {
@@ -518,6 +541,7 @@ extern "system" {
     fn MapVirtualKeyW(code: u32, map: u32) -> u32;
     fn GetSystemMetrics(index: i32) -> i32;
     fn GetCursorPos(point: *mut WinPoint) -> i32;
+    fn GetAsyncKeyState(vk: i32) -> i16;
 }
 
 #[cfg(test)]
@@ -541,6 +565,13 @@ mod tests {
     #[test]
     fn an_empty_mouse_button_is_left() {
         assert_eq!(mouse_buttons("").unwrap(), (LEFT_DOWN, LEFT_UP));
+    }
+
+    #[test]
+    fn absolute_moves_include_the_virtual_desktop_flag() {
+        assert_eq!(absolute_move_flags() & VIRTUALDESK, VIRTUALDESK);
+        assert_eq!(absolute_move_flags() & ABSOLUTE, ABSOLUTE);
+        assert_eq!(absolute_move_flags() & MOVE, MOVE);
     }
 
     #[test]
