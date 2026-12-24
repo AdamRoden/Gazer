@@ -15,6 +15,7 @@ mod gaze;
 mod guard;
 mod harper;
 mod head;
+mod head_preview;
 mod icons;
 mod inject;
 mod instance;

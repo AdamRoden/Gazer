@@ -282,7 +282,7 @@ mod tests {
             },
         )
         .expect("settings.svg should rasterize");
-        assert_eq!(image.size(), [48, 48]);
+        assert_eq!(image.resolution(), [48, 48]);
         let mut lit = 0usize;
         let mut min_x = 48usize;
         let mut max_x = 0usize;

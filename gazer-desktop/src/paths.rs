@@ -60,6 +60,20 @@ pub fn mapping_default() -> PathBuf {
     .unwrap_or_else(|| resource_root().join("mappings").join("default.json"))
 }
 
+/// Shipped `resources/models/head.obj` for the Head settings preview.
+pub fn head_model() -> PathBuf {
+    first_existing_file(&[
+        resource_root().join("models").join("head.obj"),
+        exe_dir()
+            .map(|dir| dir.join("resources").join("models").join("head.obj"))
+            .unwrap_or_default(),
+        exe_dir()
+            .map(|dir| dir.join("models").join("head.obj"))
+            .unwrap_or_default(),
+    ])
+    .unwrap_or_else(|| resource_root().join("models").join("head.obj"))
+}
+
 /// `%APPDATA%\Gazer`, or the XDG/HOME fallback. Creates the folder when missing.
 pub fn user_root() -> PathBuf {
     let dir = user_root_from(
