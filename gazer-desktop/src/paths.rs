@@ -83,7 +83,6 @@ pub fn user_root() -> PathBuf {
         cfg!(windows),
     );
     let _ = std::fs::create_dir_all(&dir);
-    let _ = crash_dir_in(&dir);
     dir
 }
 
@@ -105,8 +104,9 @@ pub fn eleven_secret() -> PathBuf {
     user_root().join("secrets").join("eleven.dpapi")
 }
 
+/// `%LOCALAPPDATA%\Gazer\crashes`, matching Qt `AppDirs::crashDir`.
 pub fn crash_dir() -> PathBuf {
-    crash_dir_in(&user_root())
+    crate::crash_dump::crash_dir()
 }
 
 /// `%LOCALAPPDATA%\Gazer\logs`, matching the Qt session log folder.
@@ -115,12 +115,6 @@ pub fn log_dir() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(user_root);
     let dir = root.join("Gazer").join("logs");
-    let _ = std::fs::create_dir_all(&dir);
-    dir
-}
-
-fn crash_dir_in(root: &Path) -> PathBuf {
-    let dir = root.join("crashes");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
