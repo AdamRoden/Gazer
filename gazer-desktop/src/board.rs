@@ -103,6 +103,9 @@ pub struct BoardView {
     splash_saved_suspend: bool,
     splash_saved_layers: Vec<i32>,
     splash_applied_phase: Option<gazer_core::assist::SplashPhase>,
+    volume_arm: crate::volume::Lock,
+    volume_drag: crate::volume::Drag,
+    volume_paint: Option<(String, f32)>,
 }
 
 impl BoardView {
@@ -170,6 +173,9 @@ impl BoardView {
             splash_saved_suspend: false,
             splash_saved_layers: Vec::new(),
             splash_applied_phase: None,
+            volume_arm: crate::volume::Lock::default(),
+            volume_drag: crate::volume::Drag::new(),
+            volume_paint: None,
         }
     }
 
@@ -350,6 +356,53 @@ impl BoardView {
                 self.stack.open_document(page);
             }
         }
+    }
+
+    fn feed_volume_gaze(
+        &mut self,
+        layout: &BoardLayout,
+        sample: Option<(f64, f64, bool)>,
+        now_ms: i64,
+    ) {
+        let release = |board: &mut Self| {
+            board.volume_arm.clear();
+            board.volume_drag = crate::volume::Drag::new();
+            board.volume_paint = None;
+        };
+        let Some((x, y, true)) = sample else {
+            release(self);
+            return;
+        };
+        if self.session.dwell_suspended() {
+            release(self);
+            return;
+        }
+        let Some(hit) = crate::volume::gaze_at(&layout.targets, x, y, now_ms, &mut self.volume_arm)
+        else {
+            release(self);
+            return;
+        };
+        if !hit.ready {
+            self.volume_drag = crate::volume::Drag::new();
+            self.volume_paint = Some((hit.key, hit.arm as f32));
+            return;
+        }
+        let shown = self.session.volume_percent();
+        let span = (hit.track1 - hit.track0).max(1.0);
+        let thumb = hit.track0 + span * (f64::from(shown) / 100.0);
+        let pos = crate::volume::move_thumb(
+            &mut self.volume_drag,
+            hit.gaze_px,
+            thumb,
+            hit.track0,
+            hit.track1,
+            now_ms,
+        );
+        let next = crate::volume::clamp_percent(((pos - hit.track0) / span * 100.0).round() as i32);
+        if next != shown {
+            let _ = self.session.volume_mut().set_percent(next);
+        }
+        self.volume_paint = Some((hit.key, 0.0));
     }
 
     fn pick_open_color(&mut self, layout: &BoardLayout, sample: Option<(f64, f64, bool)>) {
@@ -545,10 +598,10 @@ impl BoardView {
             ctx.request_repaint_after(std::time::Duration::from_millis(FROST_REFRESH_MS as u64));
             return;
         }
-        let (screen_w, screen_h) = inject::primary_pixels();
+        let (origin_x, origin_y, screen_w, screen_h) = crate::overlay::host_pixels();
         let grab_w = screen_w.max(width as i32);
         let grab_h = screen_h.max(height as i32);
-        let Some(rgba) = crate::assist::capture(0, 0, grab_w, grab_h) else {
+        let Some(rgba) = crate::assist::capture(origin_x, origin_y, grab_w, grab_h) else {
             self.frost_tex = None;
             self.frost_size = (width, height);
             self.frost_radius = radius;
@@ -919,6 +972,7 @@ impl BoardView {
         );
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
         self.pick_open_color(&layout, sample);
+        self.feed_volume_gaze(&layout, sample, now_ms);
         self.drive_assist(viewport, sample, now_ms);
         if self.sync_splash_board() {
             let session = &self.session;
@@ -1079,6 +1133,7 @@ impl BoardView {
             },
             fade_ids,
             shift_held: self.session.prop("mod.shift"),
+            volume_arm: self.volume_paint.clone(),
         };
         paint_layout(
             ui.ctx(),
@@ -2168,6 +2223,7 @@ struct PaintLook {
     flash_id: String,
     fade_ids: Vec<String>,
     shift_held: bool,
+    volume_arm: Option<(String, f32)>,
 }
 
 impl PaintLook {
@@ -2308,8 +2364,9 @@ fn gaze_sample(
         ));
     }
     let (px, py) = inject::cursor()?;
+    let (origin_x, origin_y) = inject::host_origin();
     let (pix_w, pix_h) = inject::primary_pixels();
-    let (x, y) = cursor_viewport_point(px, py, viewport, pix_w, pix_h);
+    let (x, y) = cursor_viewport_point(px - origin_x, py - origin_y, viewport, pix_w, pix_h);
     Some((x + gaze_offset.0, y + gaze_offset.1, true))
 }
 
@@ -2571,8 +2628,20 @@ fn paint_live_target(
     let key = aim_key(target);
     let on_hover = look.gaze_id == key;
     let flashing = look.flash_id == key;
-    let progress = if on_hover { look.progress } else { 0.0 };
-    let show_progress = flashing || (on_hover && (progress > 0.0 || look.scan_complete));
+    let progress = if crate::volume::is_volume_slider(&target.role, &target.caption) {
+        look.volume_arm
+            .as_ref()
+            .filter(|(id, _)| id == &aim_key(target))
+            .map(|(_, arm)| *arm)
+            .unwrap_or(0.0)
+    } else if on_hover {
+        look.progress
+    } else {
+        0.0
+    };
+    let volume_armed = look.volume_arm.as_ref().is_some_and(|(id, _)| id == &key);
+    let show_progress =
+        flashing || volume_armed || (on_hover && (progress > 0.0 || look.scan_complete));
     if hides_until_progress(target.rect, target.dwell) && !show_progress {
         return;
     }
@@ -2618,6 +2687,15 @@ fn paint_live_target(
             color_slider_label(session, &live)
         } else if role == "slider" && !target.setting_key.is_empty() {
             ((session.slider_ratio(&target.setting_key) * 100.0).round() as i32).to_string()
+        } else if crate::volume::is_volume_slider(&target.role, &target.caption) {
+            let mut stamped = live.label.clone();
+            crate::volume::stamp_label(
+                &target.role,
+                &target.caption,
+                &mut stamped,
+                session.volume_percent(),
+            );
+            stamped
         } else if target.setting_key.is_empty() {
             live.label.clone()
         } else {
@@ -3551,8 +3629,7 @@ pub(crate) fn frost_should_refresh(prev: FrostStamp<'_>, next: FrostStamp<'_>) -
 }
 
 fn move_space() -> MoveSpace {
-    let (width, height) = inject::primary_pixels();
-    MoveSpace::primary(width, height)
+    crate::overlay::move_space()
 }
 
 fn layout_max_blur(layout: &BoardLayout) -> f64 {

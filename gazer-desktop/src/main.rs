@@ -28,6 +28,7 @@ mod overlays;
 mod pages;
 mod paths;
 mod phrase;
+mod pixel_scroll;
 mod session;
 mod settings;
 mod speak;
@@ -35,6 +36,7 @@ mod theme;
 mod tray;
 mod tts;
 mod vigem;
+mod volume;
 
 use eframe::egui;
 
@@ -58,10 +60,11 @@ fn main() -> eframe::Result {
     let _ = paths::crash_dir();
     guard::spawn();
     let (width, height) = overlay::primary_points();
+    let (origin_x, origin_y) = overlay::host_origin_points();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Gazer")
-            .with_position([0.0, 0.0])
+            .with_position([origin_x, origin_y])
             .with_inner_size([width, height])
             .with_decorations(false)
             .with_transparent(true)
@@ -95,6 +98,7 @@ struct SpeakApp {
     tools_open: bool,
     tray: tray::Tray,
     host: instance::Host,
+    host_monitor: usize,
 }
 
 impl SpeakApp {
@@ -114,6 +118,7 @@ impl SpeakApp {
             tools_open: false,
             tray: tray::Tray::start(),
             host,
+            host_monitor: overlay::selected_monitor().index,
         };
         app.apply_command(startup);
         app
@@ -181,6 +186,20 @@ impl SpeakApp {
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(120));
     }
+
+    fn sync_host_monitor(&mut self, ctx: &egui::Context) {
+        let monitor = overlay::selected_monitor();
+        if monitor.index == self.host_monitor {
+            return;
+        }
+        self.host_monitor = monitor.index;
+        let (width, height) = overlay::primary_points();
+        let (origin_x, origin_y) = overlay::host_origin_points();
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
+            origin_x, origin_y,
+        )));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
+    }
 }
 
 impl Drop for SpeakApp {
@@ -196,6 +215,7 @@ impl eframe::App for SpeakApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.drain_events(ui.ctx());
+        self.sync_host_monitor(ui.ctx());
         if ui.input(|input| input.key_pressed(egui::Key::Escape)) && self.tools_open {
             self.tools_open = false;
         }

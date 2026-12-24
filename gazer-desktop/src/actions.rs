@@ -8,6 +8,13 @@ use gazer_core::page::{BoardEffect, ClickKind, ModEdge, ModifierState, TypedText
 use crate::inject;
 use crate::phrase::{apply_live_key, LiveKey, PhraseState};
 
+/// Apply a `volume.*` command to the Speak output endpoint.
+pub fn volume_command(session: &mut crate::session::Session, name: &str) -> String {
+    session
+        .apply_volume_command(name)
+        .unwrap_or_else(|| "Volume".to_string())
+}
+
 const MOVE_STEPS: [i32; 6] = [1, 5, 10, 20, 50, 100];
 const SCROLL_STEPS: [i32; 4] = [1, 3, 6, 10];
 
@@ -273,14 +280,14 @@ impl Pointer {
     }
 
     pub fn move_to_edge(&self, edge: PointerEdge) -> Result<String, String> {
-        let (width, height) = inject::primary_pixels();
-        let mut x = width / 2;
-        let mut y = height / 2;
+        let (origin_x, origin_y, width, height) = inject::virtual_desktop();
+        let mut x = origin_x + width / 2;
+        let mut y = origin_y + height / 2;
         match edge {
-            PointerEdge::Top => y = 4,
-            PointerEdge::Bottom => y = (height - 5).max(0),
-            PointerEdge::Left => x = 4,
-            PointerEdge::Right => x = (width - 5).max(0),
+            PointerEdge::Top => y = origin_y + 4,
+            PointerEdge::Bottom => y = origin_y + (height - 5).max(0),
+            PointerEdge::Left => x = origin_x + 4,
+            PointerEdge::Right => x = origin_x + (width - 5).max(0),
         }
         inject::move_to(x, y)?;
         Ok(format!("Move to {x},{y}"))

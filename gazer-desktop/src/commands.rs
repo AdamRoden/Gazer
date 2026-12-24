@@ -14,7 +14,7 @@ use crate::session::Session;
 
 /// True when the shipped catalog or a live prefix knows `name`.
 pub fn known(name: &str) -> bool {
-    recognizes(name)
+    recognizes(name) || name.starts_with("overlay.monitor")
 }
 
 /// True when mapping inject should not swallow `name`.
@@ -55,6 +55,14 @@ pub enum CommandOut {
 /// Classify a command that is not already a `BoardEffect`.
 pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str) -> CommandOut {
     let name = name.trim();
+    if name.starts_with("overlay.monitor") {
+        return CommandOut::Note(apply_monitor_command(name));
+    }
+    if name.starts_with("volume.") || name.starts_with("compose.volume.") {
+        if let Some(note) = session.apply_volume_command(name) {
+            return CommandOut::Note(note);
+        }
+    }
     if !recognizes(name) {
         return CommandOut::Inject;
     }
@@ -144,10 +152,18 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
                 "Dwell resumed".to_string()
             })
         }
-        "volume.dec" | "compose.volume.dec" => CommandOut::Note(nudge_volume(-1)),
-        "volume.inc" | "compose.volume.inc" => CommandOut::Note(nudge_volume(1)),
-        "volume.mute" => CommandOut::Note(mute_volume()),
-        "volume.set" => CommandOut::Note("Volume".to_string()),
+        "volume.dec" | "compose.volume.dec" | "volume.down" => {
+            CommandOut::Note(crate::actions::volume_command(session, name))
+        }
+        "volume.inc" | "compose.volume.inc" | "volume.up" => {
+            CommandOut::Note(crate::actions::volume_command(session, name))
+        }
+        "volume.mute" | "volume.set" => {
+            CommandOut::Note(crate::actions::volume_command(session, name))
+        }
+        other if other.starts_with("volume.set.") => {
+            CommandOut::Note(crate::actions::volume_command(session, other))
+        }
         "headPose.recenter" => CommandOut::RecenterHead,
         "settings.scroll.up" => CommandOut::Scroll(-96),
         "settings.scroll.down" => CommandOut::Scroll(96),
@@ -1017,37 +1033,35 @@ fn command_cell(id: &str, label: &str, command: &str, row: i32, col: i32) -> Pag
     cell
 }
 
-fn nudge_volume(dir: i32) -> String {
-    send_volume_key(if dir < 0 { 0xAE } else { 0xAF });
-    if dir < 0 {
-        "Volume down".to_string()
-    } else {
-        "Volume up".to_string()
+fn apply_monitor_command(name: &str) -> String {
+    match name {
+        "overlay.monitor.next" => {
+            let index = crate::overlay::cycle_monitor(1);
+            format!("Monitor {}", index + 1)
+        }
+        "overlay.monitor.prev" => {
+            let index = crate::overlay::cycle_monitor(-1);
+            format!("Monitor {}", index + 1)
+        }
+        "overlay.monitor.primary" => {
+            let monitors = crate::overlay::list_monitors();
+            if let Some(primary) = monitors.iter().find(|monitor| monitor.primary) {
+                let _ = crate::overlay::select_monitor(primary.index);
+            }
+            "Primary monitor".to_string()
+        }
+        other if other.starts_with("overlay.monitor.") => {
+            let tail = other.trim_start_matches("overlay.monitor.");
+            if let Ok(index) = tail.parse::<usize>() {
+                if crate::overlay::select_monitor(index) {
+                    return format!("Monitor {}", index + 1);
+                }
+            }
+            "Unknown monitor".to_string()
+        }
+        _ => "Monitor".to_string(),
     }
 }
-
-fn mute_volume() -> String {
-    send_volume_key(0xAD);
-    "Volume mute".to_string()
-}
-
-#[cfg(windows)]
-fn send_volume_key(vk: u8) {
-    const KEYEVENTF_KEYUP: u32 = 0x0002;
-    unsafe {
-        keybd_event(vk, 0, 0, 0);
-        keybd_event(vk, 0, KEYEVENTF_KEYUP, 0);
-    }
-}
-
-#[cfg(windows)]
-#[link(name = "user32")]
-extern "system" {
-    fn keybd_event(vk: u8, scan: u8, flags: u32, extra: usize);
-}
-
-#[cfg(not(windows))]
-fn send_volume_key(_vk: u8) {}
 
 #[cfg(test)]
 mod tests {
@@ -1266,6 +1280,35 @@ mod tests {
             classify(&mut session, "", 0, "rescue.reset"),
             CommandOut::Rescue
         );
+    }
+
+    #[test]
+    fn volume_commands_nudge_the_speak_endpoint() {
+        let mut session = Session::blank();
+        assert!(session.volume_mut().set_percent(40));
+        assert_eq!(
+            classify(&mut session, "", 0, "volume.inc"),
+            CommandOut::Note("Volume up".to_string())
+        );
+        assert_eq!(session.volume_percent(), 50);
+        assert_eq!(
+            classify(&mut session, "", 0, "volume.dec"),
+            CommandOut::Note("Volume down".to_string())
+        );
+        assert_eq!(session.volume_percent(), 40);
+        assert_eq!(
+            classify(&mut session, "", 0, "volume.set.25"),
+            CommandOut::Note("25%".to_string())
+        );
+        assert_eq!(session.volume_percent(), 25);
+        assert_eq!(
+            classify(&mut session, "", 0, "volume.mute"),
+            CommandOut::Note("Volume mute".to_string())
+        );
+        assert!(session.volume_muted());
+        assert_eq!(session.volume_percent(), 0);
+        assert!(session.prop("volume.mute"));
+        assert_eq!(session.label("volume"), "0%");
     }
 
     #[test]
