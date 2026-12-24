@@ -105,14 +105,16 @@ impl Drive {
         out.commands
     }
 
-    /// Zero every mapped stick and drop command latches.
+    /// Zero every stick this mapper drove and drop command latches.
     pub fn release_output(&mut self) {
         self.gaze_offset = (0.0, 0.0);
         self.state = HeadState::default();
-        for axis in STICK_AXES {
-            let _ = vigem::set_axis(axis, 0.0);
+        for (index, axis) in STICK_AXES.iter().enumerate() {
+            if self.driven[index] {
+                let _ = vigem::set_axis(axis, 0.0);
+                self.driven[index] = false;
+            }
         }
-        self.driven = [false; 4];
     }
 }
 
@@ -147,8 +149,8 @@ mod tests {
         assert_eq!(drive.gaze_offset(), (0.0, 0.0));
         assert_eq!(vigem::test_axis("lx"), Some(0.0));
         assert_eq!(vigem::test_axis("ly"), Some(0.0));
-        assert_eq!(vigem::test_axis("rx"), Some(0.0));
-        assert_eq!(vigem::test_axis("ry"), Some(0.0));
+        assert_eq!(vigem::test_axis("rx"), None);
+        assert_eq!(vigem::test_axis("ry"), None);
     }
 
     #[test]
@@ -172,10 +174,15 @@ mod tests {
         assert_eq!(vigem::test_axis("rx"), Some(0.0));
         let tracker = Tracker::start();
         if tracker.head().is_none() {
+            drive.driven[1] = true;
             let _ = vigem::set_axis("ly", 0.9);
             let commands = drive.tick(&tracker, 1.0);
             assert!(commands.is_empty());
             assert_eq!(vigem::test_axis("ly"), Some(0.0));
+            // Subsequent idle ticks do not overwrite sticks driven by other tools.
+            let _ = vigem::set_axis("ly", 0.6);
+            let _ = drive.tick(&tracker, 2.0);
+            assert_eq!(vigem::test_axis("ly"), Some(0.6));
         }
     }
 }
