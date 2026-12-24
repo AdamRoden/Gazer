@@ -1929,7 +1929,7 @@ fn open_url(url: &str) -> Result<(), String> {
             .args(["/C", "start", "", url])
             .spawn()
             .map_err(|err| err.to_string())?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(windows))]
     {
