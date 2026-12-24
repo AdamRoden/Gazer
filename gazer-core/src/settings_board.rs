@@ -241,10 +241,18 @@ pub enum BoardSideEffect {
     None,
     OpenNumpad(String),
     OpenColor(String),
+    OpenArray(String),
+    OpenHex,
+    OpenSpeechKey,
+    OpenHarper(String),
+    OpenLookTo(String),
+    OpenLookToPie,
+    OpenHeadEditor(String),
     OpenEditor,
     RecenterHead,
     ResetAll,
     Scroll(i32),
+    Host(String),
 }
 
 /// Result of applying one settings / theme / head command to a document.
@@ -398,8 +406,61 @@ pub fn setting_prop(doc: &Value, key: &str) -> Option<bool> {
             Some(json_str(doc, "defaultsFilter", "All") == want)
         }
         "settings.defaults.filterMenu" => Some(json_bool(doc, "defaultsFilterMenu", false)),
+        name if name.starts_with("settings.defaults.pick.") => {
+            let id = name.trim_start_matches("settings.defaults.pick.");
+            Some(
+                doc.get("defaultsPicked")
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(id))),
+            )
+        }
+        "headPose.map.enabled" => Some(head_edit_enabled(doc)),
+        name if name.starts_with("settings.speech.output.") => {
+            let want = decode_output_id(name.trim_start_matches("settings.speech.output."));
+            let current = json_str(doc, "speechOutputId", "");
+            Some(if want == "default" {
+                current.is_empty()
+            } else {
+                current == want
+            })
+        }
         _ => None,
     }
+}
+
+fn head_edit_enabled(doc: &Value) -> bool {
+    let id = json_str(doc, "headPoseEditId", "");
+    if id.is_empty() {
+        return false;
+    }
+    doc.get("headPoseMaps")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find(|map| map.get("id").and_then(Value::as_str) == Some(id))
+        .and_then(|map| map.get("enabled").and_then(Value::as_bool))
+        .unwrap_or(true)
+}
+
+fn decode_output_id(token: &str) -> String {
+    if token == "default" {
+        return String::new();
+    }
+    let mut out = String::new();
+    let bytes = token.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'_' && i + 2 < bytes.len() {
+            if let Ok(value) = u8::from_str_radix(&token[i + 1..i + 3], 16) {
+                out.push(value as char);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
 }
 
 /// 0–1 fill for a slider caption or setting key.
@@ -511,6 +572,18 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
     if let Some(rest) = command.strip_prefix("headPose.") {
         return Some(apply_head_pose(doc, rest));
     }
+    if let Some(dest) = command.strip_prefix("lookTo.edit.") {
+        return Some(ApplyOutcome::side(
+            format!("Look-to {dest}"),
+            BoardSideEffect::OpenLookTo(dest.to_string()),
+        ));
+    }
+    if command.starts_with("lookTo.map.") {
+        return Some(ApplyOutcome::side(
+            command.to_string(),
+            BoardSideEffect::Host(command.to_string()),
+        ));
+    }
     if let Some(rest) = command.strip_prefix("theme.") {
         return Some(apply_theme(doc, rest));
     }
@@ -521,6 +594,12 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
         ));
     }
     if let Some(key) = command.strip_prefix("settings.edit.") {
+        if is_sequence_key(key) {
+            return Some(ApplyOutcome::side(
+                format!("Edit {key}"),
+                BoardSideEffect::OpenArray(key.to_string()),
+            ));
+        }
         return Some(ApplyOutcome::side(
             format!("Edit {key}"),
             BoardSideEffect::OpenNumpad(key.to_string()),
@@ -567,15 +646,23 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
         set_str(doc, "harperDialect", dialect);
         return Some(ApplyOutcome::changed(format!("Dialect {dialect}")));
     }
-    if command == "settings.harper.dict.add" || command == "settings.harper.replace.add" {
-        return Some(ApplyOutcome::note(
-            "Use the Language settings form to add a row",
+    if command == "settings.harper.dict.add" {
+        return Some(ApplyOutcome::side(
+            "Dictionary word",
+            BoardSideEffect::OpenHarper("word".to_string()),
         ));
     }
-    if command.starts_with("settings.harper.dict.remove.")
-        || command.starts_with("settings.harper.replace.remove.")
-    {
-        return Some(ApplyOutcome::note(command));
+    if command == "settings.harper.replace.add" {
+        return Some(ApplyOutcome::side(
+            "Abbreviation",
+            BoardSideEffect::OpenHarper("replace".to_string()),
+        ));
+    }
+    if let Some(index) = command.strip_prefix("settings.harper.dict.remove.") {
+        return Some(remove_harper_word(doc, index));
+    }
+    if let Some(index) = command.strip_prefix("settings.harper.replace.remove.") {
+        return Some(remove_harper_replace(doc, index));
     }
     if command == "settings.tracker.auto" {
         set_i32(doc, "trackerPref", 0);
@@ -592,7 +679,10 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
         return Some(flip(doc, "showSplash", true));
     }
     if command == "settings.session.showSplash.play" {
-        return Some(ApplyOutcome::note("Splash"));
+        return Some(ApplyOutcome::side(
+            "Splash",
+            BoardSideEffect::Host(command.to_string()),
+        ));
     }
     if let Some(mode) = command.strip_prefix("settings.mag.follow.") {
         set_str(doc, "magFollow", mode);
@@ -628,17 +718,51 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
     if let Some(rest) = command.strip_prefix("settings.defaults.") {
         return Some(apply_defaults(doc, rest));
     }
+    if command == "settings.speech.editKey" {
+        return Some(ApplyOutcome::side(
+            "ElevenLabs key",
+            BoardSideEffect::OpenSpeechKey,
+        ));
+    }
+    if let Some(token) = command.strip_prefix("settings.speech.output.") {
+        if token != "refresh" {
+            let id = decode_output_id(token);
+            if id.is_empty() {
+                set_str(doc, "speechOutputId", "");
+                set_str(doc, "speechOutputName", "");
+            } else {
+                set_str(doc, "speechOutputId", &id);
+            }
+            return Some(ApplyOutcome::changed("Speech output"));
+        }
+    }
+    if command == "settings.color.editHex" {
+        return Some(ApplyOutcome::side("Hex color", BoardSideEffect::OpenHex));
+    }
+    if command == "settings.color.edit.a" {
+        return Some(ApplyOutcome::side(
+            "Opacity",
+            BoardSideEffect::OpenNumpad("colorAlpha".to_string()),
+        ));
+    }
     if command.starts_with("settings.speech.")
         || command.starts_with("settings.update.")
         || command.starts_with("settings.vigem.")
         || command == "settings.import"
         || command == "settings.export"
+        || command == "openLogFolder"
         || command.starts_with("settings.numpad.")
         || command.starts_with("settings.array.")
         || command.starts_with("settings.color.")
         || command.starts_with("settings.hex.")
+        || command.starts_with("settings.harper.key.")
+        || command.starts_with("lookTo.map.")
+        || command.starts_with("lookTo.edit.")
     {
-        return Some(ApplyOutcome::note(command));
+        return Some(ApplyOutcome::side(
+            command.to_string(),
+            BoardSideEffect::Host(command.to_string()),
+        ));
     }
     if command.starts_with("settings.") {
         return Some(ApplyOutcome::note(command));
@@ -719,7 +843,7 @@ fn apply_dwell(doc: &mut Value, name: &str) -> ApplyOutcome {
         "custom" => {
             return ApplyOutcome::side(
                 "Custom dwell",
-                BoardSideEffect::OpenNumpad("dwellSequence".into()),
+                BoardSideEffect::OpenArray("dwellSequence".into()),
             );
         }
         "custom.save" => {
@@ -911,13 +1035,36 @@ fn apply_head_pose(doc: &mut Value, rest: &str) -> ApplyOutcome {
         set_str(doc, "headPoseChartAxis", axis);
         return ApplyOutcome::changed(format!("Chart {axis}"));
     }
-    if rest == "addMap" || rest.starts_with("axis.") && rest.ends_with(".add") {
-        add_head_map(doc);
+    if rest == "addMap" {
+        let axis = json_str(doc, "headPoseChartAxis", "yaw").to_string();
+        add_head_map(doc, &axis);
         return ApplyOutcome::changed("Added head map");
+    }
+    if let Some(axis) = rest
+        .strip_prefix("axis.")
+        .and_then(|rest| rest.strip_suffix(".add"))
+    {
+        add_head_map(doc, axis);
+        return ApplyOutcome::changed(format!("Added {axis} map"));
     }
     if let Some(id) = rest.strip_prefix("chart.map.") {
         set_str(doc, "headPoseChartMap", id);
         return ApplyOutcome::changed(format!("Chart map {id}"));
+    }
+    if let Some(id) = rest.strip_prefix("edit.") {
+        set_str(doc, "headPoseEditId", id);
+        set_str(doc, "headPoseColumn", "edit");
+        return ApplyOutcome::side(
+            format!("Edit {id}"),
+            BoardSideEffect::OpenHeadEditor(id.to_string()),
+        );
+    }
+    if let Some(id) = rest.strip_prefix("duplicate.") {
+        duplicate_head_map(doc, id);
+        return ApplyOutcome::changed(format!("Duplicated {id}"));
+    }
+    if rest.starts_with("map.") || rest.starts_with("cmd.") || rest.starts_with("cmdList.") {
+        return apply_head_map_edit(doc, rest);
     }
     ApplyOutcome::note(format!("headPose.{rest}"))
 }
@@ -931,12 +1078,27 @@ fn apply_defaults(doc: &mut Value, rest: &str) -> ApplyOutcome {
         doc["defaultsFilterMenu"] = json!(false);
         return ApplyOutcome::changed(format!("Filter {page}"));
     }
-    if rest == "selectAll" || rest == "deselectAll" || rest == "resetSelected" || rest == "search" {
-        if rest == "resetSelected" {
-            factory_reset(doc);
-            return ApplyOutcome::changed("Reset selected");
+    if rest == "selectAll" || rest == "deselectAll" || rest == "search" {
+        return ApplyOutcome::side(
+            format!("settings.defaults.{rest}"),
+            BoardSideEffect::Host(format!("settings.defaults.{rest}")),
+        );
+    }
+    if rest == "resetSelected" {
+        let picked = picked_ids(doc);
+        if picked.is_empty() {
+            return ApplyOutcome::note("Select settings to reset");
         }
-        return ApplyOutcome::note(format!("settings.defaults.{rest}"));
+        reset_selected_settings(doc, &picked);
+        doc["defaultsPicked"] = json!([]);
+        return ApplyOutcome::changed(format!("Reset {} settings", picked.len()));
+    }
+    if let Some(id) = rest.strip_prefix("pick.") {
+        toggle_picked(doc, id);
+        return ApplyOutcome::changed(format!("Pick {id}"));
+    }
+    if let Some(id) = rest.strip_prefix("edit.") {
+        return ApplyOutcome::side(format!("Edit {id}"), defaults_edit_side(id));
     }
     ApplyOutcome::note(format!("settings.defaults.{rest}"))
 }
@@ -963,9 +1125,8 @@ fn factory_reset(doc: &mut Value) {
     });
 }
 
-fn add_head_map(doc: &mut Value) {
+fn add_head_map(doc: &mut Value, axis: &str) {
     ensure_object(doc);
-    let axis = json_str(doc, "headPoseChartAxis", "yaw").to_string();
     let maps = doc
         .as_object_mut()
         .unwrap()
@@ -974,7 +1135,7 @@ fn add_head_map(doc: &mut Value) {
     let Some(list) = maps.as_array_mut() else {
         return;
     };
-    let id = format!("map{}", list.len() + 1);
+    let id = format!("{axis}{}", list.len() + 1);
     list.push(json!({
         "id": id,
         "enabled": true,
@@ -982,6 +1143,333 @@ fn add_head_map(doc: &mut Value) {
         "dest": "mouseX",
         "points": [[-30.0, -600.0], [-5.0, 0.0], [5.0, 0.0], [30.0, 600.0]],
     }));
+}
+
+fn duplicate_head_map(doc: &mut Value, id: &str) {
+    let Some(list) = doc.get("headPoseMaps").and_then(Value::as_array).cloned() else {
+        return;
+    };
+    let Some(found) = list
+        .iter()
+        .find(|map| map.get("id").and_then(Value::as_str) == Some(id))
+    else {
+        return;
+    };
+    let mut copy = found.clone();
+    copy["id"] = json!(format!("{id}_copy"));
+    if let Some(maps) = doc.get_mut("headPoseMaps").and_then(Value::as_array_mut) {
+        maps.push(copy);
+    }
+}
+
+fn apply_head_map_edit(doc: &mut Value, rest: &str) -> ApplyOutcome {
+    let id = json_str(doc, "headPoseEditId", "").to_string();
+    if id.is_empty() {
+        return ApplyOutcome::note(format!("headPose.{rest}"));
+    }
+    if rest == "map.done" {
+        set_str(doc, "headPoseEditId", "");
+        set_str(doc, "headPoseColumn", "axes");
+        return ApplyOutcome::changed("Done");
+    }
+    if rest == "map.pickOutput" {
+        set_str(doc, "headPoseColumn", "outputs");
+        return ApplyOutcome::changed("Output");
+    }
+    if rest == "map.outputs.back" || rest == "cmdList.cancel" {
+        set_str(doc, "headPoseColumn", "edit");
+        return ApplyOutcome::changed("Back");
+    }
+    if rest == "map.pickCommand" {
+        set_str(doc, "headPoseColumn", "commands");
+        return ApplyOutcome::changed("Command");
+    }
+    if rest == "cmdList.next" {
+        let page = json_i32(doc.get("headPoseCmdPage")).unwrap_or(0) + 1;
+        set_i32(doc, "headPoseCmdPage", page.max(0));
+        return ApplyOutcome::changed("Next");
+    }
+    if rest == "cmdList.prev" {
+        let page = json_i32(doc.get("headPoseCmdPage")).unwrap_or(0) - 1;
+        set_i32(doc, "headPoseCmdPage", page.max(0));
+        return ApplyOutcome::changed("Previous");
+    }
+    let Some(maps) = doc.get_mut("headPoseMaps").and_then(Value::as_array_mut) else {
+        return ApplyOutcome::note(rest);
+    };
+    if rest == "map.delete" {
+        maps.retain(|map| map.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        let _ = maps;
+        set_str(doc, "headPoseEditId", "");
+        set_str(doc, "headPoseColumn", "axes");
+        return ApplyOutcome::changed("Deleted map");
+    }
+    let Some(map) = maps
+        .iter_mut()
+        .find(|map| map.get("id").and_then(Value::as_str) == Some(id.as_str()))
+    else {
+        return ApplyOutcome::note(rest);
+    };
+    if rest == "map.enabled.toggle" {
+        let next = !map.get("enabled").and_then(Value::as_bool).unwrap_or(true);
+        map["enabled"] = json!(next);
+        return ApplyOutcome::changed(if next { "Map on" } else { "Map off" });
+    }
+    if rest == "map.invert" {
+        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
+            for point in points {
+                if let Some(pair) = point.as_array_mut() {
+                    if let Some(out) = pair.get(1).and_then(Value::as_f64) {
+                        pair[1] = json!(-out);
+                    }
+                }
+            }
+        }
+        return ApplyOutcome::changed("Inverted");
+    }
+    if let Some(dest) = rest.strip_prefix("map.dest.") {
+        map["dest"] = json!(dest);
+        return ApplyOutcome::changed(format!("Dest {dest}"));
+    }
+    if let Some(name) = rest.strip_prefix("cmd.") {
+        map["dest"] = json!("command");
+        map["command"] = json!(name);
+        return ApplyOutcome::changed(format!("Command {name}"));
+    }
+    if rest == "map.commandAt.inc" || rest == "map.commandAt.dec" {
+        let dir = if rest.ends_with(".inc") { 1.0 } else { -1.0 };
+        let current = map.get("commandAt").and_then(Value::as_f64).unwrap_or(0.0);
+        map["commandAt"] = json!(current + dir);
+        return ApplyOutcome::changed("Trigger");
+    }
+    if rest == "map.point.add" {
+        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
+            let last = points
+                .last()
+                .and_then(Value::as_array)
+                .and_then(|pair| Some((pair.first()?.as_f64()?, pair.get(1)?.as_f64()?)))
+                .unwrap_or((0.0, 0.0));
+            points.push(json!([last.0 + 5.0, last.1]));
+        }
+        return ApplyOutcome::changed("Added point");
+    }
+    if let Some(index) = rest
+        .strip_prefix("map.point.")
+        .and_then(|rest| rest.strip_suffix(".del"))
+        .and_then(|n| n.parse::<usize>().ok())
+    {
+        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
+            if points.len() > 2 && index < points.len() {
+                points.remove(index);
+            }
+        }
+        return ApplyOutcome::changed("Removed point");
+    }
+    if let Some(point_rest) = rest.strip_prefix("map.point.") {
+        let mut parts = point_rest.split('.');
+        let index = parts.next().and_then(|n| n.parse::<usize>().ok());
+        let axis = parts.next();
+        let dir = parts.next();
+        if let (Some(index), Some(axis), Some(dir)) = (index, axis, dir) {
+            if dir == "edit" {
+                return ApplyOutcome::side(
+                    "Edit point",
+                    BoardSideEffect::OpenNumpad(format!("headPoint.{index}.{axis}")),
+                );
+            }
+            if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
+                if let Some(pair) = points.get_mut(index).and_then(Value::as_array_mut) {
+                    let slot = if axis == "out" { 1 } else { 0 };
+                    let current = pair.get(slot).and_then(Value::as_f64).unwrap_or(0.0);
+                    let delta = if dir == "inc" { 1.0 } else { -1.0 };
+                    if slot < pair.len() {
+                        pair[slot] = json!(current + delta);
+                    }
+                }
+            }
+            return ApplyOutcome::changed("Point");
+        }
+    }
+    ApplyOutcome::note(format!("headPose.{rest}"))
+}
+
+fn is_sequence_key(key: &str) -> bool {
+    matches!(
+        key,
+        "dwellMs" | "rapidDwellMs" | "dwellSequence" | "rapidDwellSequence"
+    )
+}
+
+fn remove_harper_word(doc: &mut Value, index: &str) -> ApplyOutcome {
+    let Ok(index) = index.parse::<usize>() else {
+        return ApplyOutcome::note(index);
+    };
+    let Some(list) = doc
+        .get_mut("harperDictionary")
+        .and_then(Value::as_array_mut)
+    else {
+        return ApplyOutcome::note("No dictionary");
+    };
+    if index >= list.len() {
+        return ApplyOutcome::note("No word");
+    }
+    let word = list.remove(index);
+    ApplyOutcome::changed(format!("Removed {word}"))
+}
+
+fn remove_harper_replace(doc: &mut Value, index: &str) -> ApplyOutcome {
+    let Ok(index) = index.parse::<usize>() else {
+        return ApplyOutcome::note(index);
+    };
+    let Some(list) = doc
+        .get_mut("harperReplacements")
+        .and_then(Value::as_array_mut)
+    else {
+        return ApplyOutcome::note("No replacements");
+    };
+    if index >= list.len() {
+        return ApplyOutcome::note("No replacement");
+    }
+    list.remove(index);
+    ApplyOutcome::changed("Removed abbreviation")
+}
+
+fn picked_ids(doc: &Value) -> Vec<String> {
+    doc.get("defaultsPicked")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn toggle_picked(doc: &mut Value, id: &str) {
+    let mut picked = picked_ids(doc);
+    if let Some(index) = picked.iter().position(|item| item == id) {
+        picked.remove(index);
+    } else {
+        picked.push(id.to_string());
+    }
+    doc["defaultsPicked"] = json!(picked);
+}
+
+fn defaults_edit_side(id: &str) -> BoardSideEffect {
+    if is_sequence_key(id) {
+        return BoardSideEffect::OpenArray(id.to_string());
+    }
+    if id.ends_with("Color") || id.contains("Color") {
+        return BoardSideEffect::OpenColor(id.to_string());
+    }
+    match id {
+        "lookToScroll" => BoardSideEffect::OpenLookTo("scroll".to_string()),
+        "lookToMouse" => BoardSideEffect::OpenLookTo("mouse".to_string()),
+        "lookToLeftStick" => BoardSideEffect::OpenLookTo("leftStick".to_string()),
+        "lookToRightStick" => BoardSideEffect::OpenLookTo("rightStick".to_string()),
+        "headPoseMaps" => BoardSideEffect::Host("main_settings_head_pose".to_string()),
+        _ => BoardSideEffect::OpenNumpad(id.to_string()),
+    }
+}
+
+/// Restore only the catalog rows in `picked`. Other keys stay.
+pub fn reset_selected_settings(doc: &mut Value, picked: &[String]) {
+    ensure_object(doc);
+    for id in picked {
+        let Some(entry) = crate::settings_catalog::find_catalog_entry(id) else {
+            continue;
+        };
+        for key in crate::settings_catalog::catalog_json_keys(entry) {
+            reset_json_key(doc, key);
+        }
+    }
+}
+
+fn reset_json_key(doc: &mut Value, key: &str) {
+    if let Some((parent, child)) = key.split_once('.') {
+        if let Some(object) = doc.get_mut(parent).and_then(Value::as_object_mut) {
+            object.remove(child);
+        }
+        return;
+    }
+    if let Some(object) = doc.as_object_mut() {
+        object.remove(key);
+    }
+}
+
+/// Normalize a hex draft of 6–8 digits. 8-digit values are `#AARRGGBB`.
+#[must_use]
+pub fn parse_hex_draft(raw: &str) -> Option<String> {
+    let digits: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_hexdigit())
+        .map(|ch| ch.to_ascii_uppercase())
+        .collect();
+    match digits.len() {
+        6 => Some(format!("#{digits}")),
+        8 => Some(format!("#{digits}")),
+        7 => {
+            let n = u8::from_str_radix(&digits[6..7], 16).ok()?;
+            Some(format!("#{:02X}{}", n * 16 + n, &digits[..6]))
+        }
+        _ => None,
+    }
+}
+
+/// Apply one dwell-array editor command to a draft sequence.
+pub fn apply_array_command(steps: &mut Vec<i32>, command: &str) -> Result<String, String> {
+    const MAX: usize = 12;
+    if let Some(rest) = command.strip_prefix("settings.array.nudge.") {
+        let (index, dir) = if let Some(index) = rest.strip_suffix(".inc") {
+            (index, 1)
+        } else if let Some(index) = rest.strip_suffix(".dec") {
+            (index, -1)
+        } else {
+            return Err(command.to_string());
+        };
+        let index = index.parse::<usize>().map_err(|_| command.to_string())?;
+        let Some(step) = steps.get_mut(index) else {
+            return Err("No step".to_string());
+        };
+        *step = (*step + dir * 50).clamp(0, 10_000);
+        return Ok(format!("{} ms", steps[index]));
+    }
+    match command {
+        "settings.array.incAll" => {
+            for step in steps.iter_mut() {
+                *step = (*step + 50).clamp(0, 10_000);
+            }
+            Ok("+ all".to_string())
+        }
+        "settings.array.decAll" => {
+            for step in steps.iter_mut() {
+                *step = (*step - 50).clamp(0, 10_000);
+            }
+            Ok("− all".to_string())
+        }
+        "settings.array.add" => {
+            if steps.len() >= MAX {
+                return Err("Maximum 12 steps".to_string());
+            }
+            steps.push(steps.last().copied().unwrap_or(700));
+            Ok("Added".to_string())
+        }
+        other if other.starts_with("settings.array.del.") => {
+            let index = other
+                .trim_start_matches("settings.array.del.")
+                .parse::<usize>()
+                .map_err(|_| other.to_string())?;
+            if steps.len() <= 1 {
+                return Err("Need at least one step".to_string());
+            }
+            if index < steps.len() {
+                steps.remove(index);
+            }
+            Ok("Removed".to_string())
+        }
+        _ => Err(command.to_string()),
+    }
 }
 
 fn flip(doc: &mut Value, key: &str, default: bool) -> ApplyOutcome {
@@ -1282,6 +1770,48 @@ mod tests {
         apply_board_command(&mut doc, "settings.reset").unwrap();
         assert_eq!(doc["themeAppearance"], json!("dark"));
         assert_eq!(setting_label(&doc, "scanGraceMs"), "100 ms");
+    }
+
+    #[test]
+    fn defaults_reset_selected_leaves_unpicked_keys() {
+        let mut doc = json!({
+            "scanGraceMs": 400,
+            "dwellGraceMs": 50,
+            "defaultsPicked": ["scanGraceMs"]
+        });
+        apply_board_command(&mut doc, "settings.defaults.resetSelected").unwrap();
+        assert!(doc.get("scanGraceMs").is_none());
+        assert_eq!(doc["dwellGraceMs"], json!(50));
+        assert_eq!(setting_label(&doc, "scanGraceMs"), "100 ms");
+    }
+
+    #[test]
+    fn dwell_edit_opens_the_array_editor() {
+        let mut doc = json!({});
+        let outcome = apply_board_command(&mut doc, "settings.edit.dwellMs").unwrap();
+        assert_eq!(
+            outcome.side,
+            BoardSideEffect::OpenArray("dwellMs".to_string())
+        );
+        let custom = apply_board_command(&mut doc, "settings.dwell.custom").unwrap();
+        assert_eq!(
+            custom.side,
+            BoardSideEffect::OpenArray("dwellSequence".to_string())
+        );
+    }
+
+    #[test]
+    fn array_and_hex_helpers_edit_drafts() {
+        let mut steps = vec![800, 700];
+        apply_array_command(&mut steps, "settings.array.nudge.0.inc").unwrap();
+        assert_eq!(steps[0], 850);
+        apply_array_command(&mut steps, "settings.array.add").unwrap();
+        assert_eq!(steps.len(), 3);
+        apply_array_command(&mut steps, "settings.array.del.1").unwrap();
+        assert_eq!(steps, vec![850, 700]);
+        assert_eq!(parse_hex_draft("#1e97f3").as_deref(), Some("#1E97F3"));
+        assert_eq!(parse_hex_draft("801E97F3").as_deref(), Some("#801E97F3"));
+        assert!(parse_hex_draft("xyz").is_none());
     }
 
     #[test]

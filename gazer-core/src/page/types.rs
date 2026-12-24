@@ -32,7 +32,7 @@ impl Default for PageDim {
 }
 
 impl PageDim {
-    pub(crate) fn pixels(px: f64) -> Self {
+    pub fn pixels(px: f64) -> Self {
         Self {
             unit: DimUnit::Pixels,
             value: px,
@@ -40,7 +40,7 @@ impl PageDim {
         }
     }
 
-    pub(crate) fn proportion(p: f64) -> Self {
+    pub fn proportion(p: f64) -> Self {
         Self {
             unit: DimUnit::Proportion,
             value: p,
@@ -86,7 +86,7 @@ impl Default for PageTrackSize {
 }
 
 impl PageTrackSize {
-    pub(crate) fn star(weight: f64) -> Self {
+    pub fn star(weight: f64) -> Self {
         Self {
             kind: TrackKind::Star,
             star: if weight > 0.0 { weight } else { 1.0 },
@@ -94,7 +94,7 @@ impl PageTrackSize {
         }
     }
 
-    pub(crate) fn from_dim(dim: PageDim) -> Self {
+    pub fn from_dim(dim: PageDim) -> Self {
         Self {
             kind: TrackKind::Dim,
             star: 1.0,

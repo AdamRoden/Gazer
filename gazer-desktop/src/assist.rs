@@ -116,6 +116,11 @@ impl AssistRuntime {
         }
     }
 
+    pub fn play_splash(&mut self) {
+        self.splash_started = true;
+        self.splash.start();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn sync_flags(
         &mut self,

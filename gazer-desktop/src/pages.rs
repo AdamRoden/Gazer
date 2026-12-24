@@ -8,6 +8,9 @@ use gazer_core::page::{
     layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, NavHistory, PageDocument,
     PageGrid,
 };
+use gazer_core::stamp_settings;
+
+use crate::session::SettingsStamp;
 
 #[derive(Clone)]
 struct LivePage {
@@ -51,6 +54,7 @@ pub struct PageStack {
     compose_actions: bool,
     compose_history: bool,
     compose_history_lines: Vec<String>,
+    settings: SettingsStamp,
 }
 
 impl PageStack {
@@ -79,6 +83,7 @@ impl PageStack {
             compose_actions: false,
             compose_history: false,
             compose_history_lines: Vec::new(),
+            settings: SettingsStamp::default(),
         };
         match load_filled("main") {
             Ok(doc) => {
@@ -102,6 +107,7 @@ impl PageStack {
         dwell_suspended: bool,
     ) -> BoardLayout {
         self.stamp_phrase(phrase);
+        self.stamp_settings_pages();
         let Some(root) = &self.root else {
             return BoardLayout::default();
         };
@@ -129,6 +135,7 @@ impl PageStack {
         root_shown: &[i32],
     ) -> BoardLayout {
         self.stamp_phrase(phrase);
+        self.stamp_settings_pages();
         let Some(root) = &self.root else {
             return BoardLayout::default();
         };
@@ -301,6 +308,26 @@ impl PageStack {
             self.open.remove(index);
         }
         self.open.push(LivePage { doc, shown });
+    }
+
+    pub fn set_settings_stamp(&mut self, stamp: SettingsStamp) {
+        self.settings = stamp;
+    }
+
+    pub fn close_live_editors(&mut self) {
+        for id in crate::session::LIVE_EDITOR_IDS {
+            self.close_id(id);
+        }
+    }
+
+    fn stamp_settings_pages(&mut self) {
+        let live = self.settings.live();
+        if let Some(root) = self.root.as_mut() {
+            stamp_settings(&mut root.doc, &live);
+        }
+        for page in &mut self.open {
+            stamp_settings(&mut page.doc, &live);
+        }
     }
 
     fn stamp_phrase(&mut self, phrase: &str) {
@@ -548,6 +575,60 @@ mod tests {
             .unwrap();
         stack.open_page("qwerty_main").unwrap();
         assert!(stack.expanded());
+    }
+
+    #[test]
+    fn settings_pages_stamp_head_harper_and_defaults() {
+        let mut stack = PageStack::load_main();
+        stack.set_settings_stamp(crate::session::SettingsStamp {
+            doc: serde_json::json!({
+                "headPoseMaps": [{
+                    "id": "yaw1",
+                    "source": "yaw",
+                    "dest": "mouseX",
+                    "enabled": true,
+                    "points": [[-30.0, -600.0], [30.0, 600.0]]
+                }],
+                "harperReplacements": [{"from": "brb", "to": "be right back"}],
+                "harperDictionary": ["gazer"],
+                "scanGraceMs": 180,
+                "defaultsFilter": "Dwell"
+            }),
+            defaults_picked: vec!["scanGraceMs".to_string()],
+            devices: crate::audio_out::playback_devices(),
+            api_key: "sk_test_abcd".to_string(),
+            vigem_caption: "Ready — virtual Xbox pad available".to_string(),
+            ..crate::session::SettingsStamp::default()
+        });
+        stack.open_page("main_settings_head_pose").unwrap();
+        let head = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(head.iter().any(|target| target.label == "Edit"));
+        assert!(head.iter().any(|target| target.label == "Duplicate"));
+        stack.open_page("main_settings_language").unwrap();
+        let language = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(language
+            .iter()
+            .any(|target| target.label == "Abbreviations"));
+        assert!(language
+            .iter()
+            .any(|target| target.label == "Ignored words"));
+        assert!(language
+            .iter()
+            .any(|target| target.effects.iter().any(|effect| {
+                matches!(effect, BoardEffect::Setting(name) if name == "settings.harper.dict.add")
+            })));
+        stack.open_page("main_settings_defaults").unwrap();
+        let defaults = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(defaults.iter().any(|target| target.label == "Scan grace"));
+        assert!(defaults.iter().any(|target| target.label == "180 ms"));
+        stack.open_page("main_settings_speak").unwrap();
+        let speak = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(speak.iter().any(|target| target.label.contains("Key set")));
+        stack.open_page("main_settings_setup").unwrap();
+        let setup = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(setup.iter().any(
+            |target| target.caption.contains("virtual Xbox") || target.label.contains("ViGEm")
+        ));
     }
 
     #[test]

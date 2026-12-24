@@ -2860,6 +2860,7 @@ dependencies = [
  "resvg",
  "serde_json",
  "ureq",
+ "windows 0.58.0",
 ]
 
 [[package]]
