@@ -490,19 +490,11 @@ impl BoardView {
         {
             return;
         }
-        let (screen_w, screen_h) = inject::primary_pixels();
-        let grab_w = screen_w.max(width as i32);
-        let grab_h = screen_h.max(height as i32);
-        let Some(rgba) = crate::assist::capture(0, 0, grab_w, grab_h) else {
+        let Some(grab) = crate::assist::startup_desktop() else {
             self.frost_tex = None;
             self.frost_size = (width, height);
             self.frost_radius = radius;
             return;
-        };
-        let grab = crate::assist::SplashBitmap {
-            width: grab_w.max(1) as u32,
-            height: grab_h.max(1) as u32,
-            rgba,
         };
         let blurred = crate::assist::downscale_blur(&grab, radius);
         let image = egui::ColorImage::from_rgba_unmultiplied(

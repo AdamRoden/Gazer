@@ -156,12 +156,7 @@ impl AssistRuntime {
     }
 
     pub fn capture_splash(&mut self) {
-        let (width, height) = inject::primary_pixels();
-        self.splash_grab = capture(0, 0, width, height).map(|rgba| SplashBitmap {
-            width: width.max(1) as u32,
-            height: height.max(1) as u32,
-            rgba,
-        });
+        self.splash_grab = startup_desktop();
         self.splash_frost = self
             .splash_grab
             .as_ref()
@@ -907,7 +902,32 @@ fn resample(src: &SplashBitmap, width: u32, height: u32) -> SplashBitmap {
     }
 }
 
+static STARTUP_DESKTOP: std::sync::OnceLock<Option<SplashBitmap>> = std::sync::OnceLock::new();
+
+/// Photograph the primary screen once, before the host window exists.
+///
+/// Frost and the splash reuse this bitmap. A grab after the window is shown
+/// includes the topmost host, so the glass becomes a picture of itself.
+pub fn remember_desktop() {
+    let _ = STARTUP_DESKTOP.get_or_init(|| {
+        let (width, height) = inject::primary_pixels();
+        capture(0, 0, width, height).map(|rgba| SplashBitmap {
+            width: width.max(1) as u32,
+            height: height.max(1) as u32,
+            rgba,
+        })
+    });
+}
+
+/// The desktop photographed by [`remember_desktop`], if that grab succeeded.
+pub fn startup_desktop() -> Option<SplashBitmap> {
+    STARTUP_DESKTOP.get().cloned().flatten()
+}
+
 /// Capture a screen rectangle as RGBA8. Returns `None` when GDI fails.
+///
+/// The magnifier calls this every frame. Frost and the splash use
+/// [`startup_desktop`] so they do not photograph the host window.
 pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     if width <= 0 || height <= 0 {
         return None;

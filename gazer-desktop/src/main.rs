@@ -57,8 +57,10 @@ fn main() -> eframe::Result {
     };
     let _ = paths::crash_dir();
     guard::spawn();
+    assist::remember_desktop();
+    overlay::install_transparent_window();
     let (width, height) = overlay::primary_points();
-    let options = eframe::NativeOptions {
+    let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Gazer")
             .with_position([0.0, 0.0])
@@ -69,6 +71,16 @@ fn main() -> eframe::Result {
             .with_taskbar(false),
         ..Default::default()
     };
+    // A Win32 HWND swapchain cannot keep alpha. Present into a DirectComposition
+    // visual on DX12 so the transparent clear shows the desktop.
+    #[cfg(windows)]
+    {
+        options.wgpu_options.present_above_child_windows = true;
+        if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
+        {
+            setup.instance_descriptor.backends = eframe::egui_wgpu::wgpu::Backends::DX12;
+        }
+    }
     eframe::run_native(
         "Gazer",
         options,

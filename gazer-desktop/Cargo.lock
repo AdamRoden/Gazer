@@ -2251,6 +2251,7 @@ dependencies = [
  "type-map",
  "web-time",
  "wgpu 30.0.2",
+ "windows 0.62.2",
  "winit",
 ]
 
@@ -2854,6 +2855,7 @@ name = "gazer-desktop"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "egui-wgpu",
  "gazer-core",
  "gazer-harper",
  "gazer-predict",

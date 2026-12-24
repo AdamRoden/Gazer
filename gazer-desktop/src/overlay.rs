@@ -1,11 +1,17 @@
 //! The screen-sized window, clipped to the tools panel and the dock chips.
 //!
-//! The swapchain clears transparent, and the window region is what leaves the
-//! desktop visible and clickable. The HWND is found once. The region is replaced
-//! only when those shapes change. On Windows the host is a tool window that does
-//! not activate, stays topmost, and can be omitted from screen capture.
-//! Do not apply `DWMWA_SYSTEMBACKDROP_TYPE`: fullscreen Acrylic paints black
-//! outside the live chips.
+//! The swapchain clears transparent. wgpu's Win32 HWND swapchain only supports
+//! an opaque alpha mode, so that clear covers the monitor in black. On Windows
+//! the host presents into a DirectComposition visual instead (see `main`), which
+//! keeps premultiplied alpha. That visual shows the desktop when the HWND has
+//! no redirection bitmap and no system backdrop. eframe cannot ask winit for
+//! `WS_EX_NOREDIRECTIONBITMAP`, so [`install_transparent_window`] puts the bit
+//! back on every style write for this host. winit still turns on blur-behind and
+//! the auto backdrop; both are cleared once the host exists. Do not call
+//! `DwmExtendFrameIntoClientArea`. The window region leaves the desktop
+//! clickable. The HWND is found once. The region is replaced only when those
+//! shapes change. The host is a tool window that does not activate, stays
+//! topmost, and can be omitted from screen capture.
 
 use eframe::egui;
 
@@ -454,6 +460,7 @@ fn apply_chrome(hwnd: *mut std::ffi::c_void) {
     const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
     const WS_EX_APPWINDOW: isize = 0x0004_0000;
     const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    finish_transparent_host(hwnd);
     unsafe {
         let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         ex |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
@@ -468,15 +475,6 @@ fn apply_chrome(hwnd: *mut std::ffi::c_void) {
             0,
             0x0001 | 0x0002 | 0x0010 | 0x0020,
         );
-        // Glass the client area so wgpu transparent clears stay see-through.
-        // This is not the Windows 11 Acrylic backdrop.
-        let margins = Margins {
-            left: -1,
-            right: -1,
-            top: -1,
-            bottom: -1,
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
 }
 
@@ -644,15 +642,6 @@ struct WinPoint {
 }
 
 #[cfg(windows)]
-#[repr(C)]
-struct Margins {
-    left: i32,
-    right: i32,
-    top: i32,
-    bottom: i32,
-}
-
-#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
@@ -684,12 +673,6 @@ extern "system" {
 }
 
 #[cfg(windows)]
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmExtendFrameIntoClientArea(hwnd: *mut std::ffi::c_void, margins: *const Margins) -> i32;
-}
-
-#[cfg(windows)]
 #[link(name = "gdi32")]
 extern "system" {
     fn CreateRectRgn(left: i32, top: i32, right: i32, bottom: i32) -> *mut std::ffi::c_void;
@@ -713,6 +696,463 @@ extern "system" {
         mode: i32,
     ) -> i32;
     fn DeleteObject(object: *mut std::ffi::c_void) -> i32;
+}
+
+/// `WS_EX_NOREDIRECTIONBITMAP`. The swapchain can keep its alpha only when this
+/// is set before the surface exists, and still set when winit rewrites the style.
+#[cfg(windows)]
+const WS_EX_NOREDIRECTIONBITMAP: u32 = 0x0020_0000;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetModuleHandleW(name: *const u16) -> *mut std::ffi::c_void;
+    fn VirtualProtect(
+        address: *mut std::ffi::c_void,
+        size: usize,
+        protect: u32,
+        old: *mut u32,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmEnableBlurBehindWindow(hwnd: *mut std::ffi::c_void, blur: *const DwmBlurBehind) -> i32;
+    fn DwmSetWindowAttribute(
+        hwnd: *mut std::ffi::c_void,
+        attribute: u32,
+        value: *const std::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+
+#[cfg(windows)]
+#[repr(C)]
+struct DwmBlurBehind {
+    flags: u32,
+    enable: i32,
+    region: *mut std::ffi::c_void,
+    transition: i32,
+}
+
+/// Ask user32 to keep [`WS_EX_NOREDIRECTIONBITMAP`] on the host window.
+///
+/// eframe's viewport builder cannot set winit's `no_redirection_bitmap`
+/// attribute. Without that attribute, winit's style rewrite clears the bit
+/// before the swapchain is created and the client presents black. This patches
+/// the process import table so the bit is on at `CreateWindowExW` and stays on
+/// through later `SetWindowLong` calls. winit also enables blur-behind for a
+/// transparent window that lacked the attribute; that sheet is turned off once
+/// the host exists.
+pub fn install_transparent_window() {
+    #[cfg(windows)]
+    {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(install_swapchain_imports);
+    }
+}
+
+#[cfg(windows)]
+fn install_swapchain_imports() {
+    unsafe {
+        patch_user32_imports();
+    }
+}
+
+#[cfg(windows)]
+thread_local! {
+    static CREATING_HOST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(windows)]
+static HOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(windows)]
+static ORIG_CREATE: std::sync::atomic::AtomicPtr<()> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+#[cfg(windows)]
+static ORIG_SET_LONG: std::sync::atomic::AtomicPtr<()> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+#[cfg(windows)]
+static ORIG_SET_LONG_PTR: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+
+#[cfg(windows)]
+fn creating_host() -> bool {
+    CREATING_HOST.with(std::cell::Cell::get)
+}
+
+#[cfg(windows)]
+fn is_host_hwnd(hwnd: *mut std::ffi::c_void) -> bool {
+    let host = HOST.load(std::sync::atomic::Ordering::Relaxed);
+    host != 0 && hwnd as usize == host
+}
+
+#[cfg(windows)]
+fn wide_eq(ptr: *const u16, title: &str) -> bool {
+    if ptr.is_null() || (ptr as usize) < 0x1_0000 {
+        return false;
+    }
+    let mut expected = title.encode_utf16();
+    let mut index = 0usize;
+    loop {
+        let actual = unsafe { *ptr.add(index) };
+        match expected.next() {
+            Some(unit) if actual == unit => {}
+            Some(_) => return false,
+            None => return actual == 0,
+        }
+        index += 1;
+        if index > 64 {
+            return false;
+        }
+    }
+}
+
+#[cfg(windows)]
+fn keep_no_redirection(ex_style: u32) -> u32 {
+    ex_style | WS_EX_NOREDIRECTIONBITMAP
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn create_host(
+    ex_style: u32,
+    class_name: *const u16,
+    window_name: *const u16,
+    style: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    parent: *mut std::ffi::c_void,
+    menu: *mut std::ffi::c_void,
+    instance: *mut std::ffi::c_void,
+    param: *mut std::ffi::c_void,
+) -> *mut std::ffi::c_void {
+    let stamp = wide_eq(window_name, "Gazer");
+    let ex_style = if stamp {
+        keep_no_redirection(ex_style)
+    } else {
+        ex_style
+    };
+    if stamp {
+        CREATING_HOST.with(|flag| flag.set(true));
+    }
+    let orig: unsafe extern "system" fn(
+        u32,
+        *const u16,
+        *const u16,
+        u32,
+        i32,
+        i32,
+        i32,
+        i32,
+        *mut std::ffi::c_void,
+        *mut std::ffi::c_void,
+        *mut std::ffi::c_void,
+        *mut std::ffi::c_void,
+    ) -> *mut std::ffi::c_void = unsafe {
+        std::mem::transmute(ORIG_CREATE.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    let hwnd = unsafe {
+        orig(
+            ex_style,
+            class_name,
+            window_name,
+            style,
+            x,
+            y,
+            width,
+            height,
+            parent,
+            menu,
+            instance,
+            param,
+        )
+    };
+    if stamp {
+        CREATING_HOST.with(|flag| flag.set(false));
+        if !hwnd.is_null() {
+            HOST.store(hwnd as usize, std::sync::atomic::Ordering::SeqCst);
+            finish_transparent_host(hwnd);
+        }
+    }
+    hwnd
+}
+
+#[cfg(windows)]
+fn finish_transparent_host(hwnd: *mut std::ffi::c_void) {
+    // winit turns these on because it does not know the no-redirection bit is
+    // set. Blur-behind and the auto backdrop both fill this client black.
+    // DWMSBT_NONE is 1. Attribute 38 is DWMWA_SYSTEMBACKDROP_TYPE.
+    let blur = DwmBlurBehind {
+        flags: 0x0000_0001,
+        enable: 0,
+        region: std::ptr::null_mut(),
+        transition: 0,
+    };
+    let backdrop_none: i32 = 1;
+    unsafe {
+        let _ = DwmEnableBlurBehindWindow(hwnd, &blur);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            38,
+            (&backdrop_none as *const i32).cast(),
+            std::mem::size_of::<i32>() as u32,
+        );
+    }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn set_long_host(
+    hwnd: *mut std::ffi::c_void,
+    index: i32,
+    mut value: i32,
+) -> i32 {
+    if index == -20 && (creating_host() || is_host_hwnd(hwnd)) {
+        value = keep_no_redirection(value as u32) as i32;
+    }
+    let orig: unsafe extern "system" fn(*mut std::ffi::c_void, i32, i32) -> i32 =
+        unsafe { std::mem::transmute(ORIG_SET_LONG.load(std::sync::atomic::Ordering::SeqCst)) };
+    unsafe { orig(hwnd, index, value) }
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn set_long_ptr_host(
+    hwnd: *mut std::ffi::c_void,
+    index: i32,
+    mut value: isize,
+) -> isize {
+    if index == -20 && (creating_host() || is_host_hwnd(hwnd)) {
+        value |= WS_EX_NOREDIRECTIONBITMAP as isize;
+    }
+    let orig: unsafe extern "system" fn(*mut std::ffi::c_void, i32, isize) -> isize = unsafe {
+        std::mem::transmute(ORIG_SET_LONG_PTR.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    unsafe { orig(hwnd, index, value) }
+}
+
+#[cfg(windows)]
+unsafe fn patch_user32_imports() {
+    let base = unsafe { GetModuleHandleW(std::ptr::null()) } as *const u8;
+    if base.is_null() {
+        return;
+    }
+    let dos = base as *const ImageDosHeader;
+    if unsafe { (*dos).e_magic } != 0x5A4D {
+        return;
+    }
+    let nt = unsafe { base.add((*dos).e_lfanew as usize) } as *const ImageNtHeaders64;
+    if unsafe { (*nt).signature } != 0x0000_4550 {
+        return;
+    }
+    let import = unsafe { (*nt).optional.data_directory[1] };
+    if import.virtual_address == 0 {
+        return;
+    }
+    let mut desc =
+        unsafe { base.add(import.virtual_address as usize) } as *const ImageImportDescriptor;
+    let mut dirs = 0u32;
+    while unsafe { (*desc).name } != 0 && dirs < 64 {
+        let name = unsafe { base.add((*desc).name as usize) };
+        if import_name_is(name, b"user32.dll") {
+            patch_descriptor(base, desc);
+        }
+        desc = unsafe { desc.add(1) };
+        dirs += 1;
+    }
+}
+
+#[cfg(windows)]
+fn import_name_is(name: *const u8, expected: &[u8]) -> bool {
+    let mut index = 0usize;
+    loop {
+        let byte = unsafe { *name.add(index) };
+        if byte == 0 {
+            return index == expected.len();
+        }
+        if index >= expected.len()
+            || byte.to_ascii_lowercase() != expected[index].to_ascii_lowercase()
+        {
+            return false;
+        }
+        index += 1;
+    }
+}
+
+#[cfg(windows)]
+unsafe fn patch_descriptor(base: *const u8, desc: *const ImageImportDescriptor) {
+    let mut name_thunk = unsafe { base.add((*desc).original_first_thunk as usize) } as *const u64;
+    let mut iat = unsafe { base.add((*desc).first_thunk as usize) } as *mut u64;
+    if unsafe { (*desc).original_first_thunk } == 0 {
+        name_thunk = iat as *const u64;
+    }
+    while unsafe { *name_thunk } != 0 {
+        let entry = unsafe { *name_thunk };
+        if entry & (1 << 63) == 0 {
+            let import_name = unsafe { base.add(entry as usize).add(2) };
+            let Some(slot) = import_symbol(import_name) else {
+                name_thunk = unsafe { name_thunk.add(1) };
+                iat = unsafe { iat.add(1) };
+                continue;
+            };
+            let hook: *mut () = match slot {
+                ImportSlot::Create => create_host as *mut (),
+                ImportSlot::SetLong => set_long_host as *mut (),
+                ImportSlot::SetLongPtr => set_long_ptr_host as *mut (),
+            };
+            let original = unsafe { *iat } as *mut ();
+            match slot {
+                ImportSlot::Create => ORIG_CREATE.store(original, std::sync::atomic::Ordering::SeqCst),
+                ImportSlot::SetLong => {
+                    ORIG_SET_LONG.store(original, std::sync::atomic::Ordering::SeqCst)
+                }
+                ImportSlot::SetLongPtr => {
+                    ORIG_SET_LONG_PTR.store(original, std::sync::atomic::Ordering::SeqCst)
+                }
+            }
+            write_iat(iat, hook as u64);
+        }
+        name_thunk = unsafe { name_thunk.add(1) };
+        iat = unsafe { iat.add(1) };
+    }
+}
+
+#[cfg(windows)]
+enum ImportSlot {
+    Create,
+    SetLong,
+    SetLongPtr,
+}
+
+#[cfg(windows)]
+fn import_symbol(name: *const u8) -> Option<ImportSlot> {
+    if import_name_is(name, b"CreateWindowExW") {
+        Some(ImportSlot::Create)
+    } else if import_name_is(name, b"SetWindowLongW") {
+        Some(ImportSlot::SetLong)
+    } else if import_name_is(name, b"SetWindowLongPtrW") {
+        Some(ImportSlot::SetLongPtr)
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
+fn write_iat(slot: *mut u64, value: u64) {
+    let mut old = 0u32;
+    let ok = unsafe {
+        VirtualProtect(
+            slot.cast(),
+            std::mem::size_of::<u64>(),
+            0x04,
+            &mut old,
+        )
+    };
+    if ok == 0 {
+        return;
+    }
+    unsafe { slot.write(value) };
+    unsafe {
+        let _ = VirtualProtect(slot.cast(), std::mem::size_of::<u64>(), old, &mut old);
+    }
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImageDosHeader {
+    e_magic: u16,
+    _pad: [u16; 29],
+    e_lfanew: i32,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImageFileHeader {
+    machine: u16,
+    number_of_sections: u16,
+    time_date_stamp: u32,
+    pointer_to_symbol_table: u32,
+    number_of_symbols: u32,
+    size_of_optional_header: u16,
+    characteristics: u16,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImageDataDirectory {
+    virtual_address: u32,
+    size: u32,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImageOptionalHeader64 {
+    magic: u16,
+    major_linker: u8,
+    minor_linker: u8,
+    size_of_code: u32,
+    size_of_initialized_data: u32,
+    size_of_uninitialized_data: u32,
+    address_of_entry_point: u32,
+    base_of_code: u32,
+    image_base: u64,
+    section_alignment: u32,
+    file_alignment: u32,
+    major_os: u16,
+    minor_os: u16,
+    major_image: u16,
+    minor_image: u16,
+    major_subsystem: u16,
+    minor_subsystem: u16,
+    win32_version: u32,
+    size_of_image: u32,
+    size_of_headers: u32,
+    checksum: u32,
+    subsystem: u16,
+    dll_characteristics: u16,
+    size_of_stack_reserve: u64,
+    size_of_stack_commit: u64,
+    size_of_heap_reserve: u64,
+    size_of_heap_commit: u64,
+    loader_flags: u32,
+    number_of_rva_and_sizes: u32,
+    data_directory: [ImageDataDirectory; 16],
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImageNtHeaders64 {
+    signature: u32,
+    file_header: ImageFileHeader,
+    optional: ImageOptionalHeader64,
+}
+
+#[cfg(windows)]
+const _: () = assert!(std::mem::offset_of!(ImageDosHeader, e_lfanew) == 60);
+#[cfg(windows)]
+const _: () = assert!(std::mem::size_of::<ImageFileHeader>() == 20);
+#[cfg(windows)]
+const _: () = assert!(std::mem::offset_of!(ImageOptionalHeader64, data_directory) == 112);
+#[cfg(windows)]
+const _: () = assert!(std::mem::size_of::<ImageImportDescriptor>() == 20);
+
+#[cfg(windows)]
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct ImageImportDescriptor {
+    original_first_thunk: u32,
+    time_date_stamp: u32,
+    forwarder_chain: u32,
+    name: u32,
+    first_thunk: u32,
 }
 
 #[cfg(test)]
@@ -758,6 +1198,16 @@ mod tests {
         assert!(fitted[0] + fitted[3] <= 80.01);
         let chip = fit_corner_radii(200.0, 100.0, [900.0, 900.0, 0.0, 0.0]);
         assert_eq!(chip, [100.0, 100.0, 0.0, 0.0]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_atom_is_not_a_window_title() {
+        assert!(!super::wide_eq(std::ptr::null(), "Gazer"));
+        assert!(!super::wide_eq(0x20 as *const u16, "Gazer"));
+        let mut titled: Vec<u16> = "Gazer".encode_utf16().collect();
+        titled.push(0);
+        assert!(super::wide_eq(titled.as_ptr(), "Gazer"));
     }
 
     #[test]

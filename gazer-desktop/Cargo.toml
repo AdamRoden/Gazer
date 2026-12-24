@@ -17,6 +17,9 @@ gazer-harper = { path = "../gazer-harper" }
 gazer-predict = { path = "../gazer-predict" }
 
 [target.'cfg(windows)'.dependencies]
+# HWND swapchains in this wgpu only advertise an opaque alpha mode. The
+# DirectComposition visual is what keeps a premultiplied clear.
+egui-wgpu = { version = "0.38.1", features = ["windows-present-above-child-windows"] }
 windows = { version = "0.58", features = [
     "Win32_Devices_FunctionDiscovery",
     "Win32_Foundation",
