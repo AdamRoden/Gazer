@@ -91,7 +91,6 @@ impl Overlay {
         let hwnd = self.hwnd as *mut std::ffi::c_void;
         if !self.chrome_applied {
             apply_chrome(hwnd);
-            apply_backdrop(hwnd);
             apply_capture(hwnd, self.capture.exclude_host());
             self.chrome_applied = true;
         }
@@ -452,33 +451,6 @@ fn apply_chrome(hwnd: *mut std::ffi::c_void) {
 #[cfg(not(windows))]
 fn apply_chrome(_hwnd: *mut std::ffi::c_void) {}
 
-/// Windows 11 acrylic / Mica-style backdrop. Leaves `WS_EX_NOACTIVATE` and the
-/// rounded window region alone. Linux hosts skip this path.
-#[cfg(windows)]
-fn apply_backdrop(hwnd: *mut std::ffi::c_void) {
-    const DWMWA_SYSTEMBACKDROP_TYPE: u32 = 38;
-    const DWMSBT_TRANSIENTWINDOW: i32 = 3;
-    unsafe {
-        let backdrop = DWMSBT_TRANSIENTWINDOW;
-        let _ = DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_SYSTEMBACKDROP_TYPE,
-            &backdrop as *const i32 as *const std::ffi::c_void,
-            std::mem::size_of_val(&backdrop) as u32,
-        );
-        let margins = Margins {
-            left: -1,
-            right: -1,
-            top: -1,
-            bottom: -1,
-        };
-        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
-    }
-}
-
-#[cfg(not(windows))]
-fn apply_backdrop(_hwnd: *mut std::ffi::c_void) {}
-
 #[cfg(windows)]
 fn apply_capture(hwnd: *mut std::ffi::c_void, exclude: bool) {
     const WDA_NONE: u32 = 0;
@@ -557,15 +529,6 @@ struct WinPoint {
 }
 
 #[cfg(windows)]
-#[repr(C)]
-struct Margins {
-    left: i32,
-    right: i32,
-    top: i32,
-    bottom: i32,
-}
-
-#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn GetSystemMetrics(index: i32) -> i32;
@@ -592,18 +555,6 @@ extern "system" {
     fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
     fn SetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: u32) -> i32;
-}
-
-#[cfg(windows)]
-#[link(name = "dwmapi")]
-extern "system" {
-    fn DwmSetWindowAttribute(
-        hwnd: *mut std::ffi::c_void,
-        attr: u32,
-        value: *const std::ffi::c_void,
-        size: u32,
-    ) -> i32;
-    fn DwmExtendFrameIntoClientArea(hwnd: *mut std::ffi::c_void, margins: *const Margins) -> i32;
 }
 
 #[cfg(windows)]
