@@ -506,9 +506,12 @@ pub fn play_clip(path: &str) {
     if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" {
         let gen = host().gen.fetch_add(1, Ordering::SeqCst) + 1;
         SPEAKING.store(gen, Ordering::SeqCst);
-        let config = current_config();
-        let _ = play_wav(&bytes, gen);
-        let _ = config;
+        let _ = std::thread::Builder::new()
+            .name("gazer-clip".to_string())
+            .spawn(move || {
+                let _ = play_wav(&bytes, gen);
+                let _ = SPEAKING.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
+            });
     }
 }
 
