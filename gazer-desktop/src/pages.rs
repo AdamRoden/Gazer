@@ -400,9 +400,11 @@ impl PageStack {
         let live = self.settings.live();
         if let Some(root) = self.root.as_mut() {
             stamp_settings(&mut root.doc, &live);
+            self.settings.stamp_defaults(&mut root.doc);
         }
         for page in &mut self.open {
             stamp_settings(&mut page.doc, &live);
+            self.settings.stamp_defaults(&mut page.doc);
         }
     }
 
