@@ -106,6 +106,11 @@ pub struct BoardView {
     volume_arm: crate::volume::Lock,
     volume_drag: crate::volume::Drag,
     volume_paint: Option<(String, f32)>,
+    word_look: crate::phrase_grow::PhraseWordLook,
+    word_look_ms: i64,
+    grow_start: i32,
+    grow_end: i32,
+    grow_scale: f32,
 }
 
 impl BoardView {
@@ -176,6 +181,11 @@ impl BoardView {
             volume_arm: crate::volume::Lock::default(),
             volume_drag: crate::volume::Drag::new(),
             volume_paint: None,
+            word_look: crate::phrase_grow::PhraseWordLook::default(),
+            word_look_ms: 0,
+            grow_start: -1,
+            grow_end: -1,
+            grow_scale: 1.0,
         }
     }
 
@@ -435,6 +445,65 @@ impl BoardView {
 
     fn profile_has(&self, name: &str) -> bool {
         !self.profile.outputs_for(name).is_empty()
+    }
+
+    fn tick_phrase_word_grow(&mut self, layout: &BoardLayout, phrase: &Phrase, now_ms: i64) {
+        let dt = if self.word_look_ms > 0 {
+            (now_ms - self.word_look_ms).clamp(0, 80) as f64
+        } else {
+            0.0
+        };
+        self.word_look_ms = now_ms;
+        self.grow_start = -1;
+        self.grow_end = -1;
+        self.grow_scale = 1.0;
+        let Some(target) = layout.targets.iter().find(|target| phrase_display(target)) else {
+            self.word_look = crate::phrase_grow::PhraseWordLook::default();
+            return;
+        };
+        let Some((x, y)) = self.last_aim else {
+            self.word_look = crate::phrase_grow::PhraseWordLook::default();
+            return;
+        };
+        let measured = crate::phrase::uniform_advances(&phrase.text, 10.0);
+        let advances = if self.phrase_advances.len() == phrase.text.encode_utf16().count() {
+            self.phrase_advances.as_slice()
+        } else {
+            measured.as_slice()
+        };
+        let line_height = self.phrase_line_height.max(1.0);
+        let frame = phrase_frame_for_hit(target, phrase, advances, line_height);
+        let local_x = (x - target.rect.x) as f32 - frame.text.x;
+        let local_y = (y - target.rect.y) as f32 - frame.text.y;
+        let lines = gazer_core::layout_phrase_in_frame(&phrase.text, advances, &frame, line_height);
+        let words = gazer_core::word_spans(&lines, &gazer_core::word_tokens(&phrase.text));
+        let word = gazer_core::word_index_at(&words, local_x, local_y);
+        let step = crate::phrase_grow::step_phrase_word(
+            self.word_look,
+            word,
+            dt,
+            crate::phrase_grow::PHRASE_WORD_SCAN_MS,
+            crate::phrase_grow::PHRASE_WORD_DWELL_MS,
+        );
+        self.word_look = step.look;
+        if step.fired {
+            if let Some(span) = words.get(word as usize) {
+                self.grow_start = span.start;
+                self.grow_end = span.end;
+                self.grow_scale = 1.5;
+            }
+            return;
+        }
+        if word >= 0 {
+            if let Some(span) = words.get(word as usize) {
+                let scale = crate::phrase_grow::grow_scale_for(self.word_look) as f32;
+                if scale > 1.0 {
+                    self.grow_start = span.start;
+                    self.grow_end = span.end;
+                    self.grow_scale = scale;
+                }
+            }
+        }
     }
 
     fn place_phrase_caret(&mut self, hit: &BoardTarget, phrase: &mut Phrase) {
@@ -899,6 +968,23 @@ impl BoardView {
             self.phrase_seen_caret = phrase.caret_utf16;
             self.phrase_seen_text = phrase.text.clone();
         }
+        let compose_open = self.stack.page_open("compose");
+        let _ = crate::compose_autotype::sync(
+            &mut self.session.compose_mut().auto_type,
+            compose_open,
+            &phrase.text,
+        );
+        if !compose_open && self.session.compose().auto_type.enabled {
+            self.session.compose_mut().auto_type.cancel();
+        }
+        if !compose_open && self.session.compose().borrow.keyboard_borrowed() {
+            let _ = self.session.compose_mut().borrow.end_guest();
+            let _ = self.session.compose_mut().borrow.end_settings_files();
+        }
+        crate::overlay::set_input_focus(
+            self.session.compose().wants_input_focus() || self.session.editor_open(),
+        );
+        self.session.sync_guest_query();
         self.mods.set_now(now_ms);
         let _ = self.mods.tick_timeouts();
         if self.session.dwell_suspended() != self.last_dwell_suspend {
@@ -963,6 +1049,7 @@ impl BoardView {
             self.had_live_eyes,
         );
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
+        self.tick_phrase_word_grow(&layout, phrase, now_ms);
         self.pick_open_color(&layout, sample);
         self.feed_volume_gaze(&layout, sample, now_ms);
         self.drive_assist(viewport, sample, now_ms);
@@ -1155,6 +1242,9 @@ impl BoardView {
             self.phrase_line_height,
             caret_on,
             copy_view,
+            self.grow_start,
+            self.grow_end,
+            self.grow_scale,
         );
         paint_head_widgets(
             ui.ctx(),
@@ -5407,6 +5497,9 @@ fn paint_compose_chrome(
     line_height: f32,
     caret_on: bool,
     copy: CopyBubbleView,
+    grow_start: i32,
+    grow_end: i32,
+    grow_scale: f32,
 ) {
     let Some(target) = layout.targets.iter().find(|target| phrase_display(target)) else {
         return;
@@ -5481,6 +5574,20 @@ fn paint_compose_chrome(
             font.clone(),
             color32(ink),
         );
+    }
+    if grow_end > grow_start && grow_scale > 1.001 {
+        let grown = utf16_slice(&phrase.text, grow_start, grow_end);
+        if !grown.is_empty() {
+            let (gx, gy, _) = gazer_core::caret_xy(&lines, grow_start);
+            let size = fonts::pt_to_px(gazer_core::PHRASE_FONT_PT) * grow_scale;
+            painter.text(
+                egui::pos2(text_origin.x + gx, text_origin.y + gy),
+                egui::Align2::LEFT_TOP,
+                grown,
+                fonts::font_id(size, true, false),
+                color32(ink),
+            );
+        }
     }
     if caret_on {
         let (cx, cy, ch) = gazer_core::caret_xy(&lines, phrase.caret_utf16);
@@ -6354,5 +6461,36 @@ mod tests {
         assert!((cy - lines[0].y).abs() < 0.01);
         assert_eq!(ch, line_h);
         assert!(lines[0].y + lines[0].height <= frame.text.h + 0.01);
+    }
+
+    #[test]
+    fn phrase_word_grow_follows_scan_and_dwell_timing() {
+        let mut look = crate::phrase_grow::PhraseWordLook::default();
+        let scan = crate::phrase_grow::step_phrase_word(
+            look,
+            0,
+            200.0,
+            crate::phrase_grow::PHRASE_WORD_SCAN_MS,
+            crate::phrase_grow::PHRASE_WORD_DWELL_MS,
+        );
+        look = scan.look;
+        assert!(!look.scanning);
+        let mid = crate::phrase_grow::step_phrase_word(
+            look,
+            0,
+            300.0,
+            crate::phrase_grow::PHRASE_WORD_SCAN_MS,
+            crate::phrase_grow::PHRASE_WORD_DWELL_MS,
+        );
+        assert!((crate::phrase_grow::grow_scale_for(mid.look) - 1.25).abs() < 1e-9);
+        let done = crate::phrase_grow::step_phrase_word(
+            mid.look,
+            0,
+            300.0,
+            crate::phrase_grow::PHRASE_WORD_SCAN_MS,
+            crate::phrase_grow::PHRASE_WORD_DWELL_MS,
+        );
+        assert!(done.fired);
+        assert!((crate::phrase_grow::phrase_word_grow_scale(600.0, 600.0) - 1.5).abs() < 1e-9);
     }
 }

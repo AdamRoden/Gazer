@@ -494,6 +494,19 @@ impl Session {
                 self.compose.naming != crate::compose::NameCapture::None
                     && self.compose.draft.picking_icons
             }
+            "compose.fileView.list" => !self.compose.files_tiles,
+            "compose.fileView.tiles" => self.compose.files_tiles,
+            "compose.autoType" => self.compose.auto_type.enabled,
+            "speech.gender.all" => self.compose.voice_gender.is_empty(),
+            "speech.gender.female" => self.compose.voice_gender == "female",
+            "speech.gender.male" => self.compose.voice_gender == "male",
+            "speech.lang.all" => self.compose.voice_lang.is_empty() && !self.compose.lang_browse,
+            "speech.lang.browse" => self.compose.lang_browse,
+            name if name.starts_with("speech.lang.set.") => {
+                !self.compose.lang_browse
+                    && self.compose.voice_lang == name.trim_start_matches("speech.lang.set.")
+            }
+            "speech.voiceSearch" => self.compose.voice_search,
             "compose.styleOn" => !style_key(&json_text(&self.doc, "speechStyle")).is_empty(),
             name if name.starts_with("compose.style.") => {
                 let live = style_key(&json_text(&self.doc, "speechStyle"));
@@ -1121,6 +1134,13 @@ impl Session {
 
     pub fn compose_mut(&mut self) -> &mut crate::compose::ComposeState {
         &mut self.compose
+    }
+
+    /// Copy the borrowed Settings search query onto the defaults filter.
+    pub fn sync_guest_query(&mut self) {
+        if self.compose.borrow.guest_keys {
+            self.defaults_query = self.compose.borrow.guest_query.clone();
+        }
     }
 
     pub fn history_open(&self) -> bool {
@@ -2769,7 +2789,12 @@ impl Session {
     fn host_command(&mut self, command: &str) -> Result<String, String> {
         match command {
             "settings.defaults.search" => {
-                self.open_harper("search");
+                let open = self.live.compose_open;
+                self.compose.borrow.begin_guest(open);
+                if !open {
+                    self.pending_page = Some("compose".to_string());
+                }
+                self.compose.sheet_dirty = true;
                 Ok("Search".to_string())
             }
             "settings.defaults.selectAll" => {
@@ -2829,6 +2854,11 @@ impl Session {
     }
 
     fn open_settings_files(&mut self, export: bool) -> Result<String, String> {
+        let open = self.live.compose_open;
+        self.compose.borrow.begin_settings_files(open);
+        if !open {
+            self.pending_page = Some("compose".to_string());
+        }
         self.compose
             .open_files(export, crate::compose::FileJob::Settings);
         Ok(if export {
@@ -2895,6 +2925,10 @@ impl Session {
         self.pending_close = Some("main_settings_host".to_string());
         self.editor_dirty = true;
         Ok("Create key".to_string())
+    }
+
+    pub fn configure_speech_public(&self) {
+        self.configure_speech();
     }
 
     fn configure_speech(&self) {

@@ -46,6 +46,34 @@ impl CaptureMode {
 }
 
 static CAPTURE_MODE: std::sync::Mutex<CaptureMode> = std::sync::Mutex::new(CaptureMode::All);
+static INPUT_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let the host accept keyboard focus, matching Qt `setInputFocusEnabled`.
+pub fn set_input_focus(on: bool) {
+    let previous = INPUT_FOCUS.swap(on, std::sync::atomic::Ordering::SeqCst);
+    if previous == on {
+        return;
+    }
+    apply_input_focus_chrome();
+}
+
+/// True while the host is allowed to activate for text input.
+#[must_use]
+pub fn input_focus_enabled() -> bool {
+    INPUT_FOCUS.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+fn apply_input_focus_chrome() {
+    let _ = input_focus_enabled();
+    #[cfg(windows)]
+    {
+        let hwnd = find_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        apply_chrome(hwnd);
+    }
+}
 
 /// Remember the live capture setting so grab helpers can read it.
 pub fn set_live_capture(mode: CaptureMode) {
@@ -830,7 +858,12 @@ fn apply_chrome(hwnd: *mut std::ffi::c_void) {
     finish_transparent_host(hwnd);
     unsafe {
         let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        ex |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        if input_focus_enabled() {
+            ex &= !WS_EX_NOACTIVATE;
+        } else {
+            ex |= WS_EX_NOACTIVATE;
+        }
+        ex |= WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
         ex &= !WS_EX_APPWINDOW;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
         SetWindowPos(
@@ -1543,9 +1576,9 @@ struct ImageImportDescriptor {
 #[cfg(test)]
 mod tests {
     use super::{
-        cycle_monitor, fit_corner_radii, host_pixels, move_space, points_from_pixels,
-        select_monitor, set_test_monitors, virtual_desktop, work_area_points, CaptureMode,
-        MonitorInfo, PaintedRegion, PixelRegion, ScreenRect,
+        cycle_monitor, fit_corner_radii, host_pixels, input_focus_enabled, move_space,
+        points_from_pixels, select_monitor, set_input_focus, set_test_monitors, virtual_desktop,
+        work_area_points, CaptureMode, MonitorInfo, PaintedRegion, PixelRegion, ScreenRect,
     };
     use eframe::egui;
 
@@ -1597,6 +1630,14 @@ mod tests {
         let mut titled: Vec<u16> = "Gazer".encode_utf16().collect();
         titled.push(0);
         assert!(super::wide_eq(titled.as_ptr(), "Gazer"));
+    }
+
+    #[test]
+    fn input_focus_flag_toggles_without_a_window() {
+        set_input_focus(true);
+        assert!(input_focus_enabled());
+        set_input_focus(false);
+        assert!(!input_focus_enabled());
     }
 
     #[test]
