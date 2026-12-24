@@ -3,8 +3,11 @@
 //! Recognition lives in `gazer_core::commands`. This module runs the live
 //! side effects: settings, theme, compose, dwell, volume, and the editor.
 
-use gazer_core::page::{ActionType, PageAction, PageCell, PageDocument, PageGrid};
-use gazer_core::{is_builtin, recognizes};
+use gazer_core::page::{
+    ActionType, PageAction, PageAnchor, PageCell, PageChrome, PageDim, PageDimPair, PageDocument,
+    PageGrid,
+};
+use gazer_core::{is_builtin, recognizes, LIVE_COLOR};
 
 use crate::phrase::apply_chip;
 use crate::session::Session;
@@ -183,53 +186,6 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
     }
 }
 
-/// Build a live numpad page for `settings.edit.<key>`.
-pub fn numpad_page(key: &str, buffer: &str) -> PageDocument {
-    let mut doc = PageDocument {
-        id: "settings_numpad".to_string(),
-        name: format!("Edit {key}"),
-        show_layers: vec![1],
-        ..PageDocument::default()
-    };
-    let mut grid = PageGrid {
-        id: "board".to_string(),
-        rows: 5,
-        columns: 4,
-        desktop_mode: true,
-        ..PageGrid::default()
-    };
-    let keys = [
-        ("n_clear", "Clear", "settings.numpad.clear", 0, 0),
-        ("n_value", buffer, "", 0, 1),
-        ("n_back", "⌫", "settings.numpad.backspace", 0, 3),
-        ("n_7", "7", "settings.numpad.digit.7", 1, 0),
-        ("n_8", "8", "settings.numpad.digit.8", 1, 1),
-        ("n_9", "9", "settings.numpad.digit.9", 1, 2),
-        ("n_minus", "−", "settings.numpad.minus", 1, 3),
-        ("n_4", "4", "settings.numpad.digit.4", 2, 0),
-        ("n_5", "5", "settings.numpad.digit.5", 2, 1),
-        ("n_6", "6", "settings.numpad.digit.6", 2, 2),
-        ("n_reset", "Reset", "settings.numpad.reset", 2, 3),
-        ("n_1", "1", "settings.numpad.digit.1", 3, 0),
-        ("n_2", "2", "settings.numpad.digit.2", 3, 1),
-        ("n_3", "3", "settings.numpad.digit.3", 3, 2),
-        ("n_cancel", "Cancel", "settings.numpad.cancel", 3, 3),
-        ("n_0", "0", "settings.numpad.digit.0", 4, 0),
-        ("n_dot", ".", "settings.numpad.period", 4, 1),
-        ("n_save", "Save", "settings.numpad.save", 4, 2),
-    ];
-    for (id, label, command, row, col) in keys {
-        grid.cells.push(command_cell(id, label, command, row, col));
-    }
-    if let Some(value) = grid.cells.iter_mut().find(|cell| cell.leaf.id == "n_value") {
-        value.leaf.role = "value".to_string();
-        value.col_span = 2;
-        value.leaf.actions.clear();
-    }
-    doc.grids.push(grid);
-    doc
-}
-
 /// Build a live color page for `settings.edit.color.<key>`.
 pub fn color_page(key: &str, hex: &str) -> PageDocument {
     let draft = crate::theme::parse_css_color(hex).unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
@@ -237,7 +193,7 @@ pub fn color_page(key: &str, hex: &str) -> PageDocument {
     let hex_shown = format!("#{:02X}{:02X}{:02X}", draft.r, draft.g, draft.b);
     let opacity = ((f32::from(alpha) * 100.0) / 255.0).round() as i32;
     let mut doc = PageDocument {
-        id: "settings_color".to_string(),
+        id: LIVE_COLOR.to_string(),
         name: format!("Color {key}"),
         show_layers: vec![1],
         ..PageDocument::default()
@@ -247,8 +203,18 @@ pub fn color_page(key: &str, hex: &str) -> PageDocument {
         rows: 2,
         columns: 2,
         desktop_mode: true,
+        anchor: PageAnchor::Center,
+        size: PageDimPair {
+            x: PageDim::pixels(1080.0),
+            y: PageDim::pixels(1080.0),
+        },
         column_tracks: vec![star(1.0), star(2.0)],
         gap_px: 12,
+        margin_px: 12,
+        style: PageChrome {
+            background: "bgMain".to_string(),
+            ..PageChrome::default()
+        },
         ..PageGrid::default()
     };
 
@@ -292,6 +258,15 @@ pub fn color_page(key: &str, hex: &str) -> PageDocument {
         1,
     ));
     left.sub_grids.push(hsv);
+
+    let mut eyedrop = command_cell("eyedrop", "", "settings.color.eyedropper", 1, 0);
+    eyedrop.leaf.icon = "colorize".to_string();
+    eyedrop.col_span = 5;
+    left.cells.push(eyedrop);
+    let mut click_at = command_cell("click_gaze", "", "settings.color.pickAtGaze", 1, 5);
+    click_at.leaf.icon = "adsClick".to_string();
+    click_at.col_span = 5;
+    left.cells.push(click_at);
 
     left.cells.push(command_cell(
         "dec_h",
@@ -386,16 +361,23 @@ pub fn color_page(key: &str, hex: &str) -> PageDocument {
     }
     right.sub_grids.push(palette);
 
-    let mut actions = nested("actions", 1, 0, 1, 2, 6);
+    let mut actions = nested("actions", 1, 0, 1, 3, 6);
+    actions.cells.push(command_cell(
+        "color_none",
+        "None",
+        "settings.color.none",
+        0,
+        0,
+    ));
     actions
         .cells
-        .push(command_cell("save", "Save", "settings.color.save", 0, 0));
+        .push(command_cell("save", "Save", "settings.color.save", 0, 1));
     actions.cells.push(command_cell(
         "cancel",
         "Cancel",
         "settings.color.cancel",
         0,
-        1,
+        2,
     ));
     right.sub_grids.push(actions);
     grid.sub_grids.push(right);
@@ -552,5 +534,18 @@ mod tests {
                     .sub_grids
                     .iter()
                     .any(|hsv| hsv.cells.iter().any(|cell| cell.leaf.role == "colorfield"))));
+        assert_eq!(page.id, LIVE_COLOR);
+        assert_eq!(page.grids[0].anchor, gazer_core::page::PageAnchor::Center);
+        assert_eq!(page.grids[0].size.x.value, 1080.0);
+        assert_eq!(page.grids[0].style.background, "bgMain");
+        assert!(page.grids[0].sub_grids.iter().any(|grid| {
+            grid.id == "picker"
+                && grid.cells.iter().any(|cell| {
+                    cell.leaf
+                        .actions
+                        .iter()
+                        .any(|action| action.command == "settings.color.eyedropper")
+                })
+        }));
     }
 }

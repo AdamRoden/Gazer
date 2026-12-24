@@ -17,6 +17,9 @@ pub mod material;
 pub mod page;
 pub mod phrase_caret;
 pub mod settings_board;
+pub mod settings_catalog;
+pub mod settings_decorate;
+pub mod settings_editors;
 mod speak_settings;
 
 pub use commands::{commands_in_xml, is_builtin, recognizes};
@@ -27,9 +30,16 @@ pub use head_pose::{
 };
 pub use phrase_caret::{caret_at_ratio, move_caret, utf16_len, CaretMove};
 pub use settings_board::{
-    apply_board_command, mouse_pick_flags, progress_style_flags, set_color, set_numeric,
-    setting_label, setting_prop, slider_ratio, swatch_color, theme_cell_stamp, ApplyOutcome,
-    BoardSideEffect, ThemeCellStamp,
+    apply_array_command, apply_board_command, mouse_pick_flags, parse_hex_draft,
+    progress_style_flags, reset_selected_settings, set_color, set_numeric, setting_label,
+    setting_prop, slider_ratio, swatch_color, theme_cell_stamp, ApplyOutcome, BoardSideEffect,
+    ThemeCellStamp,
+};
+pub use settings_decorate::{stamp_settings, PlaybackDevice, SettingsLive};
+pub use settings_editors::{
+    array_page, harper_keys_page, hex_page, lookto_map_page, lookto_pie_page, numpad_page,
+    speech_key_page, LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS, LIVE_HEX, LIVE_LOOKTO_MAP,
+    LIVE_LOOKTO_PIE, LIVE_NUMPAD, LIVE_SPEECH_KEY,
 };
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};

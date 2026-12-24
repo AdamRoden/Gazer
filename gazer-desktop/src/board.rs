@@ -189,6 +189,46 @@ impl BoardView {
         Some(self.head.config().clone())
     }
 
+    fn handle_editor_keys(&mut self, ui: &egui::Ui) {
+        if !self.session.editor_open() {
+            return;
+        }
+        let events = ui.input(|input| input.events.clone());
+        for event in events {
+            match event {
+                egui::Event::Text(text) => self.session.type_editor_text(&text),
+                egui::Event::Paste(text) => {
+                    self.session.set_clipboard(&text);
+                    self.session.type_editor_text(&text);
+                }
+                egui::Event::Copy => {
+                    ui.ctx().copy_text(self.session.clipboard().to_string());
+                }
+                egui::Event::Key {
+                    key: egui::Key::Backspace,
+                    pressed: true,
+                    ..
+                } => self.session.editor_backspace(),
+                egui::Event::Key {
+                    key: egui::Key::Enter,
+                    pressed: true,
+                    ..
+                } => {
+                    let _ = self.session.editor_enter();
+                }
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } => self.session.editor_escape(),
+                _ => {}
+            }
+        }
+        if !self.session.clipboard().is_empty() {
+            ui.ctx().copy_text(self.session.clipboard().to_string());
+        }
+    }
+
     fn refresh_compose(&mut self, phrase: &Phrase) {
         let predictions = if self.session.settings_doc().get("composePredictions")
             == Some(&serde_json::Value::Bool(false))
@@ -207,13 +247,9 @@ impl BoardView {
             self.session.spoken().to_vec(),
         );
         if self.session.take_editor_dirty() {
-            if let Some(page) = self.session.editor_page() {
+            self.stack.close_live_editors();
+            for page in self.session.editor_pages() {
                 self.stack.open_document(page);
-            } else {
-                let _ = self
-                    .stack
-                    .effect(&BoardEffect::CloseSelf, "settings_numpad");
-                let _ = self.stack.effect(&BoardEffect::CloseSelf, "settings_color");
             }
         }
     }
@@ -403,6 +439,14 @@ impl BoardView {
             self.pointer.holding("right"),
         );
         self.session.set_expanded(self.stack.expanded());
+        self.handle_editor_keys(ui);
+        self.stack.set_settings_stamp(self.session.settings_stamp());
+        if self.session.take_splash() {
+            self.assist.play_splash();
+        }
+        if let Some(page) = self.session.take_pending_page() {
+            let _ = self.stack.open_page(&page);
+        }
         let now = ui.input(|input| input.time);
         let now_ms = (now * 1000.0) as i64;
         self.now_ms = now_ms;

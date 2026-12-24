@@ -708,8 +708,27 @@ pub fn load_api_key() -> String {
     }
     #[cfg(not(windows))]
     {
-        let _ = crate::paths::eleven_secret();
-        String::new()
+        std::fs::read_to_string(crate::paths::eleven_secret()).unwrap_or_default()
+    }
+}
+
+/// Persist the ElevenLabs key. Windows uses DPAPI; other hosts write the secret file.
+pub fn save_api_key(key: &str) -> Result<(), String> {
+    let path = crate::paths::eleven_secret();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+    }
+    #[cfg(windows)]
+    {
+        windows_tts::save_api_key(key)
+    }
+    #[cfg(not(windows))]
+    {
+        if key.trim().is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return Ok(());
+        }
+        std::fs::write(&path, key.trim()).map_err(|err| err.to_string())
     }
 }
 
@@ -812,6 +831,17 @@ mod windows_tts {
         unprotect(&blob).unwrap_or_default()
     }
 
+    pub fn save_api_key(key: &str) -> Result<(), String> {
+        let path = crate::paths::eleven_secret();
+        if key.trim().is_empty() {
+            let _ = std::fs::remove_file(&path);
+            return Ok(());
+        }
+        let blob =
+            protect(key.trim().as_bytes()).ok_or_else(|| "Could not protect key".to_string())?;
+        std::fs::write(&path, blob).map_err(|err| err.to_string())
+    }
+
     fn sapi_rate(speed: f64) -> i32 {
         let speed = speed.clamp(0.5, 2.0);
         let rate = if speed >= 1.0 {
@@ -842,6 +872,34 @@ mod windows_tts {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    }
+
+    fn protect(bytes: &[u8]) -> Option<Vec<u8>> {
+        unsafe {
+            let mut input = DataBlob {
+                cb: bytes.len() as u32,
+                pb: bytes.as_ptr() as *mut u8,
+            };
+            let mut output = DataBlob {
+                cb: 0,
+                pb: std::ptr::null_mut(),
+            };
+            if CryptProtectData(
+                &mut input,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                &mut output,
+            ) == 0
+            {
+                return None;
+            }
+            let blob = std::slice::from_raw_parts(output.pb, output.cb as usize).to_vec();
+            LocalFree(output.pb as *mut std::ffi::c_void);
+            Some(blob)
         }
     }
 
@@ -887,6 +945,15 @@ mod windows_tts {
 
     #[link(name = "crypt32")]
     extern "system" {
+        fn CryptProtectData(
+            data_in: *mut DataBlob,
+            descr: *const u16,
+            entropy: *mut DataBlob,
+            reserved: *mut std::ffi::c_void,
+            prompt: *mut std::ffi::c_void,
+            flags: u32,
+            data_out: *mut DataBlob,
+        ) -> i32;
         fn CryptUnprotectData(
             data_in: *mut DataBlob,
             descr: *mut u16,

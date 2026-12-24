@@ -3,10 +3,14 @@
 //! A change splices that key into the existing file. Other lines stay as they were.
 //! A missing file is created on the first write.
 
+use gazer_core::settings_catalog::{catalog_entry_visible, SETTINGS_CATALOG};
 use gazer_core::{
-    apply_board_command, apply_desktop_settings, set_color, set_numeric, setting_label,
-    setting_prop, slider_ratio, swatch_color, write_settings_file, BoardSideEffect,
-    DesktopSettings,
+    apply_array_command, apply_board_command, apply_desktop_settings, array_page, harper_keys_page,
+    hex_page, lookto_map_page, lookto_pie_page, numpad_page, parse_hex_draft, set_color,
+    set_numeric, setting_label, setting_prop, slider_ratio, speech_key_page, swatch_color,
+    write_settings_file, BoardSideEffect, DesktopSettings, PlaybackDevice, SettingsLive,
+    LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS, LIVE_HEX, LIVE_LOOKTO_MAP, LIVE_LOOKTO_PIE,
+    LIVE_NUMPAD, LIVE_SPEECH_KEY,
 };
 use serde_json::{json, Value};
 
@@ -72,11 +76,51 @@ const FAST: Pack = Pack {
     blink: 150,
 };
 
-struct Editor {
-    key: String,
-    buffer: String,
-    color: bool,
+#[derive(Clone)]
+enum LiveEditor {
+    Numpad {
+        key: String,
+        buffer: String,
+        sequence: bool,
+    },
+    Color {
+        key: String,
+        buffer: String,
+    },
+    Hex {
+        buffer: String,
+    },
+    Array {
+        key: String,
+        steps: Vec<i32>,
+    },
+    SpeechKey {
+        buffer: String,
+    },
+    Harper {
+        kind: String,
+        draft: String,
+        shift: bool,
+    },
+    LookTo {
+        dest: String,
+    },
+    LookToPie,
 }
+
+/// Live editor page ids the board opens and closes.
+pub const LIVE_EDITOR_IDS: &[&str] = &[
+    LIVE_NUMPAD,
+    LIVE_COLOR,
+    LIVE_HEX,
+    LIVE_ARRAY,
+    LIVE_SPEECH_KEY,
+    LIVE_HARPER_KEYS,
+    LIVE_LOOKTO_MAP,
+    LIVE_LOOKTO_PIE,
+    "settings_numpad",
+    "settings_color",
+];
 
 pub struct Session {
     assist: Assist,
@@ -85,10 +129,12 @@ pub struct Session {
     raw: String,
     desktop: DesktopSettings,
     expanded: bool,
-    editor: Option<Editor>,
+    editors: Vec<LiveEditor>,
     pending_recenter: bool,
     pending_editor: bool,
     pending_scroll: Option<i32>,
+    pending_page: Option<String>,
+    pending_splash: bool,
     compose_topic: String,
     board_actions: bool,
     history_open: bool,
@@ -97,6 +143,11 @@ pub struct Session {
     undo: Vec<(String, i32)>,
     redo: Vec<(String, i32)>,
     editor_dirty: bool,
+    defaults_query: String,
+    clipboard: String,
+    api_key: String,
+    devices: Vec<PlaybackDevice>,
+    vigem_caption: String,
 }
 
 impl Session {
@@ -139,10 +190,12 @@ impl Session {
             raw,
             desktop,
             expanded: false,
-            editor: None,
+            editors: Vec::new(),
             pending_recenter: false,
             pending_editor: false,
             pending_scroll: None,
+            pending_page: None,
+            pending_splash: false,
             compose_topic: "starter-everyday".to_string(),
             board_actions: false,
             history_open: false,
@@ -151,6 +204,11 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             editor_dirty: false,
+            defaults_query: String::new(),
+            clipboard: String::new(),
+            api_key: crate::tts::load_api_key(),
+            devices: crate::audio_out::playback_devices(),
+            vigem_caption: crate::vigem::describe_install(),
         }
     }
 
@@ -188,10 +246,12 @@ impl Session {
             raw: String::new(),
             desktop: DesktopSettings::default(),
             expanded: false,
-            editor: None,
+            editors: Vec::new(),
             pending_recenter: false,
             pending_editor: false,
             pending_scroll: None,
+            pending_page: None,
+            pending_splash: false,
             compose_topic: "starter-everyday".to_string(),
             board_actions: false,
             history_open: false,
@@ -200,6 +260,11 @@ impl Session {
             undo: Vec::new(),
             redo: Vec::new(),
             editor_dirty: false,
+            defaults_query: String::new(),
+            clipboard: String::new(),
+            api_key: String::new(),
+            devices: crate::audio_out::playback_devices(),
+            vigem_caption: crate::vigem::describe_install(),
         }
     }
 
@@ -633,12 +698,102 @@ impl Session {
         dirty
     }
 
+    #[cfg(test)]
     pub fn editor_page(&self) -> Option<gazer_core::page::PageDocument> {
-        let editor = self.editor.as_ref()?;
-        if editor.color {
-            Some(crate::commands::color_page(&editor.key, &editor.buffer))
-        } else {
-            Some(crate::commands::numpad_page(&editor.key, &editor.buffer))
+        self.editor_pages().into_iter().last()
+    }
+
+    pub fn editor_pages(&self) -> Vec<gazer_core::page::PageDocument> {
+        self.editors
+            .iter()
+            .map(|editor| self.page_for(editor))
+            .collect()
+    }
+
+    pub fn editor_open(&self) -> bool {
+        !self.editors.is_empty()
+    }
+
+    pub fn take_pending_page(&mut self) -> Option<String> {
+        self.pending_page.take()
+    }
+
+    pub fn take_splash(&mut self) -> bool {
+        let pending = self.pending_splash;
+        self.pending_splash = false;
+        pending
+    }
+
+    pub fn clipboard(&self) -> &str {
+        &self.clipboard
+    }
+
+    pub fn set_clipboard(&mut self, text: &str) {
+        self.clipboard = text.to_string();
+    }
+
+    pub fn settings_stamp(&self) -> SettingsStamp {
+        SettingsStamp {
+            doc: self.doc.clone(),
+            defaults_query: self.defaults_query.clone(),
+            defaults_picked: picked_from_doc(&self.doc),
+            head_edit_id: json_text(&self.doc, "headPoseEditId"),
+            head_column: {
+                let column = json_text(&self.doc, "headPoseColumn");
+                if column.is_empty() {
+                    "axes".to_string()
+                } else {
+                    column
+                }
+            },
+            head_cmd_page: self
+                .doc
+                .get("headPoseCmdPage")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize,
+            api_key: self.api_key.clone(),
+            vigem_caption: self.vigem_caption.clone(),
+            devices: self.devices.clone(),
+        }
+    }
+
+    fn page_for(&self, editor: &LiveEditor) -> gazer_core::page::PageDocument {
+        match editor {
+            LiveEditor::Numpad {
+                key,
+                buffer,
+                sequence,
+            } => numpad_page(
+                key,
+                &numpad_title(key),
+                if *sequence {
+                    "Comma-separated steps"
+                } else {
+                    "Type a value"
+                },
+                buffer,
+                *sequence,
+            ),
+            LiveEditor::Color { key, buffer } => crate::commands::color_page(key, buffer),
+            LiveEditor::Hex { buffer } => hex_page(buffer),
+            LiveEditor::Array { key, steps } => array_page(&numpad_title(key), steps),
+            LiveEditor::SpeechKey { buffer } => speech_key_page(buffer),
+            LiveEditor::Harper { kind, draft, shift } => harper_keys_page(
+                if kind == "replace" {
+                    "Abbreviation"
+                } else if kind == "search" {
+                    "Search settings"
+                } else {
+                    "Dictionary word"
+                },
+                draft,
+                *shift,
+            ),
+            LiveEditor::LookTo { dest } => {
+                let (hub, deadzone, max, speed) = lookto_values(&self.doc, dest);
+                lookto_map_page(dest, hub, deadzone, max, speed)
+            }
+            LiveEditor::LookToPie => lookto_pie_page(5),
         }
     }
 
@@ -685,37 +840,28 @@ impl Session {
             return Ok(command.to_string());
         };
         match outcome.side {
-            BoardSideEffect::OpenNumpad(key) => {
+            BoardSideEffect::OpenNumpad(key) => self.open_numpad(&key),
+            BoardSideEffect::OpenColor(key) => self.open_color(&key),
+            BoardSideEffect::OpenArray(key) => self.open_array(&key),
+            BoardSideEffect::OpenHex => self.open_hex(),
+            BoardSideEffect::OpenSpeechKey => self.open_speech_key(),
+            BoardSideEffect::OpenHarper(kind) => self.open_harper(&kind),
+            BoardSideEffect::OpenLookTo(dest) => self.open_lookto(&dest),
+            BoardSideEffect::OpenLookToPie => self.open_lookto_pie(),
+            BoardSideEffect::OpenHeadEditor(_) => {
                 self.editor_dirty = true;
-                let buffer = match self.doc.get(&key) {
-                    Some(Value::Number(number)) => number.to_string(),
-                    Some(Value::Array(items)) => items
-                        .iter()
-                        .filter_map(|item| item.as_i64().map(|n| n.to_string()))
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    Some(Value::String(text)) => text.clone(),
-                    _ => String::new(),
-                };
-                self.editor = Some(Editor {
-                    key,
-                    buffer,
-                    color: false,
-                });
-            }
-            BoardSideEffect::OpenColor(key) => {
-                self.editor_dirty = true;
-                let buffer = swatch_color(&self.doc, &key, "");
-                self.editor = Some(Editor {
-                    key,
-                    buffer,
-                    color: true,
-                });
             }
             BoardSideEffect::OpenEditor => self.pending_editor = true,
             BoardSideEffect::RecenterHead => self.pending_recenter = true,
             BoardSideEffect::ResetAll => {}
             BoardSideEffect::Scroll(delta) => self.pending_scroll = Some(delta),
+            BoardSideEffect::Host(command) => {
+                let note = self.host_command(&command)?;
+                if outcome.changed {
+                    self.refresh_from_doc()?;
+                }
+                return Ok(note);
+            }
             BoardSideEffect::None => {}
         }
         if outcome.changed {
@@ -728,80 +874,108 @@ impl Session {
         if command.starts_with("settings.numpad.") {
             return self.numpad_command(command).map(Some);
         }
-        if command.starts_with("settings.color.") || command.starts_with("settings.hex.") {
+        if command.starts_with("settings.hex.") {
+            return self.hex_command(command).map(Some);
+        }
+        if command.starts_with("settings.array.") {
+            return self.array_command(command).map(Some);
+        }
+        if command.starts_with("settings.speech.key.") || command == "settings.speech.linkKey" {
+            return self.speech_key_command(command).map(Some);
+        }
+        if command.starts_with("settings.harper.key.") {
+            return self.harper_command(command).map(Some);
+        }
+        if command.starts_with("lookTo.map.") {
+            return self.lookto_command(command).map(Some);
+        }
+        if command.starts_with("settings.color.") {
             return self.color_command(command).map(Some);
         }
         Ok(None)
     }
 
     fn numpad_command(&mut self, command: &str) -> Result<String, String> {
-        let Some(editor) = self.editor.as_mut() else {
+        let Some(LiveEditor::Numpad {
+            key,
+            buffer,
+            sequence,
+        }) = self.editors.last().cloned()
+        else {
             return Ok(command.to_string());
         };
-        if editor.color {
-            return Ok(command.to_string());
-        }
         if let Some(digit) = command.strip_prefix("settings.numpad.digit.") {
-            editor.buffer.push_str(digit);
-            let note = editor.buffer.clone();
-            self.editor_dirty = true;
-            return Ok(note);
+            self.set_top_buffer(&format!("{buffer}{digit}"));
+            return Ok(self.top_buffer());
         }
         match command {
             "settings.numpad.period" => {
-                if !editor.buffer.contains('.') {
-                    editor.buffer.push('.');
+                if !buffer.contains('.') {
+                    self.set_top_buffer(&format!("{buffer}."));
+                }
+            }
+            "settings.numpad.comma" => {
+                if sequence {
+                    self.set_top_buffer(&format!("{buffer}, "));
                 }
             }
             "settings.numpad.minus" => {
-                if editor.buffer.starts_with('-') {
-                    editor.buffer.remove(0);
+                if let Some(stripped) = buffer.strip_prefix('-') {
+                    self.set_top_buffer(stripped);
                 } else {
-                    editor.buffer.insert(0, '-');
+                    self.set_top_buffer(&format!("-{buffer}"));
                 }
             }
             "settings.numpad.backspace" => {
-                editor.buffer.pop();
+                let mut next = buffer;
+                next.pop();
+                self.set_top_buffer(&next);
             }
-            "settings.numpad.clear" => editor.buffer.clear(),
+            "settings.numpad.clear" => self.set_top_buffer(""),
             "settings.numpad.reset" => {
-                editor.buffer = setting_label(&self.doc, &editor.key);
+                let label = setting_label(&self.doc, &key);
+                self.set_top_buffer(&label);
+            }
+            "settings.numpad.copy" => {
+                self.clipboard = buffer;
+                return Ok("Copied".to_string());
+            }
+            "settings.numpad.paste" => {
+                let pasted = self.clipboard.clone();
+                self.set_top_buffer(&pasted);
             }
             "settings.numpad.cancel" => {
-                self.editor = None;
-                self.editor_dirty = true;
+                self.pop_editor();
                 return Ok("Cancel".to_string());
             }
             "settings.numpad.save" => {
-                let key = editor.key.clone();
-                let buffer = editor.buffer.clone();
-                let label = set_numeric(&mut self.doc, &key, &buffer)?;
-                self.editor = None;
-                self.editor_dirty = true;
+                let label = self.save_numpad(&key, &buffer)?;
+                self.pop_editor();
                 self.refresh_from_doc()?;
                 return Ok(label);
             }
             _ => {}
         }
         self.editor_dirty = true;
-        Ok(self
-            .editor
-            .as_ref()
-            .map(|editor| editor.buffer.clone())
-            .unwrap_or_default())
+        Ok(self.top_buffer())
     }
 
     pub fn color_draft(&self) -> Option<&str> {
-        self.editor
-            .as_ref()
-            .filter(|editor| editor.color)
-            .map(|editor| editor.buffer.as_str())
+        self.editors.iter().rev().find_map(|editor| match editor {
+            LiveEditor::Color { buffer, .. } => Some(buffer.as_str()),
+            _ => None,
+        })
     }
 
     pub fn set_color_draft(&mut self, hex: &str) {
-        if let Some(editor) = self.editor.as_mut().filter(|editor| editor.color) {
-            if editor.buffer != hex {
-                editor.buffer = hex.to_string();
+        if let Some(LiveEditor::Color { buffer, .. }) = self
+            .editors
+            .iter_mut()
+            .rev()
+            .find(|editor| matches!(editor, LiveEditor::Color { .. }))
+        {
+            if buffer != hex {
+                *buffer = hex.to_string();
                 self.editor_dirty = true;
             }
         }
@@ -849,16 +1023,54 @@ impl Session {
     }
 
     fn color_command(&mut self, command: &str) -> Result<String, String> {
+        if command == "settings.color.editHex" {
+            self.open_hex();
+            return Ok("Hex color".to_string());
+        }
+        if command == "settings.color.edit.a" {
+            let pct = self
+                .color_draft()
+                .and_then(crate::theme::parse_css_color)
+                .map(|color| ((f32::from(color.a) * 100.0) / 255.0).round() as i32)
+                .unwrap_or(100);
+            self.editors.push(LiveEditor::Numpad {
+                key: "colorAlpha".to_string(),
+                buffer: pct.to_string(),
+                sequence: false,
+            });
+            self.editor_dirty = true;
+            return Ok("Opacity".to_string());
+        }
+        if command == "settings.color.none" {
+            if let Some(LiveEditor::Color { key, .. }) = self.color_editor().cloned() {
+                if let Some(object) = self.doc.as_object_mut() {
+                    object.remove(&key);
+                }
+                self.editors.clear();
+                self.editor_dirty = true;
+                self.refresh_from_doc()?;
+                return Ok("None".to_string());
+            }
+            return Ok(command.to_string());
+        }
+        if command == "settings.color.pickAtGaze" {
+            return Ok("Pick at gaze".to_string());
+        }
+        if command == "settings.color.eyedropper" {
+            return Ok("Eyedropper".to_string());
+        }
         if let Some(index) = command.strip_prefix("settings.color.palette.") {
-            if let (Some(editor), Ok(index)) = (self.editor.as_mut(), index.parse::<usize>()) {
-                let alpha = crate::theme::parse_css_color(&editor.buffer)
+            if let (Some(hex), Ok(index)) = (
+                self.color_draft().map(str::to_string),
+                index.parse::<usize>(),
+            ) {
+                let alpha = crate::theme::parse_css_color(&hex)
                     .map(|color| color.a)
                     .unwrap_or(255);
                 if let Some(color) = crate::theme::picker_palette_color(index, alpha) {
-                    editor.buffer = crate::theme::hex_of(color);
-                    let note = editor.buffer.clone();
-                    self.editor_dirty = true;
-                    return Ok(note);
+                    let next = crate::theme::hex_of(color);
+                    self.set_color_draft(&next);
+                    return Ok(next);
                 }
             }
         }
@@ -869,34 +1081,27 @@ impl Session {
             return self.nudge_color_field(dir);
         }
         match command {
-            "settings.color.cancel" | "settings.hex.cancel" => {
-                self.editor = None;
+            "settings.color.cancel" => {
+                self.editors.clear();
                 self.editor_dirty = true;
                 Ok("Cancel".to_string())
             }
-            "settings.color.save" | "settings.hex.save" => {
-                let Some(editor) = self.editor.as_ref() else {
+            "settings.color.save" => {
+                let Some(LiveEditor::Color { key, buffer }) = self.color_editor().cloned() else {
                     return Ok(command.to_string());
                 };
-                let key = editor.key.clone();
-                let buffer = editor.buffer.clone();
                 let hex = set_color(&mut self.doc, &key, &buffer)?;
-                self.editor = None;
+                self.editors.clear();
                 self.editor_dirty = true;
                 self.refresh_from_doc()?;
                 Ok(hex)
             }
-            "settings.color.editHex" => Ok(self
-                .editor
-                .as_ref()
-                .map(|editor| editor.buffer.clone())
-                .unwrap_or_default()),
             _ => Ok(command.to_string()),
         }
     }
 
     fn nudge_color_channel(&mut self, rest: &str) -> Result<String, String> {
-        let Some(editor) = self.editor.as_mut().filter(|editor| editor.color) else {
+        let Some(hex) = self.color_draft().map(str::to_string) else {
             return Ok(rest.to_string());
         };
         let (channel, dir) = if let Some(channel) = rest.strip_suffix(".inc") {
@@ -906,8 +1111,8 @@ impl Session {
         } else {
             return Ok(rest.to_string());
         };
-        let mut color = crate::theme::parse_css_color(&editor.buffer)
-            .unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+        let mut color =
+            crate::theme::parse_css_color(&hex).unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
         let (h, s, v, a) = crate::theme::rgb_to_hsv(color);
         match channel {
             "h" => {
@@ -921,17 +1126,17 @@ impl Session {
             }
             _ => return Ok(rest.to_string()),
         }
-        editor.buffer = crate::theme::hex_of(color);
-        self.editor_dirty = true;
-        Ok(editor.buffer.clone())
+        let next = crate::theme::hex_of(color);
+        self.set_color_draft(&next);
+        Ok(next)
     }
 
     fn nudge_color_field(&mut self, dir: &str) -> Result<String, String> {
-        let Some(editor) = self.editor.as_mut().filter(|editor| editor.color) else {
+        let Some(hex) = self.color_draft().map(str::to_string) else {
             return Ok(dir.to_string());
         };
-        let mut color = crate::theme::parse_css_color(&editor.buffer)
-            .unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+        let mut color =
+            crate::theme::parse_css_color(&hex).unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
         let (h, s, v, a) = crate::theme::rgb_to_hsv(color);
         let pct = |value: u8| ((f32::from(value) * 100.0) / 255.0).round() as i32;
         let from_pct = |value: i32| ((value.clamp(0, 100) as f32) * 255.0 / 100.0).round() as u8;
@@ -943,9 +1148,621 @@ impl Session {
             _ => return Ok(dir.to_string()),
         };
         color = crate::theme::hsv_to_rgb(h, from_pct(pct(s) + ds), from_pct(pct(v) + dv), a);
-        editor.buffer = crate::theme::hex_of(color);
+        let next = crate::theme::hex_of(color);
+        self.set_color_draft(&next);
+        Ok(next)
+    }
+
+    fn color_editor(&self) -> Option<&LiveEditor> {
+        self.editors
+            .iter()
+            .rev()
+            .find(|editor| matches!(editor, LiveEditor::Color { .. }))
+    }
+
+    fn open_numpad(&mut self, key: &str) {
+        let sequence = matches!(
+            key,
+            "dwellMs" | "rapidDwellMs" | "dwellSequence" | "rapidDwellSequence"
+        );
+        let buffer = match self.doc.get(key) {
+            Some(Value::Number(number)) => number.to_string(),
+            Some(Value::Array(items)) => items
+                .iter()
+                .filter_map(|item| item.as_i64().map(|n| n.to_string()))
+                .collect::<Vec<_>>()
+                .join(", "),
+            Some(Value::String(text)) => text.clone(),
+            _ => setting_label(&self.doc, key),
+        };
+        self.editors.push(LiveEditor::Numpad {
+            key: key.to_string(),
+            buffer,
+            sequence,
+        });
         self.editor_dirty = true;
-        Ok(editor.buffer.clone())
+    }
+
+    fn open_color(&mut self, key: &str) {
+        let buffer = swatch_color(&self.doc, key, "");
+        self.editors.push(LiveEditor::Color {
+            key: key.to_string(),
+            buffer,
+        });
+        self.editor_dirty = true;
+    }
+
+    fn open_array(&mut self, key: &str) {
+        let json_key = match key {
+            "dwellMs" | "dwellSequence" => "dwellSequence",
+            "rapidDwellMs" | "rapidDwellSequence" => "rapidDwellSequence",
+            other => other,
+        };
+        let steps = self
+            .doc
+            .get(json_key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_i64().map(|n| n as i32))
+                    .collect::<Vec<_>>()
+            })
+            .filter(|steps| !steps.is_empty())
+            .unwrap_or_else(|| {
+                if json_key == "rapidDwellSequence" {
+                    gazer_core::default_rapid_dwell_sequence()
+                } else {
+                    gazer_core::default_dwell_sequence()
+                }
+            });
+        self.editors.push(LiveEditor::Array {
+            key: json_key.to_string(),
+            steps,
+        });
+        self.editor_dirty = true;
+    }
+
+    fn open_hex(&mut self) {
+        let buffer = self
+            .color_draft()
+            .map(|hex| hex.trim_start_matches('#').to_string())
+            .unwrap_or_default();
+        self.editors.push(LiveEditor::Hex { buffer });
+        self.editor_dirty = true;
+    }
+
+    fn open_speech_key(&mut self) {
+        self.editors.push(LiveEditor::SpeechKey {
+            buffer: self.api_key.clone(),
+        });
+        self.editor_dirty = true;
+    }
+
+    fn open_harper(&mut self, kind: &str) {
+        self.editors.push(LiveEditor::Harper {
+            kind: kind.to_string(),
+            draft: String::new(),
+            shift: false,
+        });
+        self.editor_dirty = true;
+    }
+
+    fn open_lookto(&mut self, dest: &str) {
+        self.editors.push(LiveEditor::LookTo {
+            dest: dest.to_string(),
+        });
+        self.editor_dirty = true;
+    }
+
+    fn open_lookto_pie(&mut self) {
+        self.editors.push(LiveEditor::LookToPie);
+        self.editor_dirty = true;
+    }
+
+    fn pop_editor(&mut self) {
+        self.editors.pop();
+        self.editor_dirty = true;
+    }
+
+    fn top_buffer(&self) -> String {
+        match self.editors.last() {
+            Some(LiveEditor::Numpad { buffer, .. })
+            | Some(LiveEditor::Hex { buffer })
+            | Some(LiveEditor::SpeechKey { buffer })
+            | Some(LiveEditor::Color { buffer, .. }) => buffer.clone(),
+            Some(LiveEditor::Harper { draft, .. }) => draft.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn set_top_buffer(&mut self, text: &str) {
+        match self.editors.last_mut() {
+            Some(LiveEditor::Numpad { buffer, .. })
+            | Some(LiveEditor::Hex { buffer })
+            | Some(LiveEditor::SpeechKey { buffer })
+            | Some(LiveEditor::Color { buffer, .. }) => *buffer = text.to_string(),
+            Some(LiveEditor::Harper { draft, .. }) => *draft = text.to_string(),
+            _ => {}
+        }
+        self.editor_dirty = true;
+    }
+
+    fn save_numpad(&mut self, key: &str, buffer: &str) -> Result<String, String> {
+        if key == "colorAlpha" {
+            let pct = buffer.parse::<f64>().unwrap_or(100.0).clamp(0.0, 100.0);
+            if let Some(hex) = self.color_draft().map(str::to_string) {
+                let mut color = crate::theme::parse_css_color(&hex)
+                    .unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+                color.a = ((pct as f32) * 255.0 / 100.0).round() as u8;
+                self.set_color_draft(&crate::theme::hex_of(color));
+            }
+            return Ok(format!("{pct}%"));
+        }
+        if let Some(rest) = key.strip_prefix("arrayStep.") {
+            let index = rest.parse::<usize>().map_err(|_| key.to_string())?;
+            let value = buffer
+                .parse::<i32>()
+                .map_err(|_| "Not a number".to_string())?;
+            if let Some(LiveEditor::Array { steps, .. }) = self
+                .editors
+                .iter_mut()
+                .rev()
+                .find(|editor| matches!(editor, LiveEditor::Array { .. }))
+            {
+                if let Some(step) = steps.get_mut(index) {
+                    *step = value.clamp(0, 10_000);
+                }
+            }
+            self.editor_dirty = true;
+            return Ok(format!("{value} ms"));
+        }
+        if let Some(rest) = key.strip_prefix("headPoint.") {
+            return self.save_head_point(rest, buffer);
+        }
+        set_numeric(&mut self.doc, key, buffer)
+    }
+
+    fn save_head_point(&mut self, rest: &str, buffer: &str) -> Result<String, String> {
+        let mut parts = rest.split('.');
+        let index = parts
+            .next()
+            .and_then(|n| n.parse::<usize>().ok())
+            .ok_or_else(|| rest.to_string())?;
+        let axis = parts.next().unwrap_or("in");
+        let value = buffer
+            .parse::<f64>()
+            .map_err(|_| "Not a number".to_string())?;
+        let id = json_text(&self.doc, "headPoseEditId");
+        let Some(maps) = self
+            .doc
+            .get_mut("headPoseMaps")
+            .and_then(Value::as_array_mut)
+        else {
+            return Err("No maps".to_string());
+        };
+        let Some(map) = maps
+            .iter_mut()
+            .find(|map| map.get("id").and_then(Value::as_str) == Some(id.as_str()))
+        else {
+            return Err("No map".to_string());
+        };
+        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
+            if let Some(pair) = points.get_mut(index).and_then(Value::as_array_mut) {
+                let slot = if axis == "out" { 1 } else { 0 };
+                if slot < pair.len() {
+                    pair[slot] = json!(value);
+                }
+            }
+        }
+        Ok(buffer.to_string())
+    }
+
+    fn hex_command(&mut self, command: &str) -> Result<String, String> {
+        let Some(LiveEditor::Hex { buffer }) = self.editors.last().cloned() else {
+            return Ok(command.to_string());
+        };
+        if let Some(digit) = command.strip_prefix("settings.hex.digit.") {
+            if buffer.len() < 8 {
+                self.set_top_buffer(&format!("{buffer}{digit}"));
+            }
+            return Ok(self.top_buffer());
+        }
+        match command {
+            "settings.hex.backspace" => {
+                let mut next = buffer;
+                next.pop();
+                self.set_top_buffer(&next);
+            }
+            "settings.hex.clear" => self.set_top_buffer(""),
+            "settings.hex.copy" => {
+                self.clipboard = format!("#{buffer}");
+                return Ok("Copied".to_string());
+            }
+            "settings.hex.paste" => {
+                let pasted = self.clipboard.trim_start_matches('#').to_string();
+                self.set_top_buffer(&pasted);
+            }
+            "settings.hex.cancel" => {
+                self.pop_editor();
+                return Ok("Cancel".to_string());
+            }
+            "settings.hex.save" => {
+                let hex = parse_hex_draft(&buffer).ok_or_else(|| "Bad hex".to_string())?;
+                if self.color_editor().is_some() {
+                    self.set_color_draft(&hex);
+                    self.pop_editor();
+                    return Ok(hex);
+                }
+                self.pop_editor();
+                return Ok(hex);
+            }
+            _ => {}
+        }
+        self.editor_dirty = true;
+        Ok(self.top_buffer())
+    }
+
+    fn array_command(&mut self, command: &str) -> Result<String, String> {
+        if command == "settings.array.cancel" {
+            self.pop_editor();
+            return Ok("Cancel".to_string());
+        }
+        if command == "settings.array.save" {
+            let Some(LiveEditor::Array { key, steps }) = self.editors.last().cloned() else {
+                return Ok(command.to_string());
+            };
+            let raw = steps
+                .iter()
+                .map(|step| step.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let label = set_numeric(&mut self.doc, &key, &raw)?;
+            self.pop_editor();
+            self.refresh_from_doc()?;
+            return Ok(label);
+        }
+        if command == "settings.array.reset" {
+            let Some(LiveEditor::Array { key, .. }) = self.editors.last() else {
+                return Ok(command.to_string());
+            };
+            let steps = if key == "rapidDwellSequence" {
+                gazer_core::default_rapid_dwell_sequence()
+            } else {
+                gazer_core::default_dwell_sequence()
+            };
+            if let Some(LiveEditor::Array { steps: draft, .. }) = self.editors.last_mut() {
+                *draft = steps;
+            }
+            self.editor_dirty = true;
+            return Ok("Reset".to_string());
+        }
+        if let Some(index) = command.strip_prefix("settings.array.edit.") {
+            let index = index.parse::<usize>().map_err(|_| command.to_string())?;
+            let value = match self.editors.last() {
+                Some(LiveEditor::Array { steps, .. }) => {
+                    steps.get(index).copied().unwrap_or(0).to_string()
+                }
+                _ => return Ok(command.to_string()),
+            };
+            self.editors.push(LiveEditor::Numpad {
+                key: format!("arrayStep.{index}"),
+                buffer: value,
+                sequence: false,
+            });
+            self.editor_dirty = true;
+            return Ok("Edit step".to_string());
+        }
+        let Some(LiveEditor::Array { steps, .. }) = self.editors.last_mut() else {
+            return Ok(command.to_string());
+        };
+        let note = apply_array_command(steps, command)?;
+        self.editor_dirty = true;
+        Ok(note)
+    }
+
+    fn speech_key_command(&mut self, command: &str) -> Result<String, String> {
+        match command {
+            "settings.speech.key.paste" => {
+                let pasted = self.clipboard.clone();
+                self.set_top_buffer(pasted.trim());
+                Ok("Pasted".to_string())
+            }
+            "settings.speech.key.clear" => {
+                self.set_top_buffer("");
+                Ok("Cleared".to_string())
+            }
+            "settings.speech.linkKey" => {
+                Ok("https://elevenlabs.io/app/settings/api-keys".to_string())
+            }
+            "settings.speech.key.cancel" => {
+                self.pop_editor();
+                Ok("Cancel".to_string())
+            }
+            "settings.speech.key.save" => {
+                let buffer = self.top_buffer();
+                crate::tts::save_api_key(&buffer)?;
+                self.api_key = buffer.trim().to_string();
+                self.pop_editor();
+                Ok("Saved key".to_string())
+            }
+            _ => Ok(command.to_string()),
+        }
+    }
+
+    fn harper_command(&mut self, command: &str) -> Result<String, String> {
+        let Some(LiveEditor::Harper { kind, draft, shift }) = self.editors.last().cloned() else {
+            return Ok(command.to_string());
+        };
+        if let Some(letter) = command.strip_prefix("settings.harper.key.") {
+            match letter {
+                "shift" => {
+                    if let Some(LiveEditor::Harper { shift, .. }) = self.editors.last_mut() {
+                        *shift = !*shift;
+                    }
+                    self.editor_dirty = true;
+                    return Ok("Shift".to_string());
+                }
+                "backspace" => {
+                    let mut next = draft;
+                    next.pop();
+                    self.set_top_buffer(&next);
+                    return Ok(next);
+                }
+                "space" => {
+                    self.set_top_buffer(&format!("{draft} "));
+                    return Ok(self.top_buffer());
+                }
+                "apostrophe" => {
+                    self.set_top_buffer(&format!("{draft}'"));
+                    return Ok(self.top_buffer());
+                }
+                "hyphen" => {
+                    self.set_top_buffer(&format!("{draft}-"));
+                    return Ok(self.top_buffer());
+                }
+                "cancel" => {
+                    self.pop_editor();
+                    return Ok("Cancel".to_string());
+                }
+                "save" => {
+                    return self.save_harper(&kind, &draft);
+                }
+                other if other.len() == 1 => {
+                    let ch = other.chars().next().unwrap();
+                    let shown = if shift { ch.to_ascii_uppercase() } else { ch };
+                    self.set_top_buffer(&format!("{draft}{shown}"));
+                    return Ok(self.top_buffer());
+                }
+                _ => {}
+            }
+        }
+        Ok(command.to_string())
+    }
+
+    fn save_harper(&mut self, kind: &str, draft: &str) -> Result<String, String> {
+        let text = draft.trim();
+        if kind == "search" {
+            self.defaults_query = text.to_string();
+            self.pop_editor();
+            return Ok(self.defaults_query.clone());
+        }
+        if text.is_empty() {
+            return Err("Type a word".to_string());
+        }
+        if kind == "replace" {
+            let (from, to) = text
+                .split_once('=')
+                .or_else(|| text.split_once(' '))
+                .unwrap_or((text, text));
+            let mut list = self
+                .doc
+                .get("harperReplacements")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            list.push(json!({"from": from.trim(), "to": to.trim()}));
+            self.doc["harperReplacements"] = json!(list);
+        } else {
+            let mut list = self
+                .doc
+                .get("harperDictionary")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            list.push(json!(text));
+            self.doc["harperDictionary"] = json!(list);
+        }
+        self.pop_editor();
+        self.refresh_from_doc()?;
+        Ok(text.to_string())
+    }
+
+    fn lookto_command(&mut self, command: &str) -> Result<String, String> {
+        if command == "lookTo.map.done" || command == "lookTo.map.pie.done" {
+            self.pop_editor();
+            return Ok("Done".to_string());
+        }
+        if command == "lookTo.map.pie.edit" {
+            self.open_lookto_pie();
+            return Ok("Dial buttons".to_string());
+        }
+        if let Some(field) = command.strip_prefix("lookTo.map.nudge.") {
+            let dest = match self.editors.iter().rev().find_map(|editor| match editor {
+                LiveEditor::LookTo { dest } => Some(dest.clone()),
+                _ => None,
+            }) {
+                Some(dest) => dest,
+                None => return Ok(command.to_string()),
+            };
+            nudge_lookto(&mut self.doc, &dest, field);
+            self.editor_dirty = true;
+            self.refresh_from_doc()?;
+            return Ok(command.to_string());
+        }
+        if command == "lookTo.map.edit.deadzone" {
+            self.open_numpad("lookToDeadzone");
+            return Ok("Deadzone".to_string());
+        }
+        Ok(command.to_string())
+    }
+
+    fn host_command(&mut self, command: &str) -> Result<String, String> {
+        match command {
+            "settings.defaults.search" => {
+                self.open_harper("search");
+                Ok("Search".to_string())
+            }
+            "settings.defaults.selectAll" => {
+                let filter = json_text(&self.doc, "defaultsFilter");
+                let filter = if filter.is_empty() { "All" } else { &filter };
+                let picked: Vec<String> = SETTINGS_CATALOG
+                    .iter()
+                    .filter(|entry| catalog_entry_visible(entry, filter, &self.defaults_query))
+                    .map(|entry| entry.id.to_string())
+                    .collect();
+                self.doc["defaultsPicked"] = json!(picked);
+                self.refresh_from_doc()?;
+                Ok("Selected all".to_string())
+            }
+            "settings.defaults.deselectAll" => {
+                self.doc["defaultsPicked"] = json!([]);
+                self.refresh_from_doc()?;
+                Ok("Cleared selection".to_string())
+            }
+            "settings.speech.output.refresh" => {
+                self.devices = crate::audio_out::playback_devices();
+                Ok("Outputs refreshed".to_string())
+            }
+            "settings.import" => self.import_settings(),
+            "settings.export" => self.export_settings(),
+            "settings.vigem.refresh" => {
+                self.vigem_caption = crate::vigem::describe_install();
+                Ok(self.vigem_caption.clone())
+            }
+            "settings.vigem.install" => {
+                let _ = open_url("https://github.com/nefarius/ViGEmBus/releases/latest");
+                Ok("ViGEmBus setup".to_string())
+            }
+            "settings.update.check" => check_for_update(),
+            "settings.session.showSplash.play" => {
+                self.pending_splash = true;
+                Ok("Splash".to_string())
+            }
+            "openLogFolder" => open_log_folder(),
+            "main_settings_head_pose" => {
+                self.pending_page = Some("main_settings_head_pose".to_string());
+                Ok("Head pose".to_string())
+            }
+            other
+                if other.starts_with("settings.numpad.")
+                    || other.starts_with("settings.array.")
+                    || other.starts_with("settings.hex.")
+                    || other.starts_with("settings.harper.key.")
+                    || other.starts_with("lookTo.map.")
+                    || other.starts_with("settings.speech.")
+                    || other.starts_with("settings.color.") =>
+            {
+                self.editor_command(other)?.ok_or_else(|| other.to_string())
+            }
+            other => Ok(other.to_string()),
+        }
+    }
+
+    fn import_settings(&mut self) -> Result<String, String> {
+        let path = crate::paths::user_root().join("settings-import.json");
+        let raw = std::fs::read_to_string(&path).map_err(|err| err.to_string())?;
+        if raw.trim().is_empty() {
+            return Err("Import file is empty".to_string());
+        }
+        let incoming: Value = serde_json::from_str(&raw).map_err(|err| err.to_string())?;
+        if incoming
+            .get("schemaVersion")
+            .and_then(Value::as_i64)
+            .is_some_and(|version| version > 2)
+        {
+            return Err("Newer settings schema".to_string());
+        }
+        self.doc = incoming;
+        self.refresh_from_doc()?;
+        Ok("Imported settings".to_string())
+    }
+
+    fn export_settings(&mut self) -> Result<String, String> {
+        let path = crate::paths::user_root().join("settings-export.json");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        let raw = serde_json::to_string_pretty(&self.doc).unwrap_or_else(|_| "{}".to_string());
+        std::fs::write(&path, raw).map_err(|err| err.to_string())?;
+        Ok("Exported settings".to_string())
+    }
+
+    pub fn type_editor_text(&mut self, text: &str) {
+        if self.editors.is_empty() {
+            return;
+        }
+        for ch in text.chars() {
+            match self.editors.last() {
+                Some(LiveEditor::Numpad {
+                    sequence, buffer, ..
+                }) => {
+                    if ch.is_ascii_digit()
+                        || ch == '.'
+                        || ch == '-'
+                        || (*sequence && (ch == ',' || ch == ' '))
+                    {
+                        let next = format!("{buffer}{ch}");
+                        self.set_top_buffer(&next);
+                    }
+                }
+                Some(LiveEditor::Hex { buffer }) => {
+                    if ch.is_ascii_hexdigit() && buffer.len() < 8 {
+                        let next = format!("{buffer}{}", ch.to_ascii_uppercase());
+                        self.set_top_buffer(&next);
+                    }
+                }
+                Some(LiveEditor::Harper { draft, .. })
+                | Some(LiveEditor::SpeechKey { buffer: draft })
+                    if !ch.is_control() =>
+                {
+                    let next = format!("{draft}{ch}");
+                    self.set_top_buffer(&next);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub fn editor_backspace(&mut self) {
+        let next = {
+            let mut text = self.top_buffer();
+            text.pop();
+            text
+        };
+        if !self.editors.is_empty() {
+            self.set_top_buffer(&next);
+        }
+    }
+
+    pub fn editor_enter(&mut self) -> Result<String, String> {
+        match self.editors.last() {
+            Some(LiveEditor::Numpad { .. }) => self.numpad_command("settings.numpad.save"),
+            Some(LiveEditor::Hex { .. }) => self.hex_command("settings.hex.save"),
+            Some(LiveEditor::Array { .. }) => self.array_command("settings.array.save"),
+            Some(LiveEditor::SpeechKey { .. }) => {
+                self.speech_key_command("settings.speech.key.save")
+            }
+            Some(LiveEditor::Harper { .. }) => self.harper_command("settings.harper.key.save"),
+            Some(LiveEditor::Color { .. }) => self.color_command("settings.color.save"),
+            _ => Ok(String::new()),
+        }
+    }
+
+    pub fn editor_escape(&mut self) {
+        if !self.editors.is_empty() {
+            self.pop_editor();
+        }
     }
 
     fn refresh_from_doc(&mut self) -> Result<(), String> {
@@ -958,7 +1775,175 @@ impl Session {
     fn write_raw(&self) -> Result<(), String> {
         Ok(())
     }
+}
 
+/// Owned stamp fields for `PageStack`.
+#[derive(Clone, Debug, Default)]
+pub struct SettingsStamp {
+    pub doc: Value,
+    pub defaults_query: String,
+    pub defaults_picked: Vec<String>,
+    pub head_edit_id: String,
+    pub head_column: String,
+    pub head_cmd_page: usize,
+    pub api_key: String,
+    pub vigem_caption: String,
+    pub devices: Vec<PlaybackDevice>,
+}
+
+impl SettingsStamp {
+    pub fn live(&self) -> SettingsLive<'_> {
+        SettingsLive {
+            doc: &self.doc,
+            defaults_query: &self.defaults_query,
+            defaults_picked: &self.defaults_picked,
+            head_edit_id: &self.head_edit_id,
+            head_column: &self.head_column,
+            head_cmd_page: self.head_cmd_page,
+            api_key: &self.api_key,
+            vigem_caption: &self.vigem_caption,
+            devices: &self.devices,
+        }
+    }
+}
+
+fn picked_from_doc(doc: &Value) -> Vec<String> {
+    doc.get("defaultsPicked")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn json_text(doc: &Value, key: &str) -> String {
+    doc.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn numpad_title(key: &str) -> String {
+    match key {
+        "dwellMs" | "dwellSequence" => "Standard dwell".to_string(),
+        "rapidDwellMs" | "rapidDwellSequence" => "Rapid dwell".to_string(),
+        "colorAlpha" => "Opacity".to_string(),
+        other => format!("Edit {other}"),
+    }
+}
+
+fn lookto_map_key(dest: &str) -> &'static str {
+    match dest {
+        "mouse" => "mouse",
+        "leftStick" => "leftStick",
+        "rightStick" => "rightStick",
+        _ => "scroll",
+    }
+}
+
+fn lookto_values(doc: &Value, dest: &str) -> (i32, i32, i32, f64) {
+    let map = doc
+        .get("lookToMaps")
+        .and_then(|maps| maps.get(lookto_map_key(dest)));
+    let hub = map
+        .and_then(|map| map.get("hubRadius"))
+        .and_then(Value::as_i64)
+        .unwrap_or(40) as i32;
+    let deadzone = map
+        .and_then(|map| map.get("deadzone"))
+        .and_then(Value::as_i64)
+        .unwrap_or(80) as i32;
+    let max = map
+        .and_then(|map| map.get("maxRadius"))
+        .and_then(Value::as_i64)
+        .unwrap_or(380) as i32;
+    let speed = map
+        .and_then(|map| map.get("speed"))
+        .and_then(Value::as_f64)
+        .unwrap_or(1.0);
+    (hub, deadzone, max, speed)
+}
+
+fn nudge_lookto(doc: &mut Value, dest: &str, field: &str) {
+    let (name, dir) = if let Some(name) = field.strip_suffix(".inc") {
+        (name, 1)
+    } else if let Some(name) = field.strip_suffix(".dec") {
+        (name, -1)
+    } else {
+        return;
+    };
+    let key = lookto_map_key(dest);
+    if !doc.get("lookToMaps").is_some_and(Value::is_object) {
+        doc["lookToMaps"] = json!({});
+    }
+    if !doc["lookToMaps"].get(key).is_some_and(Value::is_object) {
+        doc["lookToMaps"][key] = json!({});
+    }
+    let map = &mut doc["lookToMaps"][key];
+    match name {
+        "hub" => {
+            let current = map.get("hubRadius").and_then(Value::as_i64).unwrap_or(40);
+            map["hubRadius"] = json!((current + dir * 4).clamp(16, 120));
+        }
+        "speed" => {
+            let current = map.get("speed").and_then(Value::as_f64).unwrap_or(1.0);
+            map["speed"] = json!((current + (dir as f64) * 0.1).clamp(0.2, 4.0));
+        }
+        _ => {}
+    }
+}
+
+fn open_url(url: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn()
+            .map_err(|err| err.to_string())?;
+        return Ok(());
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+        Ok(())
+    }
+}
+
+fn open_log_folder() -> Result<String, String> {
+    let dir = crate::paths::user_root().join("logs");
+    std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+    }
+    Ok(dir.display().to_string())
+}
+
+fn check_for_update() -> Result<String, String> {
+    let body = ureq::get("https://api.github.com/repos/AdamRoden/Gazer/releases?per_page=1")
+        .set("User-Agent", "Gazer")
+        .call()
+        .map_err(|err| err.to_string())?
+        .into_string()
+        .map_err(|err| err.to_string())?;
+    let json: Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+    let tag = json
+        .as_array()
+        .and_then(|items| items.first())
+        .and_then(|item| item.get("tag_name"))
+        .and_then(Value::as_str)
+        .unwrap_or("unknown");
+    Ok(format!("Latest release {tag}"))
+}
+
+impl Session {
     #[cfg(not(test))]
     fn write_raw(&self) -> Result<(), String> {
         let Some(path) = settings::settings_file() else {
@@ -1211,10 +2196,12 @@ mod tests {
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
             expanded: false,
-            editor: None,
+            editors: Vec::new(),
             pending_recenter: false,
             pending_editor: false,
             pending_scroll: None,
+            pending_page: None,
+            pending_splash: false,
             compose_topic: "starter-everyday".to_string(),
             board_actions: false,
             history_open: false,
@@ -1223,6 +2210,11 @@ mod tests {
             undo: Vec::new(),
             redo: Vec::new(),
             editor_dirty: false,
+            defaults_query: String::new(),
+            clipboard: String::new(),
+            api_key: String::new(),
+            devices: crate::audio_out::playback_devices(),
+            vigem_caption: crate::vigem::describe_install(),
         };
         let desktop = gazer_core::DesktopSettings {
             scan_grace_ms: 180,
@@ -1268,10 +2260,12 @@ mod tests {
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
             expanded: false,
-            editor: None,
+            editors: Vec::new(),
             pending_recenter: false,
             pending_editor: false,
             pending_scroll: None,
+            pending_page: None,
+            pending_splash: false,
             compose_topic: "starter-everyday".to_string(),
             board_actions: false,
             history_open: false,
@@ -1280,6 +2274,11 @@ mod tests {
             undo: Vec::new(),
             redo: Vec::new(),
             editor_dirty: false,
+            defaults_query: String::new(),
+            clipboard: String::new(),
+            api_key: String::new(),
+            devices: crate::audio_out::playback_devices(),
+            vigem_caption: crate::vigem::describe_install(),
         };
         assert!(!session.prop("expanded"));
         assert!(!session.prop("dwellSuspend"));
@@ -1330,5 +2329,80 @@ mod tests {
             .and_then(|value| value.as_str())
             .unwrap();
         assert!(saved.starts_with('#'));
+    }
+
+    #[test]
+    fn dwell_array_editor_adds_and_saves_steps() {
+        let mut session = Session::blank();
+        session.setting("settings.edit.dwellMs").unwrap();
+        let page = session.editor_page().unwrap();
+        assert_eq!(page.id, LIVE_ARRAY);
+        session.setting("settings.array.add").unwrap();
+        session.setting("settings.array.nudge.0.inc").unwrap();
+        session.setting("settings.array.save").unwrap();
+        let steps = session
+            .settings_doc()
+            .get("dwellSequence")
+            .and_then(Value::as_array)
+            .unwrap();
+        assert!(steps.len() >= 2);
+        assert_eq!(steps[0].as_i64(), Some(850));
+    }
+
+    #[test]
+    fn hex_keyboard_edits_the_color_draft() {
+        let mut session = Session::blank();
+        session
+            .setting("settings.edit.color.customPrimaryColor")
+            .unwrap();
+        session.setting("settings.color.editHex").unwrap();
+        assert_eq!(session.editor_page().unwrap().id, LIVE_HEX);
+        session.setting("settings.hex.clear").unwrap();
+        for digit in ["1", "E", "9", "7", "F", "3"] {
+            session
+                .setting(&format!("settings.hex.digit.{digit}"))
+                .unwrap();
+        }
+        session.setting("settings.hex.save").unwrap();
+        assert_eq!(session.color_draft(), Some("#1E97F3"));
+        session.setting("settings.color.save").unwrap();
+        assert_eq!(
+            session
+                .settings_doc()
+                .get("customPrimaryColor")
+                .and_then(Value::as_str),
+            Some("#1E97F3")
+        );
+    }
+
+    #[test]
+    fn defaults_reset_selected_keeps_unpicked_keys() {
+        let mut session = Session::blank();
+        session.doc = json!({
+            "scanGraceMs": 400,
+            "dwellGraceMs": 50,
+            "defaultsPicked": ["scanGraceMs"]
+        });
+        session.setting("settings.defaults.resetSelected").unwrap();
+        assert!(session.settings_doc().get("scanGraceMs").is_none());
+        assert_eq!(session.settings_doc()["dwellGraceMs"], json!(50));
+    }
+
+    #[test]
+    fn editor_boards_are_centered_and_themed() {
+        let mut session = Session::blank();
+        session.setting("settings.edit.scanGraceMs").unwrap();
+        let numpad = session.editor_page().unwrap();
+        assert_eq!(numpad.id, LIVE_NUMPAD);
+        assert_eq!(numpad.grids[0].size.x.value, 560.0);
+        assert_eq!(numpad.grids[0].style.background, "bgMain");
+        session.setting("settings.numpad.cancel").unwrap();
+        session
+            .setting("settings.edit.color.customPrimaryColor")
+            .unwrap();
+        let color = session.editor_page().unwrap();
+        assert_eq!(color.id, LIVE_COLOR);
+        assert_eq!(color.grids[0].anchor, gazer_core::page::PageAnchor::Center);
+        assert_eq!(color.grids[0].style.background, "bgMain");
     }
 }

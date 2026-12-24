@@ -54,6 +54,40 @@ fn pad() -> Result<std::sync::MutexGuard<'static, Option<Pad>>, String> {
         .unwrap_or_else(|err| err.into_inner()))
 }
 
+/// Caption for Setup `vigem_status`, matching Qt `VigemDiscovery::describeInstall`.
+#[must_use]
+pub fn describe_install() -> String {
+    #[cfg(windows)]
+    {
+        let bus = bus_looks_installed();
+        let dll = client_dll_present();
+        if bus && dll {
+            return "Ready — virtual Xbox pad available".to_string();
+        }
+        if bus {
+            return "Driver installed. ViGEmClient.dll is not next to Gazer.exe yet.".to_string();
+        }
+        if dll {
+            return "Client found. Install the ViGEmBus driver.".to_string();
+        }
+        return "Not installed. Dwell Install to download the official driver setup.".to_string();
+    }
+    #[cfg(not(windows))]
+    {
+        "ViGEmBus is available on Windows.".to_string()
+    }
+}
+
+#[cfg(windows)]
+fn bus_looks_installed() -> bool {
+    std::path::Path::new(r"C:\Windows\System32\drivers\ViGEmBus.sys").is_file()
+}
+
+#[cfg(windows)]
+fn client_dll_present() -> bool {
+    candidates().into_iter().any(|path| path.is_file())
+}
+
 pub fn tap_button(name: &str) -> Result<(), String> {
     let bit = button_bit(name)?;
     with_pad(|pad| {
