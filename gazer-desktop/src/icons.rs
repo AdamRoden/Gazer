@@ -37,19 +37,25 @@ impl Icons {
         name: &str,
         rect: egui::Rect,
         tint: Rgba,
-    ) {
-        let side = rect.width().min(rect.height()).max(1.0);
+    ) -> bool {
+        let pad = rect.width().min(rect.height()) * 0.08;
+        let box_ = rect.shrink(pad);
+        if box_.width() < 1.0 || box_.height() < 1.0 {
+            return false;
+        }
+        let side = box_.width().min(box_.height()).max(1.0);
         let px = side.round().clamp(8.0, 256.0) as u32;
         let Some(texture) = self.texture(ctx, name, tint, px) else {
-            return;
+            return false;
         };
-        let fitted = egui::Rect::from_center_size(rect.center(), egui::vec2(side, side));
+        let fitted = egui::Rect::from_center_size(box_.center(), egui::vec2(side, side));
         painter.image(
             texture.id(),
             fitted,
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             egui::Color32::WHITE,
         );
+        true
     }
 
     fn texture(
@@ -169,11 +175,36 @@ fn raster(path: &Path, size: u32, tint: Rgba) -> Option<egui::ColorImage> {
     let bytes = std::fs::read(path).ok()?;
     let tree = resvg::usvg::Tree::from_data(&bytes, &resvg::usvg::Options::default()).ok()?;
     let svg = tree.size();
+    const PROBE: u32 = 192;
+    let probe_transform = resvg::tiny_skia::Transform::from_scale(
+        PROBE as f32 / svg.width(),
+        PROBE as f32 / svg.height(),
+    );
+    let mut probe = resvg::tiny_skia::Pixmap::new(PROBE, PROBE)?;
+    resvg::render(&tree, probe_transform, &mut probe.as_mut());
+    let ink = ink_bounds(probe.data(), PROBE, PROBE).unwrap_or((0, 0, PROBE - 1, PROBE - 1));
+    let slack_x = ((ink.2 - ink.0 + 1) as f32 * 0.04).ceil() as u32;
+    let slack_y = ((ink.3 - ink.1 + 1) as f32 * 0.04).ceil() as u32;
+    let x0 = ink.0.saturating_sub(slack_x);
+    let y0 = ink.1.saturating_sub(slack_y);
+    let x1 = (ink.2 + slack_x).min(PROBE - 1);
+    let y1 = (ink.3 + slack_y).min(PROBE - 1);
+    let ink_w = (x1 - x0 + 1).max(1) as f32;
+    let ink_h = (y1 - y0 + 1).max(1) as f32;
     let width = size.max(1);
     let height = size.max(1);
-    let transform = resvg::tiny_skia::Transform::from_scale(
-        width as f32 / svg.width(),
-        height as f32 / svg.height(),
+    let scale = (width as f32 / ink_w).min(height as f32 / ink_h);
+    let dest_w = ink_w * scale;
+    let dest_h = ink_h * scale;
+    let dx = (width as f32 - dest_w) * 0.5;
+    let dy = (height as f32 - dest_h) * 0.5;
+    let transform = resvg::tiny_skia::Transform::from_row(
+        svg.width() / PROBE as f32 * scale,
+        0.0,
+        0.0,
+        svg.height() / PROBE as f32 * scale,
+        dx - x0 as f32 * scale,
+        dy - y0 as f32 * scale,
     );
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)?;
     resvg::render(&tree, transform, &mut pixmap.as_mut());
@@ -182,6 +213,27 @@ fn raster(path: &Path, size: u32, tint: Rgba) -> Option<egui::ColorImage> {
         [width as usize, height as usize],
         pixmap.data(),
     ))
+}
+
+fn ink_bounds(pixels: &[u8], width: u32, height: u32) -> Option<(u32, u32, u32, u32)> {
+    let mut x0 = width;
+    let mut y0 = height;
+    let mut x1 = 0;
+    let mut y1 = 0;
+    let mut found = false;
+    for y in 0..height {
+        for x in 0..width {
+            let alpha = pixels[((y * width + x) * 4 + 3) as usize];
+            if alpha > 12 {
+                found = true;
+                x0 = x0.min(x);
+                y0 = y0.min(y);
+                x1 = x1.max(x);
+                y1 = y1.max(y);
+            }
+        }
+    }
+    found.then_some((x0, y0, x1, y1))
 }
 
 fn tint_pixels(pixels: &mut [u8], tint: Rgba) {

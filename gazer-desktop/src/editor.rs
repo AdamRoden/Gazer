@@ -139,7 +139,7 @@ impl PageEditor {
         self.live_page.take()
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
+    pub fn ui(&mut self, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
         ui.set_min_width(860.0);
         ui.heading("Page editor");
         ui.label("Live preview and XML. Canvas drag, toolbox, and property panels stay deferred.");
@@ -150,7 +150,7 @@ impl PageEditor {
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width() * 0.48, body),
                 egui::Layout::top_down(egui::Align::Min),
-                |ui| self.preview_pane(ui),
+                |ui| self.preview_pane(ui, theme),
             );
             ui.separator();
             ui.allocate_ui_with_layout(
@@ -226,7 +226,7 @@ impl PageEditor {
         }
     }
 
-    fn preview_pane(&mut self, ui: &mut egui::Ui) {
+    fn preview_pane(&mut self, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
         ui.label("Preview");
         if self.preview.stale {
             ui.colored_label(
@@ -281,6 +281,7 @@ impl PageEditor {
             page,
             &self.shown,
             BoardScreen::new(PREVIEW_WIDTH, PREVIEW_HEIGHT),
+            theme,
             &mut self.icons,
         );
     }

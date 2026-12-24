@@ -11,7 +11,9 @@ use gazer_core::assist::{
 
 use crate::assist::{self, AssistRuntime};
 use crate::icons::Icons;
-use crate::theme::{Rgba, Theme};
+use crate::session::Session;
+use crate::theme::{progress_on_fill, Rgba, Theme};
+use gazer_core::page::{progress_fill_slice, radial_ring_geom, BoardRect, ProgressStyle};
 
 fn color32(color: Rgba) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, color.a)
@@ -19,6 +21,48 @@ fn color32(color: Rgba) -> egui::Color32 {
 
 fn with_alpha(color: Rgba, alpha: u8) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, alpha)
+}
+
+/// Mouse pick marker, progress, and activation flash.
+pub struct PickPaint {
+    pub flags: i32,
+    pub style: ProgressStyle,
+    pub progress_color: Rgba,
+    pub fill_color: Rgba,
+    pub flash_color: Rgba,
+}
+
+impl PickPaint {
+    pub fn from_session(session: &Session, theme: &Theme) -> Self {
+        let canvas = theme.bg_main;
+        let progress_color = theme
+            .resolve_token(&session.color_token("progressColor", "#99FF473D"), canvas)
+            .unwrap_or(theme.progress);
+        let fill_color = theme
+            .resolve_token(
+                &session.color_token("progressFillColor", "#99FF473D"),
+                canvas,
+            )
+            .unwrap_or(progress_color);
+        let flash = theme
+            .resolve_token(&session.color_token("flashColor", "#FFFFFF"), canvas)
+            .unwrap_or(Rgba::rgb(255, 255, 255));
+        let flash_color = if session.flash_custom() {
+            flash
+        } else {
+            let alpha = ((255.0 * session.flash_foreground_opacity() as f32) / 100.0)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            flash.with_alpha(alpha)
+        };
+        Self {
+            flags: session.mouse_pick_style(),
+            style: session.mouse_progress_style(),
+            progress_color,
+            fill_color,
+            flash_color,
+        }
+    }
 }
 
 /// Draw every live assist overlay and record hit rects for the window region.
@@ -35,6 +79,7 @@ pub fn paint(
     now_ms: i64,
     aim: Option<(f64, f64)>,
     dwell_progress: f64,
+    pick: PickPaint,
 ) {
     if runtime.splash.active() {
         paint_splash(painter, viewport, &runtime.splash, theme, painted);
@@ -55,6 +100,7 @@ pub fn paint(
     if runtime.mag.phase == MagPickPhase::MagPoint {
         paint_mag_pick(ui, painter, viewport, runtime, theme, painted);
     }
+    paint_mouse_pick(painter, viewport, runtime, aim, now_ms, &pick, painted);
     if runtime.drag.active() {
         paint_left_drag(painter, viewport, &runtime.drag, theme, painted);
     }
@@ -658,18 +704,189 @@ fn paint_mag_pick(
             egui::Stroke::new(3.0, color32(theme.accent)),
             egui::StrokeKind::Outside,
         );
-        if mag.progress() > 0.0 {
-            paint_progress_arc(
-                painter,
+        painted.push(rect);
+    }
+}
+
+fn paint_mouse_pick(
+    painter: &egui::Painter,
+    viewport: egui::Rect,
+    runtime: &AssistRuntime,
+    aim: Option<(f64, f64)>,
+    now_ms: i64,
+    pick: &PickPaint,
+    painted: &mut Vec<egui::Rect>,
+) {
+    let flashing = runtime.pick_flashing(now_ms);
+    let at = if flashing {
+        runtime.pick_flash_at().or(aim)
+    } else if runtime.mag.armed() {
+        aim
+    } else {
+        None
+    };
+    let Some((x, y)) = at else {
+        return;
+    };
+    let center = viewport.min + egui::vec2(x as f32, y as f32);
+    let progress = if runtime.mag.armed() {
+        runtime.mag.progress()
+    } else {
+        0.0
+    };
+    paint_pick_style(painter, center, pick, progress, flashing);
+    painted.push(egui::Rect::from_center_size(center, egui::vec2(64.0, 64.0)));
+}
+
+fn paint_pick_style(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    pick: &PickPaint,
+    progress: f64,
+    flashing: bool,
+) {
+    if pick.flags & 4 != 0 {
+        let stroke_back =
+            egui::Stroke::new(3.0, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180));
+        let stroke_front = egui::Stroke::new(1.6, egui::Color32::WHITE);
+        painter.line_segment(
+            [
+                center - egui::vec2(28.0, 0.0),
+                center + egui::vec2(28.0, 0.0),
+            ],
+            stroke_back,
+        );
+        painter.line_segment(
+            [
+                center - egui::vec2(0.0, 28.0),
+                center + egui::vec2(0.0, 28.0),
+            ],
+            stroke_back,
+        );
+        painter.line_segment(
+            [
+                center - egui::vec2(28.0, 0.0),
+                center + egui::vec2(28.0, 0.0),
+            ],
+            stroke_front,
+        );
+        painter.line_segment(
+            [
+                center - egui::vec2(0.0, 28.0),
+                center + egui::vec2(0.0, 28.0),
+            ],
+            stroke_front,
+        );
+    }
+    if pick.flags & 2 != 0 {
+        painter.circle_filled(center, 5.5, color32(pick.progress_color));
+        painter.circle_stroke(center, 5.5, egui::Stroke::new(1.2, egui::Color32::BLACK));
+    }
+    if pick.flags & 1 != 0 {
+        let points = vec![
+            center,
+            center + egui::vec2(0.0, 22.0),
+            center + egui::vec2(6.0, 16.0),
+            center + egui::vec2(10.0, 26.0),
+            center + egui::vec2(14.0, 24.0),
+            center + egui::vec2(10.0, 14.0),
+            center + egui::vec2(18.0, 14.0),
+        ];
+        painter.add(egui::Shape::Path(egui::epaint::PathShape {
+            points,
+            closed: true,
+            fill: egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+            stroke: egui::Stroke::new(1.4, egui::Color32::BLACK).into(),
+        }));
+    }
+    let box_ = egui::Rect::from_center_size(center, egui::vec2(64.0, 64.0));
+    if progress > 0.01 && (pick.style.radial || pick.style.pie || pick.style.fill) {
+        paint_pick_progress(painter, box_, progress, pick);
+    }
+    if flashing {
+        painter.circle_filled(center, 32.0, color32(pick.flash_color));
+        painter.circle_stroke(
+            center,
+            32.0,
+            egui::Stroke::new(3.5, color32(pick.flash_color)),
+        );
+    }
+}
+
+fn paint_pick_progress(painter: &egui::Painter, rect: egui::Rect, progress: f64, pick: &PickPaint) {
+    let canvas = Rgba::rgba(0, 0, 0, 0);
+    let fill = Rgba::rgba(20, 20, 24, 180);
+    let fg = Rgba::rgb(255, 255, 255);
+    let progress_color = progress_on_fill(fill, pick.progress_color, fg, canvas);
+    let mut fill_color = progress_on_fill(fill, pick.fill_color, fg, canvas);
+    let fill_alpha = (f32::from(fill_color.a) * progress as f32 + 20.0 * progress as f32)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    fill_color = fill_color.with_alpha(fill_alpha);
+    if pick.style.fill {
+        let slice = progress_fill_slice(
+            BoardRect {
+                x: f64::from(rect.left()),
+                y: f64::from(rect.top()),
+                w: f64::from(rect.width()),
+                h: f64::from(rect.height()),
+            },
+            progress,
+            pick.style.fill_dir,
+        );
+        let fill_rect = egui::Rect::from_min_size(
+            egui::pos2(slice.x as f32, slice.y as f32),
+            egui::vec2(slice.w as f32, slice.h as f32),
+        )
+        .intersect(rect);
+        if fill_rect.width() > 0.0 && fill_rect.height() > 0.0 {
+            painter.with_clip_rect(fill_rect).circle_filled(
                 rect.center(),
-                28.0,
-                0.0,
-                360.0,
-                mag.progress() as f32,
-                color32(theme.progress),
+                32.0,
+                color32(fill_color),
             );
         }
-        painted.push(rect);
+    }
+    let ring = radial_ring_geom(BoardRect {
+        x: f64::from(rect.left()),
+        y: f64::from(rect.top()),
+        w: f64::from(rect.width()),
+        h: f64::from(rect.height()),
+    });
+    if pick.style.pie {
+        let mut points = vec![rect.center()];
+        let start = -std::f32::consts::FRAC_PI_2;
+        let sweep = -std::f32::consts::TAU * progress as f32;
+        for i in 0..=32 {
+            let t = i as f32 / 32.0;
+            let angle = start + sweep * t;
+            points.push(rect.center() + egui::vec2(angle.cos(), angle.sin()) * 32.0);
+        }
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            color32(progress_color),
+            egui::Stroke::NONE,
+        ));
+    }
+    if pick.style.radial {
+        let track_a = ((f32::from(progress_color.a) * 80.0) / 255.0).round() as u8;
+        painter.circle_stroke(
+            rect.center(),
+            ring.arc.w as f32 * 0.5,
+            egui::Stroke::new(
+                ring.stroke as f32,
+                color32(progress_color.with_alpha(track_a)),
+            ),
+        );
+        paint_progress_arc(
+            painter,
+            rect.center(),
+            ring.arc.w as f32 * 0.5,
+            0.0,
+            360.0,
+            progress as f32,
+            color32(progress_color),
+        );
     }
 }
 

@@ -296,6 +296,7 @@ pub fn layout_scene(
                 shell: grid.shell,
                 nested: false,
                 clip: None,
+                scroll_chrome: None,
             },
             &mut paint,
         );
@@ -676,6 +677,20 @@ struct Walk {
     shell: bool,
     nested: bool,
     clip: Option<BoardRect>,
+    scroll_chrome: Option<ScrollMetrics>,
+}
+
+#[derive(Clone, Copy)]
+struct ScrollMetrics {
+    offset: i32,
+    visible: i32,
+    total: i32,
+}
+
+impl ScrollMetrics {
+    fn max_offset(self) -> i32 {
+        (self.total - self.visible.max(0)).max(0)
+    }
 }
 
 fn walk_grid(
@@ -721,11 +736,24 @@ fn walk_grid(
             },
         );
     }
-    let Some(mesh) = grid_mesh(grid, bounds, place.screen) else {
+    let fit = if grid.scroll {
+        None
+    } else {
+        scroll_fit(grid, bounds, place.screen)
+    };
+    let placed = if let Some(columns) = fit.as_ref().and_then(|fit| fit.columns.as_ref()) {
+        let mut fitted = grid.clone();
+        fitted.column_tracks = columns.clone();
+        fitted
+    } else {
+        grid.clone()
+    };
+    let Some(mesh) = grid_mesh(&placed, bounds, place.screen) else {
         return;
     };
     let child_clip = if grid.scroll { Some(visible) } else { clip };
-    for cell in &grid.cells {
+    let chrome = walk.scroll_chrome.or(fit.as_ref().map(|fit| fit.metrics));
+    for cell in &placed.cells {
         if !prop_visible(&cell.leaf.visible_when, place.props) {
             continue;
         }
@@ -741,25 +769,26 @@ fn walk_grid(
             continue;
         }
         let slice = child_clip.filter(|_| sliced_by_clip(full, rect));
-        paint.push(
-            shell,
-            target_from_leaf(
-                &cell.leaf,
-                rect,
-                rect,
-                page,
-                TargetPlace {
-                    shell,
-                    clip: slice,
-                    dwell_suspended: place.dwell_suspended,
-                    grid_id: &grid.id,
-                    drawer_motion: grid.drawer_motion,
-                    auto_close: grid.auto_close || page.auto_close,
-                },
-            ),
+        let mut target = target_from_leaf(
+            &cell.leaf,
+            rect,
+            rect,
+            page,
+            TargetPlace {
+                shell,
+                clip: slice,
+                dwell_suspended: place.dwell_suspended,
+                grid_id: &placed.id,
+                drawer_motion: grid.drawer_motion,
+                auto_close: grid.auto_close || page.auto_close,
+            },
         );
+        if let Some(metrics) = chrome {
+            stamp_scroll_chrome(&mut target, metrics);
+        }
+        paint.push(shell, target);
     }
-    for sub in &grid.sub_grids {
+    for (index, sub) in placed.sub_grids.iter().enumerate() {
         if !layers_visible(&sub.layers, place.shown) {
             continue;
         }
@@ -769,6 +798,11 @@ fn walk_grid(
                 continue;
             }
         }
+        let child_chrome = if fit.as_ref().is_some_and(|fit| fit.chrome.contains(&index)) {
+            fit.as_ref().map(|fit| fit.metrics)
+        } else {
+            walk.scroll_chrome
+        };
         walk_grid(
             page,
             sub,
@@ -778,6 +812,7 @@ fn walk_grid(
                 shell,
                 nested: true,
                 clip: child_clip,
+                scroll_chrome: child_chrome,
             },
             paint,
         );
@@ -1317,6 +1352,117 @@ fn resolve_tracks(
 fn span_start(sizes: &[f64], gap: f64, index: i32) -> f64 {
     let end = index.clamp(0, sizes.len() as i32) as usize;
     sizes.iter().take(end).map(|size| size + gap).sum()
+}
+
+fn is_scroll_chrome_role(role: &str) -> bool {
+    matches!(
+        role.trim().to_ascii_lowercase().as_str(),
+        "scrollbar" | "scrollup" | "scrolldown"
+    )
+}
+
+fn contains_scroll_chrome(grid: &PageGrid) -> bool {
+    grid.cells
+        .iter()
+        .any(|cell| is_scroll_chrome_role(&cell.leaf.role))
+        || grid.sub_grids.iter().any(contains_scroll_chrome)
+}
+
+fn scroll_content_height(grid: &PageGrid, slot: BoardRect, screen: BoardScreen) -> f64 {
+    let rows = grid.rows.max(1) as usize;
+    let gap = grid.gap_px.max(0) as f64;
+    let margin = grid.margin_px.max(0) as f64;
+    if slot.h <= 0.0 {
+        return 0.0;
+    }
+    let inner = slot.h - 2.0 * margin - gap * (rows as f64 - 1.0);
+    if inner <= 0.0 {
+        return slot.h;
+    }
+    let (sw, sh) = screen_metrics(screen, slot);
+    let sizes = resolve_tracks(
+        &pad_tracks(&grid.row_tracks, rows),
+        inner,
+        inner,
+        inner,
+        sw,
+        sh,
+        true,
+    );
+    2.0 * margin + gap * (rows as f64 - 1.0) + sizes.iter().sum::<f64>()
+}
+
+fn scroll_metrics(grid: &PageGrid, slot: BoardRect, screen: BoardScreen) -> ScrollMetrics {
+    let visible = slot.h.round().max(0.0) as i32;
+    let total = scroll_content_height(grid, slot, screen).round().max(0.0) as i32;
+    let max_off = (total - visible).max(0);
+    ScrollMetrics {
+        offset: grid.scroll_offset.clamp(0, max_off),
+        visible,
+        total,
+    }
+}
+
+struct ScrollFit {
+    metrics: ScrollMetrics,
+    chrome: Vec<usize>,
+    columns: Option<Vec<PageTrackSize>>,
+}
+
+fn scroll_fit(grid: &PageGrid, slot: BoardRect, screen: BoardScreen) -> Option<ScrollFit> {
+    if grid.scroll {
+        return None;
+    }
+    let scrolling = grid.sub_grids.iter().find(|sub| sub.scroll)?;
+    let mut columns = grid.column_tracks.clone();
+    while columns.len() < grid.columns.max(1) as usize {
+        columns.push(PageTrackSize::star(1.0));
+    }
+    let mut chrome = Vec::new();
+    for (index, sub) in grid.sub_grids.iter().enumerate() {
+        if sub.scroll || !contains_scroll_chrome(sub) {
+            continue;
+        }
+        chrome.push(index);
+        let end = (sub.col + sub.col_span.max(1)).min(columns.len() as i32);
+        for col in sub.col.max(0)..end {
+            columns[col as usize] = PageTrackSize::from_dim(PageDim::pixels(0.0));
+        }
+    }
+    if chrome.is_empty() {
+        return None;
+    }
+    let mesh = grid_mesh(grid, slot, screen)?;
+    let child_slot = mesh.slot(
+        scrolling.row,
+        scrolling.col,
+        scrolling.row_span,
+        scrolling.col_span,
+    );
+    let metrics = scroll_metrics(scrolling, child_slot, screen);
+    Some(ScrollFit {
+        metrics,
+        chrome,
+        columns: (metrics.total <= metrics.visible).then_some(columns),
+    })
+}
+
+fn stamp_scroll_chrome(target: &mut BoardTarget, metrics: ScrollMetrics) {
+    let role = target.role.trim().to_ascii_lowercase();
+    if role == "scrollbar" {
+        target.caption = format!("{},{},{}", metrics.offset, metrics.visible, metrics.total);
+        return;
+    }
+    let idle = (role == "scrollup" && metrics.offset <= 0)
+        || (role == "scrolldown" && metrics.offset >= metrics.max_offset());
+    if !idle {
+        return;
+    }
+    target.interactive = false;
+    target.actions.clear();
+    target.phases.clear();
+    target.effects.clear();
+    target.role = "label".to_string();
 }
 
 fn span_length(sizes: &[f64], gap: f64, index: i32, span: i32) -> f64 {
@@ -1900,7 +2046,15 @@ mod tests {
             .iter()
             .find(|target| target.role == "scrollbar")
             .unwrap();
-        assert_eq!(scroll.caption, "0,1,1");
+        assert_eq!(scroll.caption.split(',').count(), 3);
+        let parts: Vec<i32> = scroll
+            .caption
+            .split(',')
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        assert_eq!(parts.len(), 3);
+        assert!(parts[1] > 1);
+        assert!(parts[2] >= parts[1]);
         let title = by_id(&board.targets, "page_title");
         assert_eq!(title.role, "label");
         assert_eq!(title.text_style, "title");

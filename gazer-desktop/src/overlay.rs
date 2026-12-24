@@ -140,6 +140,35 @@ fn points_from_pixels(pixels: i32, dpi: u32) -> f32 {
     pixels as f32 * 96.0 / (dpi.max(96) as f32)
 }
 
+/// Adjacent corner pairs scale together when they overflow a side.
+pub(crate) fn fit_corner_radii(width: f32, height: f32, radii: [f32; 4]) -> [f32; 4] {
+    let mut tl = radii[0].max(0.0);
+    let mut tr = radii[1].max(0.0);
+    let mut br = radii[2].max(0.0);
+    let mut bl = radii[3].max(0.0);
+    if tl + tr > width {
+        let s = width / (tl + tr).max(1.0);
+        tl *= s;
+        tr *= s;
+    }
+    if bl + br > width {
+        let s = width / (bl + br).max(1.0);
+        bl *= s;
+        br *= s;
+    }
+    if tl + bl > height {
+        let s = height / (tl + bl).max(1.0);
+        tl *= s;
+        bl *= s;
+    }
+    if tr + br > height {
+        let s = height / (tr + br).max(1.0);
+        tr *= s;
+        br *= s;
+    }
+    [tl, tr, br, bl]
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct PixelRegion {
     left: i32,
@@ -159,18 +188,28 @@ impl PixelRegion {
         if right <= left || bottom <= top {
             return None;
         }
-        let max = ((right - left).min(bottom - top) / 2).max(0);
-        let scale = |value: f32| ((value * pixels_per_point).round() as i32).clamp(0, max);
+        let width = (right - left) as f32;
+        let height = (bottom - top) as f32;
+        let fitted = fit_corner_radii(
+            width,
+            height,
+            [
+                region.corners[0] * pixels_per_point,
+                region.corners[1] * pixels_per_point,
+                region.corners[2] * pixels_per_point,
+                region.corners[3] * pixels_per_point,
+            ],
+        );
         Some(Self {
             left,
             top,
             right,
             bottom,
             corners: [
-                scale(region.corners[0]),
-                scale(region.corners[1]),
-                scale(region.corners[2]),
-                scale(region.corners[3]),
+                fitted[0].round() as i32,
+                fitted[1].round() as i32,
+                fitted[2].round() as i32,
+                fitted[3].round() as i32,
             ],
         })
     }
@@ -546,7 +585,7 @@ extern "system" {
 
 #[cfg(test)]
 mod tests {
-    use super::{points_from_pixels, CaptureMode, PaintedRegion, PixelRegion};
+    use super::{fit_corner_radii, points_from_pixels, CaptureMode, PaintedRegion, PixelRegion};
     use eframe::egui;
 
     #[test]
@@ -572,7 +611,21 @@ mod tests {
         let pixels =
             PixelRegion::from_points(PaintedRegion::rounded(rect, [900.0, 900.0, 0.0, 0.0]), 1.0)
                 .unwrap();
-        assert_eq!(pixels.corners, [50, 50, 0, 0]);
+        assert_eq!(pixels.corners, [100, 100, 0, 0]);
+    }
+
+    #[test]
+    fn asymmetric_corners_scale_per_side() {
+        let fitted = fit_corner_radii(100.0, 80.0, [80.0, 40.0, 10.0, 90.0]);
+        // Top pair scales first (120 -> 100), then the left pair (tl+bl -> 80).
+        assert!((fitted[0] - 34.04255).abs() < 0.01);
+        assert!((fitted[1] - 33.33333).abs() < 0.01);
+        assert!((fitted[2] - 10.0).abs() < 0.01);
+        assert!((fitted[3] - 45.95745).abs() < 0.01);
+        assert!(fitted[0] + fitted[1] <= 100.01);
+        assert!(fitted[0] + fitted[3] <= 80.01);
+        let chip = fit_corner_radii(200.0, 100.0, [900.0, 900.0, 0.0, 0.0]);
+        assert_eq!(chip, [100.0, 100.0, 0.0, 0.0]);
     }
 
     #[test]

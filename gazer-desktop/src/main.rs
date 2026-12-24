@@ -10,6 +10,7 @@ mod board;
 mod commands;
 mod dll;
 mod editor;
+mod fonts;
 mod gaze;
 mod guard;
 mod harper;
@@ -17,6 +18,7 @@ mod head;
 mod icons;
 mod inject;
 mod instance;
+mod key_glyphs;
 mod lexicon;
 mod overlay;
 mod overlays;
@@ -67,7 +69,10 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Gazer",
         options,
-        Box::new(move |_cc| Ok(Box::new(SpeakApp::new(startup, host)))),
+        Box::new(move |cc| {
+            fonts::install(&cc.egui_ctx);
+            Ok(Box::new(SpeakApp::new(startup, host)))
+        }),
     )
 }
 
@@ -213,7 +218,7 @@ impl eframe::App for SpeakApp {
                 });
                 match self.surface {
                     Surface::Speak => self.speak.ui(ui),
-                    Surface::Editor => self.editor.ui(ui),
+                    Surface::Editor => self.editor.ui(ui, &self.board.theme()),
                     Surface::Settings => self.speak.settings_ui(ui),
                 }
             });
