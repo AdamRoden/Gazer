@@ -30,6 +30,24 @@ struct Assist {
     click_loop: bool,
 }
 
+/// Live flags the boards bind that are not stored in settings.json.
+#[derive(Clone, Debug, Default)]
+pub struct LiveBind {
+    pub look_scroll_suspended: bool,
+    pub combo_drag: bool,
+    pub left_drag: bool,
+    pub mouse_move_to_gaze: bool,
+    pub mouse_left_click: bool,
+    pub mouse_right_click: bool,
+    pub mouse_middle_click: bool,
+    pub color_pick_at_gaze: bool,
+    pub color_eyedropper: bool,
+    pub compose_open: bool,
+    pub compose_speaking: bool,
+    pub compose_busy: bool,
+    pub loop_keys: Vec<String>,
+}
+
 struct Frame {
     shift: bool,
     shift_locked: bool,
@@ -135,6 +153,7 @@ pub const LIVE_EDITOR_IDS: &[&str] = &[
 pub struct Session {
     assist: Assist,
     frame: Frame,
+    live: LiveBind,
     doc: Value,
     raw: String,
     desktop: DesktopSettings,
@@ -198,6 +217,7 @@ impl Session {
                 right: false,
                 any_mod: false,
             },
+            live: LiveBind::default(),
             doc,
             raw,
             desktop,
@@ -259,6 +279,7 @@ impl Session {
                 right: false,
                 any_mod: false,
             },
+            live: LiveBind::default(),
             doc: Value::Object(serde_json::Map::new()),
             raw: String::new(),
             desktop: DesktopSettings::default(),
@@ -348,7 +369,14 @@ impl Session {
         };
     }
 
+    pub fn set_live(&mut self, live: LiveBind) {
+        self.live = live;
+    }
+
     pub fn prop(&self, key: &str) -> bool {
+        if let Some(rest) = key.strip_prefix('!') {
+            return !self.prop(rest.trim());
+        }
         match key {
             "hover_custom" | "settings.hover.custom.toggle" => self.bool("hoverCustom"),
             "flash_custom" | "settings.flash.custom.toggle" => self.bool("flashCustom"),
@@ -374,17 +402,29 @@ impl Session {
             "mouse.leftHold" => self.frame.left,
             "mouse.middleHold" => self.frame.middle,
             "mouse.rightHold" => self.frame.right,
-            "lookToScroll" => self.assist.look_to_scroll,
+            "mouse.anyHold" => self.frame.left || self.frame.middle || self.frame.right,
+            "lookToScroll" | "toggleLookToScroll" => self.assist.look_to_scroll,
             "lookToMouse" => self.assist.look_to_mouse,
             "lookToLeftStick" => self.assist.look_to_left,
             "lookToRightStick" => self.assist.look_to_right,
+            "lookToScroll.suspended" => self.live.look_scroll_suspended,
             "magnifier" => self.assist.magnifier,
             "mouseMoveMagPick" => self.assist.mag_pick,
+            "mouseMoveMagPickCenter" => self.mag_pick_center_on_dwell(),
+            "mouseMoveMagPickFullScreen" => self.mag_pick_full_screen(),
             "gazeReticle" => self.assist.reticle,
             "comboMouse" => self.assist.combo_mouse,
+            "comboMouse.drag" => self.live.combo_drag,
             "gazeMouseFollow" => self.assist.gaze_follow,
             "dwellSuspend" => self.assist.dwell_suspend,
             "mouseMoveToGazeClickLoop" => self.assist.click_loop,
+            "mouseMoveToGaze" => self.live.mouse_move_to_gaze,
+            "mouseLeftClickAtGaze" => self.live.mouse_left_click,
+            "mouseRightClickAtGaze" => self.live.mouse_right_click,
+            "mouseMiddleClickAtGaze" => self.live.mouse_middle_click,
+            "settings.color.pickAtGaze" => self.live.color_pick_at_gaze,
+            "settings.color.eyedropper" => self.live.color_eyedropper,
+            "mouseLeftDrag" | "leftDragFrom" | "leftDragTo" => self.live.left_drag,
             "expanded" => self.expanded,
             "headPose.enabled" => self.desktop.head.enabled,
             name if name.starts_with("soundboard.topic.") => {
@@ -393,7 +433,252 @@ impl Session {
             "compose.boardActions" => self.board_actions,
             "compose.history" => self.history_open,
             "compose.editMode" => self.compose.edit_mode,
+            "compose.open" => self.live.compose_open,
+            "compose.speaking" => self.live.compose_speaking,
+            "compose.busy" => self.live.compose_busy,
+            "compose.assignMode" => self.compose.edit_mode && self.compose.edit_id.is_empty(),
+            "compose.nameEdit" => self.compose.naming != crate::compose::NameCapture::None,
+            "compose.editIcons" => {
+                self.compose.naming != crate::compose::NameCapture::None
+                    && self.compose.draft.picking_icons
+            }
+            "compose.styleOn" => !style_key(&json_text(&self.doc, "speechStyle")).is_empty(),
+            name if name.starts_with("compose.style.") => {
+                let live = style_key(&json_text(&self.doc, "speechStyle"));
+                !live.is_empty()
+                    && style_key(&percent_decode(name.trim_start_matches("compose.style."))) == live
+            }
+            name if name.starts_with("compose.favStyle.") => {
+                let want = style_key(&percent_decode(
+                    name.trim_start_matches("compose.favStyle."),
+                ));
+                self.compose
+                    .style_favorites
+                    .iter()
+                    .any(|item| style_key(item) == want)
+            }
+            name if name.starts_with("compose.favTag.") => {
+                let want = percent_decode(name.trim_start_matches("compose.favTag."))
+                    .trim()
+                    .to_ascii_lowercase();
+                self.compose.tag_favorites.iter().any(|item| {
+                    item.trim().eq_ignore_ascii_case(&want)
+                        || item.trim().to_ascii_lowercase() == want
+                })
+            }
+            name if name.starts_with("speech.voice.") => {
+                let want = percent_decode(name.trim_start_matches("speech.voice."));
+                json_text(&self.doc, "elevenVoiceId") == want
+                    || json_text(&self.doc, "sapiVoiceToken") == want
+            }
+            name if name.starts_with("speech.fav.") => {
+                let want = percent_decode(name.trim_start_matches("speech.fav."));
+                self.desktop
+                    .eleven_favorite_voice_ids
+                    .iter()
+                    .any(|id| id == &want)
+            }
+            "sapi" | "speech.model.sapi" | "settings.speech.model.sapi" => {
+                speech_model_of(&self.doc) == "sapi"
+            }
+            "eleven_v4" | "speech.model.eleven_v4" | "settings.speech.model.eleven_v4" => {
+                speech_model_of(&self.doc) == "eleven_v4"
+            }
+            "eleven_v4_turbo"
+            | "speech.model.eleven_v4_turbo"
+            | "settings.speech.model.eleven_v4_turbo"
+            | "speech.model.eleven_flash_v2_5"
+            | "settings.speech.model.eleven_flash_v2_5"
+            | "speech.model.eleven_v3"
+            | "settings.speech.model.eleven_v3" => speech_model_of(&self.doc) == "eleven_v4_turbo",
+            "speech.hasKey" | "settings.speech.hasKey" => !self.api_key.is_empty(),
+            name if name.starts_with("settings.harper.dialect.")
+                || name.starts_with("harper.dialect.")
+                || name.starts_with("dialect.") =>
+            {
+                let want = name.rsplit('.').next().unwrap_or("");
+                json_text(&self.doc, "harperDialect").eq_ignore_ascii_case(want)
+                    || (json_text(&self.doc, "harperDialect").is_empty()
+                        && want.eq_ignore_ascii_case("American"))
+            }
+            name if name.starts_with("theme.tint.") || name.starts_with("accent.") => {
+                let want = name.rsplit('.').next().unwrap_or("none");
+                json_text(&self.doc, "themeTintFamily").eq_ignore_ascii_case(want)
+                    || (json_text(&self.doc, "themeTintFamily").is_empty()
+                        && want.eq_ignore_ascii_case("none"))
+            }
+            name if name.starts_with("headPose.chart.axis.") => {
+                self.head_chart_axis_lit(name.trim_start_matches("headPose.chart.axis."))
+            }
+            name if name.starts_with("headPose.chart.map.") => {
+                self.head_chart_map_lit(name.trim_start_matches("headPose.chart.map."))
+            }
+            name if name.starts_with("headPose.map.command.") => {
+                let want = percent_decode(name.trim_start_matches("headPose.map.command."));
+                self.head_edit_field("dest") == "command" && self.head_edit_field("command") == want
+            }
+            name if name.starts_with("headPose.map.source.") => {
+                self.head_edit_field("source") == name.trim_start_matches("headPose.map.source.")
+            }
+            name if name.starts_with("headPose.map.dest.") => {
+                self.head_edit_field("dest") == name.trim_start_matches("headPose.map.dest.")
+            }
+            "headPose.map.enabled" => self.head_edit_enabled(),
+            "command" => self.head_edit_field("dest") == "command",
+            name if name.starts_with("lookTo.map.") => self.look_to_map_lit(name),
+            name if name.starts_with("settings.defaults.draft.") => {
+                let rest = name.trim_start_matches("settings.defaults.draft.");
+                json_text(&self.doc, "defaultsDraft") == rest
+                    || json_text(&self.doc, "defaultsDraftId") == rest
+            }
+            "settings.theme.assign.primary" => {
+                json_text(&self.doc, "themeAssign") != "secondary"
+                    && json_text(&self.doc, "themeAssignTarget") != "secondary"
+            }
+            "settings.theme.assign.secondary" => {
+                json_text(&self.doc, "themeAssign") == "secondary"
+                    || json_text(&self.doc, "themeAssignTarget") == "secondary"
+            }
+            other if self.live.loop_keys.iter().any(|key| key == other) => true,
             other => setting_prop(&self.doc, other).unwrap_or(false),
+        }
+    }
+
+    fn head_chart_axis_lit(&self, id: &str) -> bool {
+        let axis = {
+            let current = json_text(&self.doc, "headPoseChartAxis");
+            if current.is_empty() {
+                "yaw".to_string()
+            } else {
+                current
+            }
+        };
+        if axis != id {
+            return false;
+        }
+        !self
+            .head_maps()
+            .iter()
+            .any(|map| map.get("source").and_then(Value::as_str) == Some(axis.as_str()))
+    }
+
+    fn head_chart_map_lit(&self, id: &str) -> bool {
+        let selected = json_text(&self.doc, "headPoseChartMap");
+        if !selected.is_empty() {
+            return selected == id;
+        }
+        let axis = {
+            let current = json_text(&self.doc, "headPoseChartAxis");
+            if current.is_empty() {
+                "yaw".to_string()
+            } else {
+                current
+            }
+        };
+        self.head_maps().iter().any(|map| {
+            map.get("source").and_then(Value::as_str) == Some(axis.as_str())
+                && map.get("id").and_then(Value::as_str) == Some(id)
+        })
+    }
+
+    fn head_maps(&self) -> Vec<Value> {
+        self.doc
+            .get("headPoseMaps")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn head_edit_map(&self) -> Option<Value> {
+        let id = json_text(&self.doc, "headPoseEditId");
+        if id.is_empty() {
+            return None;
+        }
+        self.head_maps()
+            .into_iter()
+            .find(|map| map.get("id").and_then(Value::as_str) == Some(id.as_str()))
+    }
+
+    fn head_edit_field(&self, key: &str) -> String {
+        self.head_edit_map()
+            .and_then(|map| map.get(key).and_then(Value::as_str).map(str::to_string))
+            .unwrap_or_default()
+    }
+
+    fn head_edit_enabled(&self) -> bool {
+        self.head_edit_map()
+            .and_then(|map| map.get("enabled").and_then(Value::as_bool))
+            .unwrap_or(false)
+    }
+
+    fn look_to_map_lit(&self, key: &str) -> bool {
+        let dest = self
+            .editors
+            .iter()
+            .rev()
+            .find_map(|editor| match editor {
+                LiveEditor::LookTo { dest } => Some(dest.as_str()),
+                LiveEditor::LookToPie => Some("scroll"),
+                _ => None,
+            })
+            .unwrap_or("scroll");
+        let dest = match dest {
+            "mouse" | "Mouse" => gazer_core::assist::LookToDest::Mouse,
+            "leftStick" | "left" => gazer_core::assist::LookToDest::LeftStick,
+            "rightStick" | "right" => gazer_core::assist::LookToDest::RightStick,
+            _ => gazer_core::assist::LookToDest::Scroll,
+        };
+        let draft = self.look_to_map_settings(dest);
+        match key {
+            "lookTo.map.preview" => self.bool("lookToPreview"),
+            "lookTo.map.hub" => draft.hub_enabled,
+            "lookTo.map.outerDeadzone" => draft.outer_deadzone_enabled,
+            "lookTo.map.mode.vertical" => {
+                draft.axis_mode == gazer_core::assist::LtsScrollMode::Vertical
+            }
+            "lookTo.map.mode.horizontal" => {
+                draft.axis_mode == gazer_core::assist::LtsScrollMode::Horizontal
+            }
+            "lookTo.map.mode.both" => draft.axis_mode == gazer_core::assist::LtsScrollMode::Both,
+            other if other.starts_with("lookTo.map.pie.count.") => other
+                .rsplit('.')
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .is_some_and(|n| draft.pie.count == n),
+            other if other.starts_with("lookTo.map.pie.place.") => {
+                json_text(&self.doc, "lookToPiePlace")
+                    == other.trim_start_matches("lookTo.map.pie.place.")
+                    || (json_text(&self.doc, "lookToPiePlace").is_empty() && other.ends_with(".c"))
+            }
+            other if other.starts_with("lookTo.map.pie.slot.") => other
+                .rsplit('.')
+                .next()
+                .and_then(|n| n.parse::<i64>().ok())
+                .is_some_and(|n| {
+                    self.doc
+                        .get("lookToPieSlot")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(-1)
+                        == n
+                }),
+            other if other.starts_with("lookTo.map.pie.action.") => {
+                let want = other.trim_start_matches("lookTo.map.pie.action.");
+                let slot = self
+                    .doc
+                    .get("lookToPieSlot")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(-1);
+                slot >= 0
+                    && (slot as usize) < draft.pie.count
+                    && draft.pie.buttons[slot as usize].id() == want
+            }
+            other if other.starts_with("lookTo.map.border.") => {
+                look_part_chrome(&draft, other.trim_start_matches("lookTo.map.border.")).border
+            }
+            other if other.starts_with("lookTo.map.fill.") => {
+                look_part_chrome(&draft, other.trim_start_matches("lookTo.map.fill.")).fill
+            }
+            _ => false,
         }
     }
 
@@ -621,6 +906,10 @@ impl Session {
         settings.chrome_inner = chrome("borderInner", "fillInner");
         settings.chrome_max = chrome("borderMax", "fillMax");
         settings.chrome_outer = chrome("borderOuter", "fillOuter");
+        if let Some(count) = map.get("pieCount").and_then(Value::as_u64) {
+            settings.pie.count = count as usize;
+            gazer_core::assist::clamp_look_to_pie(&mut settings.pie);
+        }
         settings
     }
 
@@ -1853,6 +2142,46 @@ impl Session {
             self.open_lookto_pie();
             return Ok("Dial buttons".to_string());
         }
+        if let Some(place) = command.strip_prefix("lookTo.map.pie.place.") {
+            self.doc["lookToPiePlace"] = json!(place);
+            self.editor_dirty = true;
+            return Ok(place.to_string());
+        }
+        if let Some(count) = command.strip_prefix("lookTo.map.pie.count.") {
+            if let Ok(n) = count.parse::<u64>() {
+                self.doc["lookToPieCount"] = json!(n);
+                let dest = self
+                    .editors
+                    .iter()
+                    .rev()
+                    .find_map(|editor| match editor {
+                        LiveEditor::LookTo { dest } => Some(dest.clone()),
+                        LiveEditor::LookToPie => Some("scroll".to_string()),
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| "scroll".to_string());
+                let key = lookto_map_key(&dest);
+                if !self.doc.get("lookToMaps").is_some_and(Value::is_object) {
+                    self.doc["lookToMaps"] = json!({});
+                }
+                if !self.doc["lookToMaps"]
+                    .get(key)
+                    .is_some_and(Value::is_object)
+                {
+                    self.doc["lookToMaps"][key] = json!({});
+                }
+                self.doc["lookToMaps"][key]["pieCount"] = json!(n);
+                self.editor_dirty = true;
+            }
+            return Ok(count.to_string());
+        }
+        if let Some(slot) = command.strip_prefix("lookTo.map.pie.select.") {
+            if let Ok(n) = slot.parse::<i64>() {
+                self.doc["lookToPieSlot"] = json!(n);
+                self.editor_dirty = true;
+            }
+            return Ok(slot.to_string());
+        }
         if let Some(field) = command.strip_prefix("lookTo.map.nudge.") {
             let dest = match self.editors.iter().rev().find_map(|editor| match editor {
                 LiveEditor::LookTo { dest } => Some(dest.clone()),
@@ -2140,6 +2469,56 @@ fn json_text(doc: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string()
+}
+
+fn speech_model_of(doc: &Value) -> String {
+    let model = json_text(doc, "speechModel");
+    if model.is_empty() {
+        "sapi".to_string()
+    } else {
+        model
+    }
+}
+
+fn style_key(name: &str) -> String {
+    name.trim()
+        .trim_matches(|ch| ch == '[' || ch == ']')
+        .to_ascii_lowercase()
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = &text[i + 1..i + 3];
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                out.push(value);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn look_part_chrome(
+    draft: &gazer_core::assist::LookToMapSettings,
+    part: &str,
+) -> gazer_core::assist::LookToPartChrome {
+    match part {
+        "pause" => draft.chrome_pause,
+        "inner" => draft.chrome_inner,
+        "max" => draft.chrome_max,
+        "outer" => draft.chrome_outer,
+        _ => gazer_core::assist::LookToPartChrome {
+            border: false,
+            fill: false,
+        },
+    }
 }
 
 fn numpad_title(key: &str) -> String {
@@ -2531,6 +2910,7 @@ mod tests {
                 right: false,
                 any_mod: false,
             },
+            live: LiveBind::default(),
             doc: Value::Object(serde_json::Map::new()),
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
@@ -2597,6 +2977,7 @@ mod tests {
                 right: false,
                 any_mod: false,
             },
+            live: LiveBind::default(),
             doc: Value::Object(serde_json::Map::new()),
             raw: String::new(),
             desktop: gazer_core::DesktopSettings::default(),
@@ -2630,6 +3011,81 @@ mod tests {
         assert!(session.prop("expanded"));
         assert!(session.prop("dwellSuspend"));
         assert!(!session.prop("missing"));
+    }
+
+    #[test]
+    fn live_and_settings_binds_cover_the_parity_tokens() {
+        let mut session = Session::blank();
+        session.frame.left = true;
+        assert!(session.prop("mouse.anyHold"));
+        session.set_look_to_scroll(true);
+        assert!(session.prop("toggleLookToScroll"));
+        session.live.look_scroll_suspended = true;
+        assert!(session.prop("lookToScroll.suspended"));
+        session.live.combo_drag = true;
+        assert!(session.prop("comboMouse.drag"));
+        session.live.left_drag = true;
+        assert!(session.prop("mouseLeftDrag"));
+        assert!(session.prop("leftDragFrom"));
+        assert!(session.prop("leftDragTo"));
+        assert!(session.prop("mouseMoveMagPickCenter"));
+        session.live.compose_open = true;
+        session.live.compose_speaking = true;
+        session.live.compose_busy = true;
+        assert!(session.prop("compose.open"));
+        assert!(session.prop("compose.speaking"));
+        assert!(session.prop("compose.busy"));
+        session.compose.naming = crate::compose::NameCapture::Topic;
+        session.compose.draft.picking_icons = true;
+        assert!(session.prop("compose.nameEdit"));
+        assert!(session.prop("compose.editIcons"));
+        session.doc = json!({
+            "speechStyle": "[Happy]",
+            "speechModel": "eleven_v4",
+            "elevenVoiceId": "voice-1",
+            "harperDialect": "British",
+            "themeBrightness": 3,
+            "themeAssign": "secondary",
+            "headPoseChartAxis": "pitch",
+            "headPoseMaps": [{
+                "id": "m1",
+                "enabled": true,
+                "source": "yaw",
+                "dest": "command",
+                "command": "compose.speak"
+            }],
+            "headPoseEditId": "m1",
+            "speechOutputId": "dev-1"
+        });
+        session.desktop.eleven_favorite_voice_ids = vec!["voice-1".to_string()];
+        session.compose.style_favorites = vec!["Happy".to_string()];
+        assert!(session.prop("compose.styleOn"));
+        assert!(session.prop("compose.style.Happy"));
+        assert!(session.prop("compose.favStyle.Happy"));
+        assert!(session.prop("speech.voice.voice-1"));
+        assert!(session.prop("speech.fav.voice-1"));
+        assert!(session.prop("eleven_v4"));
+        assert!(session.prop("settings.speech.model.eleven_v4"));
+        assert!(!session.prop("sapi"));
+        assert!(session.prop("settings.harper.dialect.British"));
+        assert!(session.prop("theme.brightness.3"));
+        assert!(session.prop("settings.theme.assign.secondary"));
+        assert!(session.prop("settings.speech.output.dev-1"));
+        assert!(session.prop("headPose.chart.axis.pitch"));
+        assert!(session.prop("headPose.map.dest.command"));
+        assert!(session.prop("headPose.map.command.compose.speak"));
+        assert!(session.prop("command"));
+        assert!(session.prop("headPose.map.enabled"));
+        assert!(!session.prop("!compose.open"));
+        session.doc["speechModel"] = json!("eleven_v4_turbo");
+        assert!(session.prop("eleven_v4_turbo"));
+        session.doc["lookToPiePlace"] = json!("tl");
+        session.doc["lookToPieSlot"] = json!(0);
+        session.doc["lookToMaps"] = json!({ "scroll": { "pieCount": 5 } });
+        assert!(session.prop("lookTo.map.pie.place.tl"));
+        assert!(session.prop("lookTo.map.pie.count.5"));
+        assert!(session.prop("lookTo.map.pie.slot.0"));
+        assert!(session.prop("lookTo.map.pie.action.faster"));
     }
 
     #[test]

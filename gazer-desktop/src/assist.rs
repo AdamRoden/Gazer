@@ -10,7 +10,7 @@ use gazer_core::assist::{
     LookToOutput, LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState,
     SplashPhase, SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
 };
-use gazer_core::page::{DimUnit, MoveMode, PageAction, ZoomMode};
+use gazer_core::page::{MoveMode, PageAction, ZoomMode};
 
 use crate::inject;
 use crate::vigem;
@@ -576,11 +576,17 @@ impl AssistRuntime {
     }
 
     fn drag_start_point(&self, action: &PageAction) -> (i32, i32) {
-        if action.move_x.unit != DimUnit::Unset && action.move_y.unit != DimUnit::Unset {
-            return (
-                action.move_x.value.round() as i32,
-                action.move_y.value.round() as i32,
-            );
+        if action.move_x.is_set() && action.move_y.is_set() {
+            let (pix_w, pix_h) = inject::primary_pixels();
+            let space = gazer_core::page::MoveSpace::primary(pix_w, pix_h);
+            if let Some(point) = gazer_core::page::resolve_move_coords(
+                &action.move_x,
+                &action.move_y,
+                action.move_mode == MoveMode::Relative,
+                space,
+            ) {
+                return point;
+            }
         }
         inject::cursor()
             .map(|(px, py)| {
@@ -661,6 +667,22 @@ impl AssistRuntime {
         let done = self.place_finished;
         self.place_finished = false;
         done
+    }
+
+    /// True while an XML or command left-drag is placing or holding.
+    #[must_use]
+    pub fn left_drag_busy(&self) -> bool {
+        self.pending_left_drag || self.drag.active()
+    }
+
+    #[must_use]
+    pub fn pending_move_armed(&self) -> bool {
+        self.pending_move
+    }
+
+    #[must_use]
+    pub fn pending_click_is(&self, button: &str) -> bool {
+        self.pending_click.as_deref() == Some(button)
     }
 
     pub fn sync_pick_settings(
@@ -928,11 +950,13 @@ pub fn startup_desktop() -> Option<SplashBitmap> {
 ///
 /// The magnifier calls this every frame. Frost and the splash use
 /// [`startup_desktop`] so they do not photograph the host window.
+/// The host is excluded for the grab when capture mode is `all` or `pages`,
+/// so the live lens and mag-pick do not photograph themselves.
 pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     if width <= 0 || height <= 0 {
         return None;
     }
-    capture_impl(x, y, width, height)
+    crate::overlay::with_capture_excluded(|| capture_impl(x, y, width, height))
 }
 
 #[cfg(not(windows))]

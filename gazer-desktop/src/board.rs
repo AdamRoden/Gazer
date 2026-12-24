@@ -26,14 +26,15 @@ use crate::session::Session;
 use crate::theme::{contrast_on, mix, mix_tone, progress_on_fill, Rgba, Theme};
 
 use gazer_core::page::{
-    activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
-    dispatch_decision, drawer_finished, drawer_scale, effects_of, hides_until_progress,
-    hit_board_scene, hit_gaze_scene_engaged, hover_shown, key_gravity_pick, layout_scene,
-    map_drawer_rect, progress_fill_slice, radial_ring_geom, resolved_corners, resolved_edges,
-    uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType, ActionWait, AutoClosePhase,
-    BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, DispatchDecision,
-    DrawerPhase, DwellPhaseBank, DwellStateMachine, FillDir, KeyGravityCell, KeyGravityQuery,
-    MoveMode, PageAction, PageDocument, ProgressStyle, StartHold, HOVER_DELAY_MS,
+    activation_flash_envelope, anchor_delta, auto_close_envelope, character_symbol,
+    choose_rapid_steps, dispatch_decision, drawer_finished, drawer_scale, effects_of,
+    hides_until_progress, hit_board_scene, hit_gaze_scene_engaged, hover_shown, key_gravity_pick,
+    layout_scene, map_drawer_rect, progress_fill_slice, radial_ring_geom, resolve_move_coords,
+    resolved_corners, resolved_edges, uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType,
+    ActionWait, AutoClosePhase, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface,
+    BoardTarget, DispatchDecision, DrawerPhase, DwellPhaseBank, DwellStateMachine, FillDir,
+    KeyGravityCell, KeyGravityQuery, MoveMode, MoveSpace, PageAction, PageDocument, ProgressStyle,
+    StartHold, HOVER_DELAY_MS,
 };
 
 enum ActionRun {
@@ -86,6 +87,10 @@ pub struct BoardView {
     frost_tex: Option<egui::TextureHandle>,
     frost_size: (u32, u32),
     frost_radius: f64,
+    frost_page: String,
+    frost_at_ms: i64,
+    left_drag_wait: bool,
+    startup_layers_applied: bool,
     assist: AssistRuntime,
     head_preview: HeadPreview,
     preview_open: bool,
@@ -149,6 +154,10 @@ impl BoardView {
             frost_tex: None,
             frost_size: (0, 0),
             frost_radius: 0.0,
+            frost_page: String::new(),
+            frost_at_ms: 0,
+            left_drag_wait: false,
+            startup_layers_applied: false,
             assist: AssistRuntime::new(),
             head_preview: HeadPreview::new(),
             preview_open: false,
@@ -233,6 +242,36 @@ impl BoardView {
         self.session.apply_desktop(desktop);
         self.head.apply(desktop.head.clone());
         self.tracker.set_tracker_pref(desktop.tracker_pref);
+        self.stack
+            .set_auto_collapse_main(desktop.auto_collapse_main);
+    }
+
+    fn pointer_step(&self) -> i32 {
+        self.pointer.move_step()
+    }
+
+    fn sync_live_binds(&mut self) {
+        let mut live = crate::session::LiveBind {
+            look_scroll_suspended: self
+                .assist
+                .maps
+                .map(gazer_core::assist::LookToDest::Scroll)
+                .suspended(),
+            combo_drag: self.assist.combo.drag_held(),
+            left_drag: self.assist.left_drag_busy(),
+            compose_open: self.stack.page_open("compose"),
+            compose_speaking: crate::tts::busy(),
+            compose_busy: crate::tts::busy(),
+            loop_keys: self.loops.active_state_keys(),
+            ..crate::session::LiveBind::default()
+        };
+        if self.assist.mag.armed() {
+            live.mouse_move_to_gaze = self.assist.pending_move_armed();
+            live.mouse_left_click = self.assist.pending_click_is("left");
+            live.mouse_right_click = self.assist.pending_click_is("right");
+            live.mouse_middle_click = self.assist.pending_click_is("middle");
+        }
+        self.session.set_live(live);
     }
 
     pub fn recenter_head(&mut self) -> Option<gazer_core::HeadConfig> {
@@ -480,20 +519,38 @@ impl BoardView {
             self.frost_tex = None;
             self.frost_size = (0, 0);
             self.frost_radius = 0.0;
+            self.frost_page.clear();
+            self.frost_at_ms = 0;
             return;
         }
         let width = viewport.width().round().max(1.0) as u32;
         let height = viewport.height().round().max(1.0) as u32;
-        if self.frost_tex.is_some()
-            && self.frost_size == (width, height)
-            && (self.frost_radius - radius).abs() < 0.01
-        {
+        let page = self.stack.frost_key();
+        if !frost_should_refresh(
+            FrostStamp {
+                has_tex: self.frost_tex.is_some(),
+                size: self.frost_size,
+                radius: self.frost_radius,
+                page: &self.frost_page,
+                at_ms: self.frost_at_ms,
+            },
+            FrostStamp {
+                has_tex: true,
+                size: (width, height),
+                radius,
+                page: &page,
+                at_ms: self.now_ms,
+            },
+        ) {
+            ctx.request_repaint_after(std::time::Duration::from_millis(FROST_REFRESH_MS as u64));
             return;
         }
         let Some(grab) = crate::assist::startup_desktop() else {
             self.frost_tex = None;
             self.frost_size = (width, height);
             self.frost_radius = radius;
+            self.frost_page = page;
+            self.frost_at_ms = self.now_ms;
             return;
         };
         let blurred = crate::assist::downscale_blur(&grab, radius);
@@ -504,6 +561,9 @@ impl BoardView {
         self.frost_tex = Some(ctx.load_texture("gazer-frost", image, egui::TextureOptions::LINEAR));
         self.frost_size = (width, height);
         self.frost_radius = radius;
+        self.frost_page = page;
+        self.frost_at_ms = self.now_ms;
+        ctx.request_repaint_after(std::time::Duration::from_millis(FROST_REFRESH_MS as u64));
     }
 
     fn run_command(
@@ -755,6 +815,7 @@ impl BoardView {
             self.pointer.holding("right"),
         );
         self.session.set_expanded(self.stack.expanded());
+        self.sync_live_binds();
         let _ = self.session.poll_speech_link();
         self.handle_editor_keys(ui);
         self.stack.set_settings_stamp(self.session.settings_stamp());
@@ -766,6 +827,13 @@ impl BoardView {
         }
         if let Some(page) = self.session.take_pending_page() {
             let _ = self.stack.open_page(&page);
+        }
+        if !self.startup_layers_applied {
+            self.startup_layers_applied = true;
+            if !self.session.show_splash() {
+                self.stack
+                    .apply_start_docked(self.session.desktop().start_docked);
+            }
         }
         let now = ui.input(|input| input.time);
         let now_ms = (now * 1000.0) as i64;
@@ -1150,6 +1218,12 @@ impl BoardView {
     }
 
     fn pump_sequence(&mut self, phrase: &mut Phrase) -> bool {
+        if self.left_drag_wait && self.assist.left_drag_busy() {
+            return false;
+        }
+        if self.left_drag_wait && !self.assist.left_drag_busy() {
+            self.left_drag_wait = false;
+        }
         let mut quit = false;
         let mut notes = Vec::new();
         loop {
@@ -1186,7 +1260,7 @@ impl BoardView {
                 }
             }
         }
-        if self.sequence.idle() && !self.sequence.aborted() {
+        if self.sequence.idle() && !self.sequence.aborted() && !self.left_drag_wait {
             let page = self.sequence.source_page_id().to_string();
             let target = self.sequence.target_id().to_string();
             self.sequence.complete();
@@ -1240,14 +1314,35 @@ impl BoardView {
         if action.ty == ActionType::LeftDrag {
             self.assist.arm_xml_left_drag(action);
             notes.push("Drag".to_string());
+            if self.assist.left_drag_busy() {
+                self.left_drag_wait = true;
+                return ActionRun::Wait;
+            }
+            return ActionRun::Continue;
+        }
+        if action.ty == ActionType::Move && action.move_mode == MoveMode::Direction {
+            let amount = if action.move_amount >= 0 {
+                action.move_amount
+            } else {
+                self.pointer_step()
+            };
+            let (dx, dy) = anchor_delta(action.move_direction, amount);
+            if let Err(error) = inject::move_by(dx, dy) {
+                notes.push(error);
+            }
             return ActionRun::Continue;
         }
         if action.ty == ActionType::Move
             && matches!(action.move_mode, MoveMode::Absolute | MoveMode::Relative)
         {
-            let x = action.move_x.value.round() as i32;
-            let y = action.move_y.value.round() as i32;
-            let result = if action.move_mode == MoveMode::Relative {
+            let space = move_space();
+            let relative = action.move_mode == MoveMode::Relative;
+            let Some((x, y)) = resolve_move_coords(&action.move_x, &action.move_y, relative, space)
+            else {
+                notes.push("Move needs x and y".to_string());
+                return ActionRun::Continue;
+            };
+            let result = if relative {
                 inject::move_by(x, y)
             } else {
                 inject::move_to(x, y)
@@ -1537,7 +1632,7 @@ impl BoardView {
     }
 
     fn tick_loops(&mut self, phrase: &mut Phrase) {
-        if !self.sequence.idle() {
+        if !self.sequence.idle() || self.left_drag_wait {
             return;
         }
         let due = self.loops.due(self.now_ms);
@@ -1547,6 +1642,10 @@ impl BoardView {
     }
 
     fn tick_assist_place(&mut self, phrase: &mut Phrase) {
+        if self.left_drag_wait && !self.assist.left_drag_busy() {
+            self.left_drag_wait = false;
+            let _ = self.pump_sequence(phrase);
+        }
         if !self.assist.take_place_finished() {
             return;
         }
@@ -1583,12 +1682,15 @@ impl BoardView {
         if self.sequence.idle()
             && self.sequence.held_buttons().is_empty()
             && !self.sequence.aborted()
+            && !self.left_drag_wait
         {
             return;
         }
         let waiting_gaze = self.sequence.wait() == ActionWait::GazeMove;
+        let waiting_drag = self.left_drag_wait;
+        self.left_drag_wait = false;
         self.finish_cancelled();
-        if waiting_gaze {
+        if waiting_gaze || waiting_drag {
             self.assist.stop_loops();
         }
     }
@@ -1801,7 +1903,11 @@ impl BoardView {
             self.splash_applied_phase = None;
             self.session.set_dwell_suspend(self.splash_saved_suspend);
             let layers = if self.splash_saved_layers.is_empty() {
-                vec![1]
+                if self.session.desktop().start_docked {
+                    vec![1]
+                } else {
+                    vec![2]
+                }
             } else {
                 self.splash_saved_layers.clone()
             };
@@ -3410,6 +3516,37 @@ fn paint_frost_backdrop(
     let _ = corners;
 }
 
+/// How often a visible frost underlay recaptures the desktop.
+pub(crate) const FROST_REFRESH_MS: i64 = 300;
+
+/// Cached or requested frost underlay identity.
+#[derive(Clone, Copy)]
+pub(crate) struct FrostStamp<'a> {
+    pub has_tex: bool,
+    pub size: (u32, u32),
+    pub radius: f64,
+    pub page: &'a str,
+    pub at_ms: i64,
+}
+
+/// True when the frosted underlay must grab the desktop again.
+#[must_use]
+pub(crate) fn frost_should_refresh(prev: FrostStamp<'_>, next: FrostStamp<'_>) -> bool {
+    if !prev.has_tex {
+        return true;
+    }
+    if prev.size != next.size || (prev.radius - next.radius).abs() >= 0.01 || prev.page != next.page
+    {
+        return true;
+    }
+    next.at_ms.saturating_sub(prev.at_ms) >= FROST_REFRESH_MS
+}
+
+fn move_space() -> MoveSpace {
+    let (width, height) = inject::primary_pixels();
+    MoveSpace::primary(width, height)
+}
+
 fn layout_max_blur(layout: &BoardLayout) -> f64 {
     let mut blur = 0.0;
     for surface in &layout.surfaces {
@@ -3738,7 +3875,8 @@ fn paint_chip_content(
         );
         return;
     }
-    let placement = live_placement(target, rect);
+    let placement = icon_placement_for(target, rect);
+    let icon_fg = icon_tint_for(target, fg, theme);
     let mut has_icon = !target.icon.is_empty();
     let has_label = !caption.is_empty();
     let mut align = text_align_for(target);
@@ -3748,7 +3886,7 @@ fn paint_chip_content(
     let pad = phrase_pad(rect, scale);
     if has_icon {
         let icon = icons::icon_rect(rect, &placement, has_label, scale);
-        has_icon = icons.paint(ctx, painter, &target.icon, icon, fg);
+        has_icon = icons.paint(ctx, painter, &target.icon, icon, icon_fg);
     }
     if !has_label && !target.icon.is_empty() && !has_icon {
         paint_fitted_text_aligned(
@@ -3974,14 +4112,15 @@ fn paint_row_style(
     if has_icon && !has_text {
         let side = (box_.width().min(box_.height()) * 0.55).clamp(16.0 * scale, 28.0 * scale);
         let icon = egui::Rect::from_center_size(box_.center(), egui::vec2(side, side));
-        if !icons.paint(ctx, painter, &target.icon, icon, fg) {
+        let icon_fg = icon_tint_for(target, fg, theme);
+        if !icons.paint(ctx, painter, &target.icon, icon, icon_fg) {
             paint_fitted_text_aligned(
                 painter,
                 box_,
                 &target.icon,
                 fonts::pt_to_px(14.0) * scale,
                 fonts::pt_to_px(10.0) * scale,
-                color32(fg),
+                color32(icon_fg),
                 true,
                 false,
                 TextAlign::Center,
@@ -3996,7 +4135,8 @@ fn paint_row_style(
             egui::pos2(box_.left(), box_.center().y - side * 0.5),
             egui::vec2(side, side),
         );
-        if icons.paint(ctx, painter, &target.icon, icon, fg) {
+        let icon_fg = icon_tint_for(target, fg, theme);
+        if icons.paint(ctx, painter, &target.icon, icon, icon_fg) {
             text_left = icon.right() + 10.0 * scale;
         }
     }
@@ -4082,6 +4222,28 @@ fn live_placement(target: &BoardTarget, rect: egui::Rect) -> String {
     } else {
         "left".to_string()
     }
+}
+
+fn icon_placement_for(target: &BoardTarget, rect: egui::Rect) -> String {
+    let parsed = target.icon_placement.trim();
+    if parsed.is_empty() {
+        return live_placement(target, rect);
+    }
+    if parsed == "above"
+        && !target.label.is_empty()
+        && (rect.height() < 52.0 || rect.width() < 40.0)
+    {
+        return "left".to_string();
+    }
+    parsed.to_string()
+}
+
+fn icon_tint_for(target: &BoardTarget, fg: Rgba, theme: &Theme) -> Rgba {
+    let token = target.icon_tint.trim();
+    if token.is_empty() {
+        return fg;
+    }
+    theme.resolve_token(token, fg).unwrap_or(fg)
 }
 
 fn type_metrics(style: &str, scale: f32) -> (f32, f32, bool, bool) {
@@ -5842,6 +6004,172 @@ mod tests {
         for point in &right {
             assert!(point.x <= 80.0 + 0.05);
         }
+    }
+
+    #[test]
+    fn frost_refresh_invalidates_on_change_and_cadence() {
+        let empty = FrostStamp {
+            has_tex: false,
+            size: (0, 0),
+            radius: 0.0,
+            page: "",
+            at_ms: 0,
+        };
+        let live = FrostStamp {
+            has_tex: true,
+            size: (100, 80),
+            radius: 15.0,
+            page: "1",
+            at_ms: 1_000,
+        };
+        assert!(frost_should_refresh(
+            empty,
+            FrostStamp {
+                has_tex: true,
+                size: (100, 80),
+                radius: 15.0,
+                page: "1",
+                at_ms: 0,
+            }
+        ));
+        assert!(!frost_should_refresh(
+            live,
+            FrostStamp {
+                has_tex: true,
+                size: (100, 80),
+                radius: 15.0,
+                page: "1",
+                at_ms: 1_200,
+            }
+        ));
+        assert!(frost_should_refresh(
+            live,
+            FrostStamp {
+                has_tex: true,
+                size: (100, 80),
+                radius: 15.0,
+                page: "1",
+                at_ms: 1_300,
+            }
+        ));
+        assert!(frost_should_refresh(
+            live,
+            FrostStamp {
+                has_tex: true,
+                size: (120, 80),
+                radius: 15.0,
+                page: "1",
+                at_ms: 1_050,
+            }
+        ));
+        assert!(frost_should_refresh(
+            live,
+            FrostStamp {
+                has_tex: true,
+                size: (100, 80),
+                radius: 15.0,
+                page: "1|compose",
+                at_ms: 1_050,
+            }
+        ));
+    }
+
+    #[test]
+    fn move_percent_and_direction_resolve_against_the_screen() {
+        let space = MoveSpace::primary(1920, 1080);
+        let half = gazer_core::page::PageDim::proportion(0.5);
+        let quarter = gazer_core::page::PageDim::proportion(0.25);
+        assert_eq!(
+            resolve_move_coords(&half, &quarter, false, space),
+            Some((960, 270))
+        );
+        assert_eq!(
+            anchor_delta(gazer_core::page::PageAnchor::Left, 40),
+            (-40, 0)
+        );
+        assert_eq!(
+            anchor_delta(gazer_core::page::PageAnchor::Bottom, 12),
+            (0, 12)
+        );
+    }
+
+    #[test]
+    fn left_drag_stays_busy_until_the_drag_ends() {
+        let mut runtime = AssistRuntime::new();
+        assert!(!runtime.left_drag_busy());
+        runtime.arm_left_drag();
+        assert!(runtime.left_drag_busy());
+        runtime.stop_loops();
+        assert!(!runtime.left_drag_busy());
+
+        let mut board = BoardView::load_dock();
+        board.assist.arm_left_drag();
+        board.left_drag_wait = true;
+        let mut phrase = Phrase::new();
+        assert!(!board.pump_sequence(&mut phrase));
+        assert!(board.left_drag_wait);
+        board.assist.stop_loops();
+        let _ = board.pump_sequence(&mut phrase);
+        assert!(!board.left_drag_wait);
+    }
+
+    #[test]
+    fn icon_placement_and_tint_honor_the_target_fields() {
+        let mut target = BoardTarget {
+            id: "a".into(),
+            label: "Go".into(),
+            rect: BoardRect {
+                x: 0.0,
+                y: 0.0,
+                w: 80.0,
+                h: 80.0,
+            },
+            interactive: true,
+            background: String::new(),
+            foreground: String::new(),
+            dwell: BoardRect {
+                x: 0.0,
+                y: 0.0,
+                w: 80.0,
+                h: 80.0,
+            },
+            scan_ms: None,
+            activation: None,
+            page_id: "main".into(),
+            effects: Vec::new(),
+            icon: "menu".into(),
+            bind: String::new(),
+            setting_key: String::new(),
+            clip: None,
+            suspend_exempt: false,
+            shell: false,
+            border_color: String::new(),
+            radius: None,
+            thickness: None,
+            blur: None,
+            caption: String::new(),
+            role: String::new(),
+            text_style: String::new(),
+            icon_tint: "accent".into(),
+            icon_placement: "above".into(),
+            progress_color: String::new(),
+            grid_id: String::new(),
+            progress_style: None,
+            dwell_grace: None,
+            drawer_motion: false,
+            auto_close: false,
+            actions: Vec::new(),
+            phases: Vec::new(),
+            action_loop: false,
+        };
+        let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(80.0, 80.0));
+        assert_eq!(icon_placement_for(&target, rect), "above");
+        let short = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(80.0, 30.0));
+        assert_eq!(icon_placement_for(&target, short), "left");
+        let theme = Theme::default();
+        assert_eq!(icon_tint_for(&target, theme.text, &theme), theme.accent);
+        target.icon_tint.clear();
+        assert_eq!(icon_tint_for(&target, theme.text, &theme), theme.text);
     }
 
     #[test]

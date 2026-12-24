@@ -36,7 +36,103 @@ impl CaptureMode {
     pub fn exclude_host(self) -> bool {
         matches!(self, Self::None)
     }
+
+    /// Live magnifier, mag-pick, and frost grabs hide the host unless it is
+    /// already omitted (`none`). `all` and `pages` both need the temporary hide
+    /// so `BitBlt` of the desktop DC does not photograph Gazer's own chrome.
+    pub fn hide_host_during_grab(self) -> bool {
+        matches!(self, Self::All | Self::Pages)
+    }
 }
+
+static CAPTURE_MODE: std::sync::Mutex<CaptureMode> = std::sync::Mutex::new(CaptureMode::All);
+
+/// Remember the live capture setting so grab helpers can read it.
+pub fn set_live_capture(mode: CaptureMode) {
+    if let Ok(mut slot) = CAPTURE_MODE.lock() {
+        *slot = mode;
+    }
+}
+
+/// Capture setting last applied to the host.
+#[must_use]
+pub fn live_capture() -> CaptureMode {
+    CAPTURE_MODE
+        .lock()
+        .map(|slot| *slot)
+        .unwrap_or(CaptureMode::All)
+}
+
+/// Temporarily apply `WDA_EXCLUDEFROMCAPTURE` to the host while a desktop grab
+/// runs. Drop restores the previous affinity. A no-op when capture is already
+/// `none`, or when the host HWND is missing.
+pub struct CaptureExclusionGuard {
+    hwnd: usize,
+    previous: u32,
+    applied: bool,
+}
+
+impl CaptureExclusionGuard {
+    #[must_use]
+    pub fn begin() -> Self {
+        Self::begin_for(live_capture())
+    }
+
+    #[must_use]
+    pub fn begin_for(mode: CaptureMode) -> Self {
+        if !mode.hide_host_during_grab() {
+            return Self {
+                hwnd: 0,
+                previous: 0,
+                applied: false,
+            };
+        }
+        let hwnd = find_hwnd();
+        if hwnd.is_null() {
+            return Self {
+                hwnd: 0,
+                previous: 0,
+                applied: false,
+            };
+        }
+        let previous = window_affinity(hwnd);
+        apply_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        Self {
+            hwnd: hwnd as usize,
+            previous,
+            applied: true,
+        }
+    }
+
+    /// True when this guard changed the host affinity.
+    #[cfg(test)]
+    #[must_use]
+    pub fn applied(&self) -> bool {
+        self.applied
+    }
+}
+
+impl Drop for CaptureExclusionGuard {
+    fn drop(&mut self) {
+        if !self.applied {
+            return;
+        }
+        let hwnd = self.hwnd as *mut std::ffi::c_void;
+        if hwnd_alive(self.hwnd) {
+            apply_affinity(hwnd, self.previous);
+        }
+        self.applied = false;
+    }
+}
+
+/// Run `body` with the host excluded from capture when the live mode needs it.
+pub fn with_capture_excluded<T>(body: impl FnOnce() -> T) -> T {
+    let _guard = CaptureExclusionGuard::begin();
+    body()
+}
+
+const WDA_NONE: u32 = 0;
+const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
 
 /// One painted host piece. Corner radii are in egui points: nw, ne, se, sw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -103,6 +199,7 @@ impl Overlay {
             return;
         }
         self.capture = mode;
+        set_live_capture(mode);
         if self.hwnd != 0 {
             apply_capture(self.hwnd as *mut std::ffi::c_void, mode.exclude_host());
         }
@@ -483,22 +580,42 @@ fn apply_chrome(_hwnd: *mut std::ffi::c_void) {}
 
 #[cfg(windows)]
 fn apply_capture(hwnd: *mut std::ffi::c_void, exclude: bool) {
-    const WDA_NONE: u32 = 0;
-    const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
-    unsafe {
-        SetWindowDisplayAffinity(
-            hwnd,
-            if exclude {
-                WDA_EXCLUDEFROMCAPTURE
-            } else {
-                WDA_NONE
-            },
-        );
-    }
+    apply_affinity(
+        hwnd,
+        if exclude {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        },
+    );
 }
 
 #[cfg(not(windows))]
 fn apply_capture(_hwnd: *mut std::ffi::c_void, _exclude: bool) {}
+
+#[cfg(windows)]
+fn apply_affinity(hwnd: *mut std::ffi::c_void, affinity: u32) {
+    unsafe {
+        SetWindowDisplayAffinity(hwnd, affinity);
+    }
+}
+
+#[cfg(not(windows))]
+fn apply_affinity(_hwnd: *mut std::ffi::c_void, _affinity: u32) {}
+
+#[cfg(windows)]
+fn window_affinity(hwnd: *mut std::ffi::c_void) -> u32 {
+    let mut affinity = WDA_NONE;
+    unsafe {
+        GetWindowDisplayAffinity(hwnd, &mut affinity);
+    }
+    affinity
+}
+
+#[cfg(not(windows))]
+fn window_affinity(_hwnd: *mut std::ffi::c_void) -> u32 {
+    WDA_NONE
+}
 
 #[cfg(windows)]
 static PASS_DEPTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -668,6 +785,7 @@ extern "system" {
     fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
     fn SetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: u32) -> i32;
+    fn GetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: *mut u32) -> i32;
     fn IsWindowVisible(hwnd: *mut std::ffi::c_void) -> i32;
     fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
 }
@@ -1216,5 +1334,17 @@ mod tests {
         assert!(!CaptureMode::from_setting("pages").exclude_host());
         assert!(CaptureMode::from_setting("none").exclude_host());
         assert!(CaptureMode::from_setting("2").exclude_host());
+    }
+
+    #[test]
+    fn grab_exclusion_skips_the_already_hidden_host() {
+        assert!(CaptureMode::All.hide_host_during_grab());
+        assert!(CaptureMode::Pages.hide_host_during_grab());
+        assert!(!CaptureMode::None.hide_host_during_grab());
+        let skipped = super::CaptureExclusionGuard::begin_for(CaptureMode::None);
+        assert!(!skipped.applied());
+        super::set_live_capture(CaptureMode::Pages);
+        assert_eq!(super::live_capture(), CaptureMode::Pages);
+        super::set_live_capture(CaptureMode::All);
     }
 }

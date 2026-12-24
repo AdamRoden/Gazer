@@ -666,7 +666,7 @@ impl PageDim {
 
     /// Pixels, a proportion of `axis`, a proportion of `height`, or an
     /// expression against the screen. An unset dim or a failed expression is 0.
-    pub(crate) fn resolve(&self, axis: f64, height: f64, screen_w: f64, screen_h: f64) -> f64 {
+    pub fn resolve(&self, axis: f64, height: f64, screen_w: f64, screen_h: f64) -> f64 {
         match self.unit {
             DimUnit::Unset => 0.0,
             DimUnit::Pixels => self.value,
@@ -677,6 +677,81 @@ impl PageDim {
             }
         }
     }
+}
+
+/// Virtual desktop origin and size, plus the primary screen size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MoveSpace {
+    pub desk_x: i32,
+    pub desk_y: i32,
+    pub desk_w: i32,
+    pub desk_h: i32,
+    pub screen_w: i32,
+    pub screen_h: i32,
+}
+
+impl MoveSpace {
+    #[must_use]
+    pub fn primary(width: i32, height: i32) -> Self {
+        let width = width.max(1);
+        let height = height.max(1);
+        Self {
+            desk_x: 0,
+            desk_y: 0,
+            desk_w: width,
+            desk_h: height,
+            screen_w: width,
+            screen_h: height,
+        }
+    }
+}
+
+/// Resolve XML `Move` / `LeftDrag` coordinates the way `PageDimParse::resolveMoveCoords` does.
+///
+/// X uses desktop width as the axis and desktop height as the height ref.
+/// Y uses desktop height for both. Absolute non-pixel units add the desktop origin.
+#[must_use]
+pub fn resolve_move_coords(
+    x: &PageDim,
+    y: &PageDim,
+    relative: bool,
+    space: MoveSpace,
+) -> Option<(i32, i32)> {
+    if !x.is_set() || !y.is_set() {
+        return None;
+    }
+    let desk_w = f64::from(space.desk_w.max(1));
+    let desk_h = f64::from(space.desk_h.max(1));
+    let screen_w = f64::from(space.screen_w.max(1));
+    let screen_h = f64::from(space.screen_h.max(1));
+    let mut px = x.resolve(desk_w, desk_h, screen_w, screen_h).round() as i32;
+    let mut py = y.resolve(desk_h, desk_h, screen_w, screen_h).round() as i32;
+    if !relative {
+        if x.unit != DimUnit::Pixels {
+            px += space.desk_x;
+        }
+        if y.unit != DimUnit::Pixels {
+            py += space.desk_y;
+        }
+    }
+    Some((px, py))
+}
+
+/// Unit step for a `Move` direction, matching `PageDimParse::anchorDelta`.
+#[must_use]
+pub fn anchor_delta(anchor: PageAnchor, amount: i32) -> (i32, i32) {
+    let (dx, dy) = match anchor {
+        PageAnchor::TopLeft => (-1, -1),
+        PageAnchor::Top => (0, -1),
+        PageAnchor::TopRight => (1, -1),
+        PageAnchor::Left => (-1, 0),
+        PageAnchor::Center => (0, 0),
+        PageAnchor::Right => (1, 0),
+        PageAnchor::BottomLeft => (-1, 1),
+        PageAnchor::Bottom => (0, 1),
+        PageAnchor::BottomRight => (1, 1),
+    };
+    (dx * amount, dy * amount)
 }
 
 impl ProgressStyle {
@@ -802,5 +877,33 @@ mod tests {
         assert_eq!(strict_bool("YES"), Some(true));
         assert_eq!(strict_bool("0"), Some(false));
         assert_eq!(strict_bool("maybe"), None);
+    }
+
+    #[test]
+    fn move_coords_resolve_pixels_and_proportions() {
+        let space = MoveSpace {
+            desk_x: 100,
+            desk_y: 50,
+            desk_w: 1920,
+            desk_h: 1080,
+            screen_w: 1920,
+            screen_h: 1080,
+        };
+        let px = parse_dim("10").unwrap();
+        let py = parse_dim("20").unwrap();
+        assert_eq!(resolve_move_coords(&px, &py, false, space), Some((10, 20)));
+        assert_eq!(resolve_move_coords(&px, &py, true, space), Some((10, 20)));
+        let half = parse_dim("0.5").unwrap();
+        let quarter = parse_dim("0.25").unwrap();
+        assert_eq!(
+            resolve_move_coords(&half, &quarter, false, space),
+            Some((1060, 320))
+        );
+        assert_eq!(
+            resolve_move_coords(&half, &quarter, true, space),
+            Some((960, 270))
+        );
+        assert_eq!(anchor_delta(PageAnchor::Top, 40), (0, -40));
+        assert_eq!(anchor_delta(PageAnchor::BottomRight, 10), (10, 10));
     }
 }

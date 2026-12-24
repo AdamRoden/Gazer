@@ -214,6 +214,10 @@ impl Default for Pointer {
 }
 
 impl Pointer {
+    pub fn move_step(&self) -> i32 {
+        self.move_px
+    }
+
     fn cycle_move(&mut self) -> String {
         self.move_index = (self.move_index + 1) % MOVE_STEPS.len();
         self.move_px = MOVE_STEPS[self.move_index];

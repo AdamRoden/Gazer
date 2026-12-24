@@ -15,6 +15,7 @@ pub mod sequence;
 mod types;
 mod write;
 
+pub use dim::{anchor_delta, resolve_move_coords, MoveSpace};
 pub use dwell::{
     activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
     default_progress_style, drawer_finished, drawer_scale, hides_until_progress,

@@ -63,6 +63,7 @@ pub struct PageStack {
     compose_sel_end: i32,
     compose_sapi_fallback: bool,
     settings: SettingsStamp,
+    auto_collapse_main: bool,
 }
 
 impl PageStack {
@@ -100,6 +101,7 @@ impl PageStack {
             compose_sel_end: -1,
             compose_sapi_fallback: false,
             settings: SettingsStamp::default(),
+            auto_collapse_main: true,
         };
         match load_filled("main") {
             Ok(doc) => {
@@ -174,6 +176,46 @@ impl PageStack {
             .as_ref()
             .map(|page| page.shown.clone())
             .unwrap_or_default()
+    }
+
+    /// Identity of the frosted chrome: root layers plus open page ids.
+    #[must_use]
+    pub fn frost_key(&self) -> String {
+        let mut key = self
+            .root_shown()
+            .iter()
+            .map(|layer| layer.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        for page in &self.open {
+            key.push('|');
+            key.push_str(&page.doc.id);
+        }
+        key
+    }
+
+    /// True when `id` is the root or an open page.
+    #[must_use]
+    pub fn page_open(&self, id: &str) -> bool {
+        self.root.as_ref().is_some_and(|page| page.doc.id == id)
+            || self.open.iter().any(|page| page.doc.id == id)
+    }
+
+    /// Docked master is layer 1. Expanded drawer is layer 2.
+    pub fn apply_start_docked(&mut self, start_docked: bool) {
+        let layers = if start_docked { vec![1] } else { vec![2] };
+        let _ = self.effect(&BoardEffect::ShowLayers(layers), "main");
+    }
+
+    pub fn set_auto_collapse_main(&mut self, on: bool) {
+        self.auto_collapse_main = on;
+    }
+
+    /// Collapse the master drawer after a page opens, matching Qt `autoCollapseMain`.
+    pub fn collapse_main_if(&mut self, auto_collapse: bool) {
+        if auto_collapse && !self.open.is_empty() {
+            self.hide_root_auto_close();
+        }
     }
 
     pub fn drawer_motion_shown_in(&self, shown: &[i32]) -> bool {
@@ -411,6 +453,7 @@ impl PageStack {
         let doc = load_filled(id)?;
         let shown = doc.show_layers.clone();
         self.open.push(LivePage { doc, shown });
+        self.collapse_main_if(self.auto_collapse_main);
         Ok(())
     }
 
@@ -800,5 +843,17 @@ mod tests {
             .targets
             .iter()
             .any(|target| { target.id == "speak" && target.icon == "Sleep" }));
+    }
+
+    #[test]
+    fn start_docked_and_auto_collapse_match_qt_layers() {
+        let mut stack = PageStack::load_main();
+        stack.apply_start_docked(true);
+        assert_eq!(stack.root_shown(), vec![1]);
+        stack.apply_start_docked(false);
+        assert_eq!(stack.root_shown(), vec![2]);
+        stack.set_auto_collapse_main(true);
+        stack.open_page("qwerty_main").unwrap();
+        assert_eq!(stack.root_shown(), vec![1]);
     }
 }
