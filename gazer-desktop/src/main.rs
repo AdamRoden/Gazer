@@ -104,6 +104,7 @@ impl SpeakApp {
         board.apply_desktop(speak.desktop());
         let mut overlay = overlay::Overlay::new();
         overlay.set_capture(capture_mode(&board));
+        overlay::set_live_capture(capture_mode(&board));
         let mut app = Self {
             speak,
             board,
@@ -262,6 +263,7 @@ impl eframe::App for SpeakApp {
             }
             self.board.apply_desktop(self.speak.desktop());
             self.overlay.set_capture(capture_mode(&self.board));
+            overlay::set_live_capture(capture_mode(&self.board));
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)

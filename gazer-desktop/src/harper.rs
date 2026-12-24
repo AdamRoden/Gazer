@@ -144,19 +144,38 @@ fn stash(job: Job, lint: &mut Option<Job>, spell: &mut Option<Job>) {
     }
 }
 
-/// Worker config: dialect and dictionary from the file, every category on.
-///
-/// The window filters groups itself, so a style switch does not wait 400 ms.
-pub(crate) fn lint_job_config(dialect: &str, dictionary: &[String]) -> LintConfig {
+/// Worker config: dialect, dictionary, and the five category switches.
+pub(crate) fn lint_job_config(
+    dialect: &str,
+    dictionary: &[String],
+    spelling: bool,
+    grammar: bool,
+    capitalization: bool,
+    punctuation: bool,
+    style: bool,
+) -> LintConfig {
     LintConfig {
         dialect: dialect.to_owned(),
-        spelling: true,
-        grammar: true,
-        capitalization: true,
-        punctuation: true,
-        style: true,
+        spelling,
+        grammar,
+        capitalization,
+        punctuation,
+        style,
         ignored_words: dictionary.to_vec(),
     }
+}
+
+/// Category switches from Speak settings.
+pub(crate) fn lint_job_config_from(settings: &gazer_core::SpeakSettings) -> LintConfig {
+    lint_job_config(
+        &settings.dialect,
+        &settings.dictionary,
+        settings.spelling,
+        settings.grammar,
+        settings.capitalization,
+        settings.punctuation,
+        settings.style,
+    )
 }
 
 /// One Harper engine on a background thread.
@@ -392,6 +411,34 @@ mod tests {
         assert!(clock.note("teh", &british, 1.2));
         assert_ne!(clock.gen, gen);
         assert_eq!(clock.due, Some(1.2 + super::DEBOUNCE_SECS));
+    }
+
+    #[test]
+    fn category_switches_reach_the_worker_config() {
+        let config = super::lint_job_config(
+            "British",
+            &["Gazer".to_string()],
+            false,
+            true,
+            false,
+            true,
+            false,
+        );
+        assert_eq!(config.dialect, "British");
+        assert!(!config.spelling);
+        assert!(config.grammar);
+        assert!(!config.capitalization);
+        assert!(config.punctuation);
+        assert!(!config.style);
+        assert_eq!(config.ignored_words, ["Gazer"]);
+        let settings = gazer_core::SpeakSettings {
+            style: true,
+            spelling: false,
+            ..gazer_core::SpeakSettings::default()
+        };
+        let from = super::lint_job_config_from(&settings);
+        assert!(!from.spelling);
+        assert!(from.style);
     }
 
     #[test]

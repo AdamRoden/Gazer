@@ -294,6 +294,9 @@ pub struct ThemeSeeds {
     pub tint: TintFamily,
     pub primary: Rgba,
     pub secondary: Rgba,
+    pub text: Option<Rgba>,
+    pub danger: Option<Rgba>,
+    pub source: Option<Rgba>,
 }
 
 impl ThemeSeeds {
@@ -305,6 +308,9 @@ impl ThemeSeeds {
             tint: TintFamily::None,
             primary: parse_hex("#1E97F3").unwrap(),
             secondary: parse_hex("#99FF473D").unwrap(),
+            text: None,
+            danger: None,
+            source: None,
         }
     }
 
@@ -332,19 +338,36 @@ impl ThemeSeeds {
                 seeds.secondary = color;
             }
         }
+        if let Some(text) = doc.get("customTextColor").and_then(Value::as_str) {
+            seeds.text = parse_css_color(text);
+        }
+        if let Some(text) = doc.get("customDangerColor").and_then(Value::as_str) {
+            seeds.danger = parse_css_color(text);
+        }
+        if let Some(text) = doc.get("customSourceColor").and_then(Value::as_str) {
+            seeds.source = parse_css_color(text);
+        }
         seeds
     }
 
     pub fn resolve(&self) -> Theme {
-        let tint = surface_tint(self.tint, self.primary);
-        fluent(
+        let source = self.source.unwrap_or(self.primary);
+        let tint = surface_tint(self.tint, source);
+        let mut theme = fluent(
             self.appearance,
             self.saturation,
             self.primary,
             self.secondary,
             self.brightness,
             tint,
-        )
+        );
+        if let Some(text) = self.text {
+            theme.text = text;
+        }
+        if let Some(danger) = self.danger {
+            theme.danger = danger;
+        }
+        theme
     }
 }
 
@@ -976,6 +999,31 @@ mod tests {
         assert_eq!(theme.accent, parse_hex("#0b57d0").unwrap());
         let dark = Theme::from_settings(&json!({ "themeAppearance": "dark" }));
         assert!(dark.appearance.is_dark());
+    }
+
+    #[test]
+    fn custom_text_danger_and_source_colors_apply() {
+        let theme = Theme::from_settings(&json!({
+            "themeAppearance": "dark",
+            "customTextColor": "#112233",
+            "customDangerColor": "#abcdef",
+            "customSourceColor": "#010203",
+            "themeTintFamily": "none"
+        }));
+        assert_eq!(theme.text, parse_hex("#112233").unwrap());
+        assert_eq!(theme.danger, parse_hex("#abcdef").unwrap());
+        let tinted = Theme::from_settings(&json!({
+            "themeAppearance": "dark",
+            "themeTintFamily": "primary",
+            "customPrimaryColor": "#1E97F3",
+            "customSourceColor": "#ff0000"
+        }));
+        let plain = Theme::from_settings(&json!({
+            "themeAppearance": "dark",
+            "themeTintFamily": "primary",
+            "customPrimaryColor": "#1E97F3"
+        }));
+        assert_ne!(tinted.bg_main, plain.bg_main);
     }
 
     #[test]

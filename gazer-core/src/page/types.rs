@@ -48,7 +48,7 @@ impl PageDim {
         }
     }
 
-    pub(crate) fn is_set(&self) -> bool {
+    pub fn is_set(&self) -> bool {
         self.unit != DimUnit::Unset
     }
 }

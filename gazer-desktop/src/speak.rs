@@ -40,8 +40,7 @@ impl SpeakPane {
         }
         let speech = settings::load_speech_config();
         crate::tts::configure(speech.clone());
-        let lint_config =
-            crate::harper::lint_job_config(&load.settings.dialect, &load.settings.dictionary);
+        let lint_config = crate::harper::lint_job_config_from(&load.settings);
         let settings_status = settings_line(&load);
         Self {
             phrase: crate::actions::Phrase::new(),
@@ -193,8 +192,7 @@ impl SpeakPane {
     pub fn settings_ui(&mut self, ui: &mut egui::Ui) {
         ui.label(&self.settings_status);
         if settings::speak_form(ui, &mut self.settings, &mut self.speak_draft) {
-            self.lint_config =
-                crate::harper::lint_job_config(&self.settings.dialect, &self.settings.dictionary);
+            self.lint_config = crate::harper::lint_job_config_from(&self.settings);
             gazer_predict::allow_words(&self.settings.dictionary);
         }
         if settings::speech_form(

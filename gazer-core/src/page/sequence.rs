@@ -421,6 +421,16 @@ impl ActionLoopBank {
         !self.loops.is_empty()
     }
 
+    /// Active-state keys currently lit by running loops.
+    #[must_use]
+    pub fn active_state_keys(&self) -> Vec<String> {
+        self.loops
+            .values()
+            .map(|entry| entry.active_state_key.clone())
+            .filter(|key| !key.is_empty())
+            .collect()
+    }
+
     /// Loops whose delay elapsed and that are not already in a pass.
     /// A loop past `LOOP_MAX_MS` is dropped instead of firing.
     pub fn due(&mut self, now_ms: i64) -> Vec<(String, String, Vec<PageAction>)> {

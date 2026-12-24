@@ -100,6 +100,8 @@ pub fn tap_button(name: &str) -> Result<(), String> {
 
 pub fn set_axis(axis: &str, value: f64) -> Result<(), String> {
     let axis = axis.trim().to_ascii_lowercase();
+    #[cfg(test)]
+    record_test_axis(&axis, value);
     with_pad(|pad| {
         match axis.as_str() {
             "lx" => pad.report.left_x = stick(value),
@@ -358,5 +360,36 @@ mod win_load {
     extern "system" {
         pub fn LoadLibraryW(name: *const u16) -> *mut std::ffi::c_void;
         pub fn FreeLibrary(module: *mut std::ffi::c_void) -> i32;
+    }
+}
+
+#[cfg(test)]
+fn test_axes() -> &'static std::sync::Mutex<std::collections::HashMap<String, f64>> {
+    static AXES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, f64>>> =
+        std::sync::OnceLock::new();
+    AXES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+#[cfg(test)]
+fn record_test_axis(axis: &str, value: f64) {
+    if let Ok(mut slot) = test_axes().lock() {
+        slot.insert(axis.to_string(), value);
+    }
+}
+
+/// Last value written to `axis` during this test process.
+#[cfg(test)]
+pub fn test_axis(axis: &str) -> Option<f64> {
+    test_axes()
+        .lock()
+        .ok()
+        .and_then(|slot| slot.get(&axis.trim().to_ascii_lowercase()).copied())
+}
+
+/// Clear recorded test axes.
+#[cfg(test)]
+pub fn reset_test_axes() {
+    if let Ok(mut slot) = test_axes().lock() {
+        slot.clear();
     }
 }
