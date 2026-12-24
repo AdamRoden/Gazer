@@ -2666,12 +2666,242 @@ pub enum SplashPhase {
     Done,
 }
 
+/// Splash nav chips. Next / Previous / Skip are dwell targets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SplashNav {
+    #[default]
+    None,
+    Prev,
+    Next,
+    Skip,
+}
+
+pub const SPLASH_NAV_DWELL_MS: i32 = 650;
+pub const SPLASH_NAV_STABLE_PX: f64 = 48.0;
+pub const SPLASH_BLUR_RADIUS: f64 = 28.0;
+pub const SPLASH_GAZE_RADIUS: f64 = 32.0;
+pub const SPLASH_WANTED_SCALE: f64 = 0.85;
+pub const SPLASH_MINI_TOP_PAD: f64 = 16.0;
+pub const SPLASH_CHIP_W: f64 = 200.0;
+pub const SPLASH_CHIP_H: f64 = 100.0;
+pub const SPLASH_CHIP_GAP: f64 = 14.0;
+pub const SPLASH_CHIP_RADIUS: f64 = 16.0;
+pub const SPLASH_STEP_COUNT: i32 = 6;
+
+/// One splash tour row. Matches Qt `splash::Spec`.
+#[derive(Debug, Clone, Copy)]
+pub struct SplashSpec {
+    pub intro_ms: i32,
+    pub auto_ms: i32,
+    pub recapture_ms: i32,
+    pub step: i32,
+    pub title: &'static str,
+    pub mini: bool,
+    pub scale_from_one: bool,
+    pub scale_to_one: bool,
+    pub open_menu: bool,
+    pub close_menu: bool,
+    pub open_more: bool,
+    pub suspend: i32,
+    pub welcome: bool,
+    pub callouts: bool,
+    pub gaze_cue: bool,
+}
+
+impl SplashPhase {
+    pub fn spec(self) -> SplashSpec {
+        match self {
+            SplashPhase::Welcome => SplashSpec {
+                intro_ms: 0,
+                auto_ms: 0,
+                recapture_ms: 480,
+                step: 1,
+                title: "Welcome",
+                mini: false,
+                scale_from_one: true,
+                scale_to_one: true,
+                open_menu: false,
+                close_menu: true,
+                open_more: false,
+                suspend: 0,
+                welcome: true,
+                callouts: false,
+                gaze_cue: false,
+            },
+            SplashPhase::Menu => SplashSpec {
+                intro_ms: 900,
+                auto_ms: 0,
+                recapture_ms: 480,
+                step: 2,
+                title: "Menu",
+                mini: true,
+                scale_from_one: true,
+                scale_to_one: false,
+                open_menu: false,
+                close_menu: true,
+                open_more: false,
+                suspend: 0,
+                welcome: true,
+                callouts: false,
+                gaze_cue: true,
+            },
+            SplashPhase::OpenMenu => SplashSpec {
+                intro_ms: 0,
+                auto_ms: 0,
+                recapture_ms: 420,
+                step: 3,
+                title: "Drawer",
+                mini: true,
+                scale_from_one: false,
+                scale_to_one: false,
+                open_menu: true,
+                close_menu: false,
+                open_more: false,
+                suspend: 0,
+                welcome: false,
+                callouts: false,
+                gaze_cue: true,
+            },
+            SplashPhase::Sleep => SplashSpec {
+                intro_ms: 850,
+                auto_ms: 0,
+                recapture_ms: 420,
+                step: 4,
+                title: "Sleep",
+                mini: true,
+                scale_from_one: false,
+                scale_to_one: false,
+                open_menu: false,
+                close_menu: false,
+                open_more: false,
+                suspend: 0,
+                welcome: false,
+                callouts: false,
+                gaze_cue: true,
+            },
+            SplashPhase::Suspend => SplashSpec {
+                intro_ms: 0,
+                auto_ms: 0,
+                recapture_ms: -1,
+                step: 5,
+                title: "Pause",
+                mini: true,
+                scale_from_one: false,
+                scale_to_one: false,
+                open_menu: false,
+                close_menu: false,
+                open_more: false,
+                suspend: 1,
+                welcome: false,
+                callouts: false,
+                gaze_cue: false,
+            },
+            SplashPhase::Callouts => SplashSpec {
+                intro_ms: 0,
+                auto_ms: 0,
+                recapture_ms: -1,
+                step: 6,
+                title: "Tools",
+                mini: true,
+                scale_from_one: false,
+                scale_to_one: false,
+                open_menu: false,
+                close_menu: false,
+                open_more: true,
+                suspend: 0,
+                welcome: false,
+                callouts: true,
+                gaze_cue: false,
+            },
+            SplashPhase::Fade => SplashSpec {
+                intro_ms: 0,
+                auto_ms: 480,
+                recapture_ms: -1,
+                step: 6,
+                title: "",
+                mini: false,
+                scale_from_one: false,
+                scale_to_one: true,
+                open_menu: false,
+                close_menu: false,
+                open_more: false,
+                suspend: 0,
+                welcome: false,
+                callouts: false,
+                gaze_cue: false,
+            },
+            SplashPhase::Done => SplashSpec {
+                intro_ms: 0,
+                auto_ms: 0,
+                recapture_ms: -1,
+                step: 6,
+                title: "",
+                mini: false,
+                scale_from_one: true,
+                scale_to_one: true,
+                open_menu: false,
+                close_menu: false,
+                open_more: false,
+                suspend: 0,
+                welcome: false,
+                callouts: false,
+                gaze_cue: false,
+            },
+        }
+    }
+}
+
+/// Centered Previous / Next / Skip cluster in screen-local pixels.
+pub fn splash_nav_cluster(screen: AssistRect) -> AssistRect {
+    let total_w = 3.0 * SPLASH_CHIP_W + 2.0 * SPLASH_CHIP_GAP;
+    AssistRect::new(
+        screen.x + screen.w * 0.5 - total_w * 0.5,
+        screen.y + screen.h * 0.5 - SPLASH_CHIP_H * 0.5,
+        total_w,
+        SPLASH_CHIP_H,
+    )
+}
+
+pub fn splash_nav_rect(screen: AssistRect, nav: SplashNav) -> AssistRect {
+    let cluster = splash_nav_cluster(screen);
+    let index = match nav {
+        SplashNav::Prev => 0.0,
+        SplashNav::Next => 1.0,
+        SplashNav::Skip => 2.0,
+        SplashNav::None => return AssistRect::new(0.0, 0.0, 0.0, 0.0),
+    };
+    AssistRect::new(
+        cluster.x + index * (SPLASH_CHIP_W + SPLASH_CHIP_GAP),
+        cluster.y,
+        SPLASH_CHIP_W,
+        SPLASH_CHIP_H,
+    )
+}
+
+pub fn splash_hit_nav(screen: AssistRect, x: f64, y: f64) -> SplashNav {
+    if splash_nav_rect(screen, SplashNav::Skip).contains(x, y) {
+        SplashNav::Skip
+    } else if splash_nav_rect(screen, SplashNav::Next).contains(x, y) {
+        SplashNav::Next
+    } else if splash_nav_rect(screen, SplashNav::Prev).contains(x, y) {
+        SplashNav::Prev
+    } else {
+        SplashNav::None
+    }
+}
+
 /// Startup splash / dock tour.
 #[derive(Debug, Clone)]
 pub struct SplashState {
     active: bool,
     phase: SplashPhase,
     elapsed_ms: i32,
+    nav_hit: SplashNav,
+    nav_progress: f64,
+    nav_tracking: bool,
+    nav_commit_x: f64,
+    nav_commit_y: f64,
+    nav_last_ms: i64,
 }
 
 impl Default for SplashState {
@@ -2680,6 +2910,12 @@ impl Default for SplashState {
             active: false,
             phase: SplashPhase::Done,
             elapsed_ms: 0,
+            nav_hit: SplashNav::None,
+            nav_progress: 0.0,
+            nav_tracking: false,
+            nav_commit_x: 0.0,
+            nav_commit_y: 0.0,
+            nav_last_ms: -1,
         }
     }
 }
@@ -2693,16 +2929,32 @@ impl SplashState {
         self.phase
     }
 
+    pub fn elapsed_ms(&self) -> i32 {
+        self.elapsed_ms
+    }
+
+    pub fn spec(&self) -> SplashSpec {
+        self.phase.spec()
+    }
+
+    pub fn nav_hit(&self) -> SplashNav {
+        self.nav_hit
+    }
+
+    pub fn nav_progress(&self) -> f64 {
+        self.nav_progress
+    }
+
     pub fn start(&mut self) {
         self.active = true;
         self.phase = SplashPhase::Welcome;
         self.elapsed_ms = 0;
+        self.reset_nav();
     }
 
     pub fn skip(&mut self) {
         if self.active && self.phase != SplashPhase::Fade && self.phase != SplashPhase::Done {
-            self.phase = SplashPhase::Fade;
-            self.elapsed_ms = 0;
+            self.enter(SplashPhase::Fade);
         }
     }
 
@@ -2710,21 +2962,7 @@ impl SplashState {
         self.active = false;
         self.phase = SplashPhase::Done;
         self.elapsed_ms = 0;
-    }
-
-    fn intro_ms(phase: SplashPhase) -> i32 {
-        match phase {
-            SplashPhase::Menu => 900,
-            SplashPhase::Sleep => 850,
-            _ => 0,
-        }
-    }
-
-    fn auto_ms(phase: SplashPhase) -> i32 {
-        match phase {
-            SplashPhase::Fade => 480,
-            _ => 0,
-        }
+        self.reset_nav();
     }
 
     fn next_phase(phase: SplashPhase) -> SplashPhase {
@@ -2739,18 +2977,59 @@ impl SplashState {
         }
     }
 
+    fn enter(&mut self, phase: SplashPhase) {
+        if phase == SplashPhase::Done {
+            self.cancel();
+            return;
+        }
+        self.phase = phase;
+        self.elapsed_ms = 0;
+        self.reset_nav();
+    }
+
+    pub fn prev_enabled(&self) -> bool {
+        self.phase != SplashPhase::Welcome && self.phase != SplashPhase::Done
+    }
+
+    pub fn next_enabled(&self) -> bool {
+        self.phase != SplashPhase::Fade && self.phase != SplashPhase::Done
+    }
+
     pub fn go_next(&mut self) {
         if !self.active {
             return;
         }
-        let intro = Self::intro_ms(self.phase);
+        let intro = self.phase.spec().intro_ms;
         if intro > 0 && self.elapsed_ms < intro {
             self.elapsed_ms = intro;
             return;
         }
         if self.phase < SplashPhase::Fade {
-            self.phase = Self::next_phase(self.phase);
-            self.elapsed_ms = 0;
+            self.enter(Self::next_phase(self.phase));
+        }
+    }
+
+    pub fn go_prev(&mut self) {
+        if !self.active || self.phase == SplashPhase::Welcome || self.phase == SplashPhase::Done {
+            return;
+        }
+        let mut phase = self.phase as u8;
+        while phase > 0 {
+            phase -= 1;
+            let prev = match phase {
+                0 => SplashPhase::Welcome,
+                1 => SplashPhase::Menu,
+                2 => SplashPhase::OpenMenu,
+                3 => SplashPhase::Sleep,
+                4 => SplashPhase::Suspend,
+                5 => SplashPhase::Callouts,
+                6 => SplashPhase::Fade,
+                _ => SplashPhase::Done,
+            };
+            if prev.spec().auto_ms == 0 {
+                self.enter(prev);
+                return;
+            }
         }
     }
 
@@ -2759,13 +3038,12 @@ impl SplashState {
             return;
         }
         self.elapsed_ms = self.elapsed_ms.saturating_add(dt_ms.max(0));
-        let auto = Self::auto_ms(self.phase);
+        let auto = self.phase.spec().auto_ms;
         if auto > 0 && self.elapsed_ms >= auto {
             if self.phase == SplashPhase::Fade {
                 self.cancel();
             } else {
-                self.phase = Self::next_phase(self.phase);
-                self.elapsed_ms = 0;
+                self.enter(Self::next_phase(self.phase));
             }
         }
     }
@@ -2788,6 +3066,135 @@ impl SplashState {
 
     pub fn enter_fade(&self) -> f64 {
         (f64::from(self.elapsed_ms) / 320.0).clamp(0.0, 1.0)
+    }
+
+    pub fn phase_t(&self) -> f64 {
+        let spec = self.phase.spec();
+        let dur = if spec.intro_ms > 0 {
+            spec.intro_ms
+        } else {
+            spec.auto_ms
+        };
+        if dur <= 0 {
+            1.0
+        } else {
+            (f64::from(self.elapsed_ms) / f64::from(dur)).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Drive Previous / Next / Skip dwell. Coordinates are screen-local.
+    pub fn on_gaze(&mut self, now_ms: i64, valid: bool, x: f64, y: f64, screen: AssistRect) {
+        if !self.active {
+            return;
+        }
+        let mut dt_sec = 0.016;
+        if self.nav_last_ms >= 0 {
+            dt_sec = ((now_ms - self.nav_last_ms) as f64 / 1000.0).clamp(0.004, 0.08);
+        }
+        self.nav_last_ms = now_ms;
+        if !valid {
+            self.reset_nav();
+            return;
+        }
+        let mut hit = splash_hit_nav(screen, x, y);
+        if (hit == SplashNav::Prev && !self.prev_enabled())
+            || (hit == SplashNav::Next && !self.next_enabled())
+        {
+            hit = SplashNav::None;
+        }
+        if hit != self.nav_hit {
+            self.nav_hit = hit;
+            self.reset_dwell();
+        }
+        if hit == SplashNav::None {
+            return;
+        }
+        if !self.sample_nav(x, y, dt_sec) {
+            return;
+        }
+        self.reset_nav();
+        self.activate_nav(hit);
+    }
+
+    /// Mouse click on a nav chip activates it immediately.
+    pub fn click_nav(&mut self, x: f64, y: f64, screen: AssistRect) -> bool {
+        if !self.active {
+            return false;
+        }
+        let hit = splash_hit_nav(screen, x, y);
+        if hit == SplashNav::None {
+            return false;
+        }
+        if (hit == SplashNav::Prev && !self.prev_enabled())
+            || (hit == SplashNav::Next && !self.next_enabled())
+        {
+            return true;
+        }
+        self.activate_nav(hit);
+        true
+    }
+
+    fn activate_nav(&mut self, hit: SplashNav) {
+        match hit {
+            SplashNav::Skip => self.skip(),
+            SplashNav::Next => self.go_next(),
+            SplashNav::Prev => self.go_prev(),
+            SplashNav::None => {}
+        }
+    }
+
+    fn reset_nav(&mut self) {
+        self.nav_hit = SplashNav::None;
+        self.reset_dwell();
+        self.nav_last_ms = -1;
+    }
+
+    fn reset_dwell(&mut self) {
+        self.nav_tracking = false;
+        self.nav_progress = 0.0;
+        self.nav_commit_x = 0.0;
+        self.nav_commit_y = 0.0;
+    }
+
+    fn sample_nav(&mut self, x: f64, y: f64, dt_sec: f64) -> bool {
+        if !self.nav_tracking {
+            self.nav_tracking = true;
+            self.nav_commit_x = x;
+            self.nav_commit_y = y;
+            self.nav_progress = 0.0;
+            return false;
+        }
+        let dx = x - self.nav_commit_x;
+        let dy = y - self.nav_commit_y;
+        let dist = (dx * dx + dy * dy).sqrt();
+        let dwell = f64::from(SPLASH_NAV_DWELL_MS);
+        if dist <= SPLASH_NAV_STABLE_PX {
+            self.nav_commit_x = self.nav_commit_x * 0.84 + x * 0.16;
+            self.nav_commit_y = self.nav_commit_y * 0.84 + y * 0.16;
+            self.nav_progress = (self.nav_progress + dt_sec * 1000.0 / dwell).clamp(0.0, 1.0);
+        } else {
+            let freeze = 80.0;
+            let cancel = 120.0;
+            let reverse = 1.6;
+            let bleed = if dist <= freeze {
+                reverse
+            } else if dist <= cancel {
+                reverse * 1.8
+            } else {
+                reverse * 2.6
+            };
+            self.nav_progress =
+                (self.nav_progress - dt_sec * 1000.0 / dwell * bleed).clamp(0.0, 1.0);
+            let pull = if dist <= freeze { 0.28 } else { 0.42 };
+            self.nav_commit_x = self.nav_commit_x * (1.0 - pull) + x * pull;
+            self.nav_commit_y = self.nav_commit_y * (1.0 - pull) + y * pull;
+            if self.nav_progress <= 0.001 {
+                self.nav_commit_x = x;
+                self.nav_commit_y = y;
+                self.nav_progress = 0.0;
+            }
+        }
+        self.nav_progress >= 1.0
     }
 }
 
@@ -3252,6 +3659,42 @@ mod tests {
         splash.tick(240);
         assert!(!splash.active());
         assert_eq!(splash.fade_alpha(), 0.0);
+    }
+
+    #[test]
+    fn splash_dwell_advances_and_skips() {
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        let mut splash = SplashState::default();
+        splash.start();
+        assert_eq!(splash.phase(), SplashPhase::Welcome);
+        assert!(!splash.prev_enabled());
+        let next = splash_nav_rect(screen, SplashNav::Next);
+        let (nx, ny) = (next.x + next.w * 0.5, next.y + next.h * 0.5);
+        splash.on_gaze(0, true, nx, ny, screen);
+        assert_eq!(splash.nav_hit(), SplashNav::Next);
+        let mut now = 0;
+        while now < 240 {
+            now += 16;
+            splash.on_gaze(now, true, nx, ny, screen);
+        }
+        assert!(splash.nav_progress() > 0.2 && splash.nav_progress() < 0.5);
+        while splash.phase() == SplashPhase::Welcome && now < 900 {
+            now += 16;
+            splash.on_gaze(now, true, nx, ny, screen);
+        }
+        assert_eq!(splash.phase(), SplashPhase::Menu);
+        splash.go_next();
+        assert_eq!(splash.phase(), SplashPhase::Menu);
+        splash.tick(900);
+        splash.go_next();
+        assert_eq!(splash.phase(), SplashPhase::OpenMenu);
+        splash.go_prev();
+        assert_eq!(splash.phase(), SplashPhase::Menu);
+        let skip = splash_nav_rect(screen, SplashNav::Skip);
+        assert!(splash.click_nav(skip.x + 10.0, skip.y + 10.0, screen));
+        assert_eq!(splash.phase(), SplashPhase::Fade);
+        splash.tick(480);
+        assert!(!splash.active());
     }
 
     #[test]
