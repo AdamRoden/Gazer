@@ -268,10 +268,7 @@ fn mouse_move(dx: i32, dy: i32, absolute: bool) -> Result<(), String> {
     if !absolute {
         return send_mouse(&[mouse_input(dx, dy, 0, MOVE)]);
     }
-    let origin_x = system_metric(76);
-    let origin_y = system_metric(77);
-    let width = system_metric(78).max(1);
-    let height = system_metric(79).max(1);
+    let (origin_x, origin_y, width, height) = virtual_desktop();
     let x = (dx - origin_x) * 65535 / (width - 1).max(1);
     let y = (dy - origin_y) * 65535 / (height - 1).max(1);
     send_mouse(&[mouse_input(x, y, 0, absolute_move_flags())])
@@ -494,7 +491,45 @@ pub(crate) fn cursor() -> Option<(i32, i32)> {
 }
 
 pub(crate) fn primary_pixels() -> (i32, i32) {
-    primary_metrics()
+    let (_, _, width, height) = crate::overlay::host_pixels();
+    (width, height)
+}
+
+/// Virtual desktop origin and size in pixels.
+pub(crate) fn virtual_desktop() -> (i32, i32, i32, i32) {
+    let desk = crate::overlay::virtual_desktop();
+    (
+        desk.left,
+        desk.top,
+        desk.width().max(1),
+        desk.height().max(1),
+    )
+}
+
+/// Host origin in virtual-desktop pixels.
+pub(crate) fn host_origin() -> (i32, i32) {
+    let (x, y, _, _) = crate::overlay::host_pixels();
+    (x, y)
+}
+
+thread_local! {
+    static PIXEL_SCROLL: std::cell::RefCell<crate::pixel_scroll::PixelScroller> =
+        std::cell::RefCell::new(crate::pixel_scroll::PixelScroller::new());
+}
+
+/// Pixel-level look-to-scroll. Discrete `<Scroll>` notches still use [`wheel`].
+pub(crate) fn pixel_scroll(dx: f64, dy: f64) -> Result<(), String> {
+    PIXEL_SCROLL.with(|slot| slot.borrow_mut().scroll_by(dx, dy))
+}
+
+/// Drop look-to-scroll remainder and probe state.
+pub(crate) fn pixel_scroll_reset() {
+    PIXEL_SCROLL.with(|slot| slot.borrow_mut().reset());
+}
+
+/// Release an in-progress pixel-scroll thumb drag.
+pub(crate) fn pixel_scroll_lift() {
+    PIXEL_SCROLL.with(|slot| slot.borrow_mut().lift());
 }
 
 #[cfg(windows)]
@@ -563,35 +598,10 @@ fn cursor_pos() -> Option<(i32, i32)> {
 }
 
 #[cfg(windows)]
-fn primary_metrics() -> (i32, i32) {
-    (system_metric(0), system_metric(1))
-}
-
-#[cfg(not(windows))]
-fn primary_metrics() -> (i32, i32) {
-    (1920, 1080)
-}
-
-#[cfg(windows)]
-fn system_metric(index: i32) -> i32 {
-    unsafe { GetSystemMetrics(index) }
-}
-
-#[cfg(not(windows))]
-fn system_metric(index: i32) -> i32 {
-    match index {
-        0 | 78 => 1920,
-        1 | 79 => 1080,
-        _ => 0,
-    }
-}
-
-#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
     fn MapVirtualKeyW(code: u32, map: u32) -> u32;
-    fn GetSystemMetrics(index: i32) -> i32;
     fn GetCursorPos(point: *mut WinPoint) -> i32;
     fn GetAsyncKeyState(vk: i32) -> i16;
 }

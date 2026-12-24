@@ -4,11 +4,11 @@
 //! captures pixels and turns machine events into inject / session changes.
 
 use gazer_core::assist::{
-    take_wheel_units, zoom_resolved_level, zoom_uses_mag_pick, AssistRect, AssistSample, ClickLoop,
-    ComboEvent, ComboMouse, DwellSuspendState, GazeFollow, GazeFollowProfile, GazeReticle,
-    LeftDrag, LeftDragEvent, LeftDragPhase, LookToDest, LookToMapSettings, LookToMaps,
-    LookToOutput, LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState,
-    SplashPhase, SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
+    zoom_resolved_level, zoom_uses_mag_pick, AssistRect, AssistSample, ClickLoop, ComboEvent,
+    ComboMouse, DwellSuspendState, GazeFollow, GazeFollowProfile, GazeReticle, LeftDrag,
+    LeftDragEvent, LeftDragPhase, LookToDest, LookToMapSettings, LookToMaps, LookToOutput,
+    LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState, SplashPhase,
+    SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
 };
 use gazer_core::page::{MoveMode, PageAction, ZoomMode};
 
@@ -49,8 +49,6 @@ pub struct AssistRuntime {
     arm_zoom_level: i32,
     pick_flash_until_ms: i64,
     pick_flash_at: Option<(f64, f64)>,
-    scroll_rem_v: f64,
-    scroll_rem_h: f64,
     last_ms: i64,
     splash_started: bool,
     view_w: f64,
@@ -97,8 +95,6 @@ impl AssistRuntime {
             arm_zoom_level: 0,
             pick_flash_until_ms: 0,
             pick_flash_at: None,
-            scroll_rem_v: 0.0,
-            scroll_rem_h: 0.0,
             last_ms: -1,
             splash_started: false,
             view_w: 1.0,
@@ -121,16 +117,18 @@ impl AssistRuntime {
     }
 
     pub fn view_to_px(&self, x: f64, y: f64) -> (i32, i32) {
+        let (ox, oy) = inject::host_origin();
         (
-            (x * self.pix_w / self.view_w).round() as i32,
-            (y * self.pix_h / self.view_h).round() as i32,
+            ox + (x * self.pix_w / self.view_w).round() as i32,
+            oy + (y * self.pix_h / self.view_h).round() as i32,
         )
     }
 
     pub fn px_to_view(&self, x: i32, y: i32) -> (f64, f64) {
+        let (ox, oy) = inject::host_origin();
         (
-            f64::from(x) * self.view_w / self.pix_w,
-            f64::from(y) * self.view_h / self.pix_h,
+            f64::from(x - ox) * self.view_w / self.pix_w,
+            f64::from(y - oy) * self.view_h / self.pix_h,
         )
     }
 
@@ -413,16 +411,23 @@ impl AssistRuntime {
             apply_look_output(
                 dest,
                 out,
-                &mut self.scroll_rem_v,
-                &mut self.scroll_rem_h,
                 self.pix_w / self.view_w,
                 self.pix_h / self.view_h,
             );
+            if dest == LookToDest::Scroll && (out.paused || !out.engaged) {
+                inject::pixel_scroll_lift();
+            }
             if action == Some(LtsMenuAction::Reset) || self.maps.map(dest).replacing() {
                 self.look_placing = Some(dest);
             }
             if action == Some(LtsMenuAction::Quit) {
                 self.maps.map_mut(dest).set_enabled(false);
+                if dest == LookToDest::Scroll {
+                    inject::pixel_scroll_reset();
+                }
+            }
+            if action == Some(LtsMenuAction::Reset) && dest == LookToDest::Scroll {
+                inject::pixel_scroll_reset();
             }
         }
 
@@ -577,15 +582,15 @@ impl AssistRuntime {
 
     fn drag_start_point(&self, action: &PageAction) -> (i32, i32) {
         if action.move_x.is_set() && action.move_y.is_set() {
-            let (pix_w, pix_h) = inject::primary_pixels();
-            let space = gazer_core::page::MoveSpace::primary(pix_w, pix_h);
+            let space = crate::overlay::move_space();
             if let Some(point) = gazer_core::page::resolve_move_coords(
                 &action.move_x,
                 &action.move_y,
                 action.move_mode == MoveMode::Relative,
                 space,
             ) {
-                return point;
+                let (vx, vy) = self.px_to_view(point.0, point.1);
+                return (vx.round() as i32, vy.round() as i32);
             }
         }
         inject::cursor()
@@ -741,8 +746,7 @@ impl AssistRuntime {
         self.combo_placing = false;
         self.look_placing = None;
         self.follow.set_enabled(false);
-        self.scroll_rem_v = 0.0;
-        self.scroll_rem_h = 0.0;
+        inject::pixel_scroll_reset();
         let _ = vigem::set_axis("lx", 0.0);
         let _ = vigem::set_axis("ly", 0.0);
         let _ = vigem::set_axis("rx", 0.0);
@@ -801,6 +805,9 @@ fn arm_map(runtime: &mut AssistRuntime, dest: LookToDest, on: bool) {
     } else if runtime.look_placing == Some(dest) {
         runtime.look_placing = None;
     }
+    if dest == LookToDest::Scroll && !on {
+        inject::pixel_scroll_reset();
+    }
 }
 
 fn parse_look_command(name: &str) -> Option<(LookToDest, LtsMenuAction)> {
@@ -835,25 +842,13 @@ fn parse_look_command(name: &str) -> Option<(LookToDest, LtsMenuAction)> {
     Some((rest.0, action))
 }
 
-fn apply_look_output(
-    dest: LookToDest,
-    out: LookToOutput,
-    rem_v: &mut f64,
-    rem_h: &mut f64,
-    scale_x: f64,
-    scale_y: f64,
-) {
+fn apply_look_output(dest: LookToDest, out: LookToOutput, scale_x: f64, scale_y: f64) {
     match dest {
         LookToDest::Scroll => {
-            *rem_v += out.scroll_v_px;
-            *rem_h += out.scroll_h_px;
-            let units_v = take_wheel_units(rem_v);
-            let units_h = take_wheel_units(rem_h);
-            if units_v != 0 {
-                let _ = inject::wheel_units(units_v, false);
-            }
-            if units_h != 0 {
-                let _ = inject::wheel_units(units_h, true);
+            if out.scroll_v_px.abs() > 1e-6 || out.scroll_h_px.abs() > 1e-6 {
+                let _ = inject::pixel_scroll(out.scroll_h_px, out.scroll_v_px);
+            } else {
+                inject::pixel_scroll_lift();
             }
         }
         LookToDest::Mouse => {
@@ -932,8 +927,8 @@ static STARTUP_DESKTOP: std::sync::OnceLock<Option<SplashBitmap>> = std::sync::O
 /// includes the topmost host, so the glass becomes a picture of itself.
 pub fn remember_desktop() {
     let _ = STARTUP_DESKTOP.get_or_init(|| {
-        let (width, height) = inject::primary_pixels();
-        capture(0, 0, width, height).map(|rgba| SplashBitmap {
+        let (origin_x, origin_y, width, height) = crate::overlay::host_pixels();
+        capture(origin_x, origin_y, width, height).map(|rgba| SplashBitmap {
             width: width.max(1) as u32,
             height: height.max(1) as u32,
             rgba,

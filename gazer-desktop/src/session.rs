@@ -179,6 +179,7 @@ pub struct Session {
     pending_close: Option<String>,
     devices: Vec<PlaybackDevice>,
     vigem_caption: String,
+    volume: crate::volume::SystemVolume,
 }
 
 impl Session {
@@ -243,9 +244,13 @@ impl Session {
             link_open: false,
             link_click: false,
             pending_close: None,
+            volume: crate::volume::SystemVolume::open(),
         };
         session.compose = crate::compose::ComposeState::load();
         session.configure_speech();
+        let _ = session
+            .volume
+            .set_device_key(&session.desktop.speech_output_id);
         session
     }
 
@@ -305,6 +310,7 @@ impl Session {
             link_open: false,
             link_click: false,
             pending_close: None,
+            volume: crate::volume::SystemVolume::mock(),
         }
     }
 
@@ -314,6 +320,28 @@ impl Session {
 
     pub fn apply_desktop(&mut self, desktop: &DesktopSettings) {
         self.desktop = desktop.clone().clamped();
+        let _ = self.volume.set_device_key(&self.desktop.speech_output_id);
+    }
+
+    /// Speak-output master volume, 0–100. Mute reads as 0.
+    #[must_use]
+    pub fn volume_percent(&self) -> i32 {
+        self.volume.percent()
+    }
+
+    /// True when the Speak output endpoint is muted.
+    #[must_use]
+    pub fn volume_muted(&self) -> bool {
+        self.volume.muted()
+    }
+
+    pub fn volume_mut(&mut self) -> &mut crate::volume::SystemVolume {
+        &mut self.volume
+    }
+
+    /// Run a `volume.*` command against the Speak output endpoint.
+    pub fn apply_volume_command(&mut self, name: &str) -> Option<String> {
+        crate::volume::apply_command(&mut self.volume, name)
     }
 
     pub fn desktop(&self) -> &DesktopSettings {
@@ -408,6 +436,7 @@ impl Session {
             "lookToLeftStick" => self.assist.look_to_left,
             "lookToRightStick" => self.assist.look_to_right,
             "lookToScroll.suspended" => self.live.look_scroll_suspended,
+            "volume.mute" | "volume.muted" => self.volume_muted(),
             "magnifier" => self.assist.magnifier,
             "mouseMoveMagPick" => self.assist.mag_pick,
             "mouseMoveMagPickCenter" => self.mag_pick_center_on_dwell(),
@@ -1048,6 +1077,9 @@ impl Session {
     }
 
     pub fn label(&self, key: &str) -> String {
+        if key == "volume" {
+            return crate::volume::format_percent(self.volume.percent());
+        }
         setting_label(&self.doc, key)
     }
 
@@ -2936,6 +2968,7 @@ mod tests {
             link_open: false,
             link_click: false,
             pending_close: None,
+            volume: crate::volume::SystemVolume::mock(),
         };
         let desktop = gazer_core::DesktopSettings {
             scan_grace_ms: 180,
@@ -3003,6 +3036,7 @@ mod tests {
             link_open: false,
             link_click: false,
             pending_close: None,
+            volume: crate::volume::SystemVolume::mock(),
         };
         assert!(!session.prop("expanded"));
         assert!(!session.prop("dwellSuspend"));
