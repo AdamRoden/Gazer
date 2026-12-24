@@ -22,7 +22,7 @@ pub enum State {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)]
 pub enum Event {
     BeatFresh,
     BeatStale,
@@ -259,10 +259,7 @@ fn kill(pid: u32) -> bool {
 
 #[cfg(windows)]
 mod windows_guard {
-    use super::{
-        alive, classify_beat, crash_loop_tripped, kill, now_ms, recover, release_stuck_inputs,
-        step, Action, Beat, Event, State, HUNG_MS, POLL_MS,
-    };
+    use super::{classify_beat, recover, step, Action, Beat, Event, State, HUNG_MS, POLL_MS};
 
     const WM_HOTKEY: u32 = 0x0312;
     const WM_DESTROY: u32 = 0x0002;
@@ -279,6 +276,7 @@ mod windows_guard {
     const WS_EX_NOACTIVATE: u32 = 0x0800_0000;
 
     #[derive(Clone, Copy, PartialEq, Eq)]
+    #[allow(dead_code)]
     enum Overlay {
         Hidden,
         Yield,
@@ -321,7 +319,7 @@ mod windows_guard {
                     if matches!(classify_beat(), Beat::Missing) && seen_host {
                         break;
                     }
-                    if matches!(classify_beat(), Beat::Dead(pid) if { seen_host = true; true }) {
+                    if matches!(classify_beat(), Beat::Dead(_pid) if { seen_host = true; true }) {
                         if let Beat::Dead(pid) = classify_beat() {
                             recover_win(pid, &mut deaths, &mut state, &mut overlay, &mut mode);
                         }

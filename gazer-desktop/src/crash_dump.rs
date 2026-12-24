@@ -185,7 +185,7 @@ mod windows_dump {
                 process,
                 pid,
                 file,
-                0x0000 | 0x0040,
+                0x0040,
                 ex_ptr,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -209,7 +209,7 @@ mod windows_dump {
         if proc.is_null() {
             return None;
         }
-        Some(unsafe { std::mem::transmute(proc) })
+        Some(unsafe { std::mem::transmute::<*mut std::ffi::c_void, MiniDumpWriteDumpFn>(proc) })
     }
 
     #[link(name = "kernel32")]
