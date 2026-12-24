@@ -4,11 +4,13 @@
 //! captures pixels and turns machine events into inject / session changes.
 
 use gazer_core::assist::{
-    AssistRect, AssistSample, ClickLoop, ComboEvent, ComboMouse, DwellSuspendState, GazeFollow,
-    GazeFollowProfile, GazeReticle, LeftDrag, LeftDragEvent, LeftDragPhase, LookToDest, LookToMaps,
-    LookToOutput, LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState,
-    SplashPhase, SplashState, TrackingLossState, LTS_PIXELS_PER_NOTCH, SPLASH_BLUR_RADIUS,
+    zoom_resolved_level, zoom_uses_mag_pick, AssistRect, AssistSample, ClickLoop, ComboEvent,
+    ComboMouse, DwellSuspendState, GazeFollow, GazeFollowProfile, GazeReticle, LeftDrag,
+    LeftDragEvent, LeftDragPhase, LookToDest, LookToMapSettings, LookToMaps, LookToOutput,
+    LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState, SplashPhase,
+    SplashState, TrackingLossState, LTS_PIXELS_PER_NOTCH, SPLASH_BLUR_RADIUS,
 };
+use gazer_core::page::{DimUnit, MoveMode, PageAction, ZoomMode};
 
 use crate::inject;
 use crate::vigem;
@@ -39,6 +41,12 @@ pub struct AssistRuntime {
     pending_left_drag: bool,
     pending_click: Option<String>,
     pending_move: bool,
+    pending_drag_end: Option<(i32, i32)>,
+    place_finished: bool,
+    settings_mag_pick: bool,
+    pick_zoom: f64,
+    arm_zoom_mode: ZoomMode,
+    arm_zoom_level: i32,
     pick_flash_until_ms: i64,
     pick_flash_at: Option<(f64, f64)>,
     scroll_rem_v: f64,
@@ -81,6 +89,12 @@ impl AssistRuntime {
             pending_left_drag: false,
             pending_click: None,
             pending_move: false,
+            pending_drag_end: None,
+            place_finished: false,
+            settings_mag_pick: false,
+            pick_zoom: 4.0,
+            arm_zoom_mode: ZoomMode::Settings,
+            arm_zoom_level: 0,
             pick_flash_until_ms: 0,
             pick_flash_at: None,
             scroll_rem_v: 0.0,
@@ -196,6 +210,7 @@ impl AssistRuntime {
         mag_dwell_ms: i32,
         move_dwell_ms: i32,
     ) {
+        self.settings_mag_pick = mag_pick;
         self.mag.mag_enabled = mag_pick;
         arm_map(self, LookToDest::Scroll, look_scroll);
         arm_map(self, LookToDest::Mouse, look_mouse);
@@ -228,6 +243,7 @@ impl AssistRuntime {
             || self.pending_left_drag
             || self.pending_click.is_some()
             || self.pending_move
+            || self.pending_drag_end.is_some()
     }
 
     pub fn owns_gaze(&self) -> bool {
@@ -295,10 +311,12 @@ impl AssistRuntime {
             || self.look_placing.is_some()
             || self.click_loop.armed()
             || self.pending_left_drag
-            || self.pending_click.is_some();
+            || self.pending_click.is_some()
+            || self.pending_move;
         if wants_place && valid && !pause_input && !self.mag.armed() && !self.drag.active() {
-            self.mag
-                .arm(self.mag.mag_enabled && !self.combo_placing && self.look_placing.is_none());
+            let mag = self.arm_uses_mag() && !self.combo_placing && self.look_placing.is_none();
+            let zoom = zoom_resolved_level(self.arm_zoom_mode, self.arm_zoom_level, self.pick_zoom);
+            self.mag.arm_with_zoom(mag, zoom);
             self.mag.dwell_ms = dwell_ms.max(1);
         }
 
@@ -426,51 +444,178 @@ impl AssistRuntime {
         }
         if self.pending_move {
             self.pending_move = false;
+            self.place_finished = true;
+            self.clear_arm_zoom();
             return;
         }
         if let Some(button) = self.pending_click.take() {
             let _ = inject::click(&button, 1);
+            self.place_finished = true;
+            self.clear_arm_zoom();
             return;
         }
         if self.pending_left_drag {
             self.pending_left_drag = false;
             let _ = inject::button("left", true);
             self.drag.begin(x, y);
+            self.finish_pending_drag_end();
+            self.place_finished = true;
+            self.clear_arm_zoom();
             return;
         }
         if self.click_loop.armed() && self.drag.phase == LeftDragPhase::Idle {
             let _ = inject::click("left", 1);
-            self.mag.arm(self.mag.mag_enabled);
+            self.mag.arm(self.settings_mag_pick);
         }
     }
 
+    fn finish_pending_drag_end(&mut self) {
+        let Some((ex, ey)) = self.pending_drag_end.take() else {
+            return;
+        };
+        let (px, py) = self.view_to_px(f64::from(ex), f64::from(ey));
+        let _ = inject::move_to(px, py);
+        let _ = inject::button("left", false);
+        let _ = self.drag.cancel();
+    }
+
     pub fn arm_left_drag(&mut self) {
-        if self.drag.active() {
+        if self.drag.active() || self.pending_left_drag {
             let _ = self.drag.cancel();
             let _ = inject::button("left", false);
+            self.pending_left_drag = false;
+            self.pending_drag_end = None;
+            self.mag.cancel();
             return;
         }
         self.pending_left_drag = true;
-        self.mag.arm(self.mag.mag_enabled);
+        self.arm_zoom_mode = ZoomMode::Settings;
+        self.arm_zoom_level = 0;
+        let zoom = self.pick_zoom;
+        self.mag.arm_with_zoom(self.settings_mag_pick, zoom);
+    }
+
+    /// XML `LeftDrag` / `leftDragFrom` / `leftDragTo`.
+    pub fn arm_xml_left_drag(&mut self, action: &PageAction) {
+        if self.drag.active() || self.pending_left_drag {
+            let _ = self.drag.cancel();
+            let _ = inject::button("left", false);
+            self.pending_left_drag = false;
+            self.pending_drag_end = None;
+            self.mag.cancel();
+            return;
+        }
+        let gaze_start = action.drag_to || action.move_mode == MoveMode::Gaze;
+        let gaze_end = !action.drag_to || action.move_mode == MoveMode::Gaze;
+        if !gaze_end {
+            self.pending_drag_end = Some(self.drag_end_point(action));
+        } else {
+            self.pending_drag_end = None;
+        }
+        if gaze_start {
+            self.pending_left_drag = true;
+            self.arm_zoom_mode = ZoomMode::Settings;
+            self.mag
+                .arm_with_zoom(self.settings_mag_pick, self.pick_zoom);
+            return;
+        }
+        let (vx, vy) = self.drag_start_point(action);
+        let (px, py) = self.view_to_px(f64::from(vx), f64::from(vy));
+        let _ = inject::move_to(px, py);
+        let _ = inject::button("left", true);
+        self.drag.begin(vx, vy);
+        self.finish_pending_drag_end();
+        self.place_finished = true;
+    }
+
+    fn drag_start_point(&self, action: &PageAction) -> (i32, i32) {
+        if action.move_x.unit != DimUnit::Unset && action.move_y.unit != DimUnit::Unset {
+            return (
+                action.move_x.value.round() as i32,
+                action.move_y.value.round() as i32,
+            );
+        }
+        inject::cursor()
+            .map(|(px, py)| {
+                let (vx, vy) = self.px_to_view(px, py);
+                (vx.round() as i32, vy.round() as i32)
+            })
+            .unwrap_or((0, 0))
+    }
+
+    fn drag_end_point(&self, action: &PageAction) -> (i32, i32) {
+        self.drag_start_point(action)
     }
 
     pub fn arm_click_loop(&mut self) {
         self.click_loop.toggle();
         if self.click_loop.armed() {
-            self.mag.arm(self.mag.mag_enabled);
+            self.arm_zoom_mode = ZoomMode::Settings;
+            self.mag
+                .arm_with_zoom(self.settings_mag_pick, self.pick_zoom);
         } else {
             self.mag.cancel();
         }
     }
 
     pub fn arm_gaze_click(&mut self, button: &str) {
+        self.arm_gaze_click_zoom(button, ZoomMode::Settings, 0);
+    }
+
+    pub fn arm_gaze_click_zoom(&mut self, button: &str, mode: ZoomMode, level: i32) {
         self.pending_click = Some(button.to_string());
-        self.mag.arm(self.mag.mag_enabled);
+        self.pending_move = false;
+        self.arm_zoom_mode = mode;
+        self.arm_zoom_level = level;
+        let mag = zoom_uses_mag_pick(mode, level, self.settings_mag_pick);
+        let zoom = zoom_resolved_level(mode, level, self.pick_zoom);
+        self.mag.arm_with_zoom(mag, zoom);
     }
 
     pub fn arm_gaze_move(&mut self) {
+        self.arm_gaze_move_zoom(ZoomMode::Settings, 0);
+    }
+
+    pub fn arm_gaze_move_zoom(&mut self, mode: ZoomMode, level: i32) {
         self.pending_move = true;
-        self.mag.arm(self.mag.mag_enabled);
+        self.pending_click = None;
+        self.arm_zoom_mode = mode;
+        self.arm_zoom_level = level;
+        let mag = zoom_uses_mag_pick(mode, level, self.settings_mag_pick);
+        let zoom = zoom_resolved_level(mode, level, self.pick_zoom);
+        self.mag.arm_with_zoom(mag, zoom);
+    }
+
+    fn arm_uses_mag(&self) -> bool {
+        zoom_uses_mag_pick(
+            self.arm_zoom_mode,
+            self.arm_zoom_level,
+            self.settings_mag_pick,
+        )
+    }
+
+    fn clear_arm_zoom(&mut self) {
+        self.arm_zoom_mode = ZoomMode::Settings;
+        self.arm_zoom_level = 0;
+    }
+
+    pub fn take_place_finished(&mut self) -> bool {
+        let done = self.place_finished;
+        self.place_finished = false;
+        done
+    }
+
+    pub fn sync_pick_window(&mut self, zoom: f64, window_px: i32, round: bool) {
+        self.pick_zoom = zoom.clamp(1.25, 8.0);
+        self.mag.window_px = window_px;
+        self.mag.round_window = round;
+        if !self.mag.armed() {
+            self.mag.zoom = self.pick_zoom;
+        }
+    }
+
+    pub fn apply_look_settings(&mut self, dest: LookToDest, cfg: LookToMapSettings) {
+        self.maps.map_mut(dest).set_config(cfg);
     }
 
     pub fn pick_flashing(&self, now_ms: i64) -> bool {
@@ -486,6 +631,9 @@ impl AssistRuntime {
         self.pending_click = None;
         self.pending_move = false;
         self.pending_left_drag = false;
+        self.pending_drag_end = None;
+        self.place_finished = false;
+        self.clear_arm_zoom();
         if self.drag.active() {
             let _ = self.drag.cancel();
             let _ = inject::button("left", false);
@@ -767,4 +915,45 @@ extern "system" {
 extern "system" {
     fn GetDC(hwnd: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
     fn ReleaseDC(hwnd: *mut std::ffi::c_void, dc: *mut std::ffi::c_void) -> i32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gazer_core::assist::MagPickPhase;
+    use gazer_core::page::ZoomMode;
+
+    fn armed_runtime() -> AssistRuntime {
+        let mut runtime = AssistRuntime::new();
+        runtime.set_space(1920.0, 1080.0, 1920, 1080);
+        runtime.settings_mag_pick = false;
+        runtime
+    }
+
+    #[test]
+    fn xml_move_to_gaze_arms_dwell_instead_of_firing() {
+        let mut runtime = armed_runtime();
+        runtime.arm_gaze_move_zoom(ZoomMode::Settings, 0);
+        assert!(runtime.placing());
+        assert!(runtime.mag.armed());
+        assert_eq!(runtime.mag.phase, MagPickPhase::Direct);
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        runtime.tick(0, true, 400.0, 300.0, false, screen, None, false, 200);
+        runtime.tick(16, true, 520.0, 340.0, false, screen, None, false, 200);
+        assert!(runtime.placing());
+        assert!(!runtime.take_place_finished());
+        assert!(runtime.pending_move);
+    }
+
+    #[test]
+    fn xml_click_zoom_zero_stays_direct_and_level_opens_mag() {
+        let mut runtime = armed_runtime();
+        runtime.settings_mag_pick = true;
+        runtime.arm_gaze_click_zoom("left", ZoomMode::Off, 0);
+        assert_eq!(runtime.mag.phase, MagPickPhase::Direct);
+
+        runtime.arm_gaze_click_zoom("right", ZoomMode::Level, 4);
+        assert_eq!(runtime.mag.phase, MagPickPhase::MagRegion);
+        assert!((runtime.mag.zoom - 4.0).abs() < f64::EPSILON);
+    }
 }

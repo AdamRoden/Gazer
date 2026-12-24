@@ -5,9 +5,9 @@
 use eframe::egui;
 use gazer_core::assist::{
     point_on_ray, splash_nav_rect, AssistRect, ComboMouse, ComboSlice, DragChoice, LeftDrag,
-    LookToDest, LookToMaps, LookToScroll, MagPickPhase, PieBand, PieLayout, RescueState, SplashNav,
-    SplashPhase, SplashState, TrackingLossState, SPLASH_CHIP_RADIUS, SPLASH_GAZE_RADIUS,
-    SPLASH_MINI_TOP_PAD, SPLASH_STEP_COUNT, SPLASH_WANTED_SCALE,
+    LeftDragPhase, LookToDest, LookToMaps, LookToScroll, MagPickPhase, PieBand, PieLayout,
+    RescueState, SplashNav, SplashPhase, SplashState, TrackingLossState, SPLASH_CHIP_RADIUS,
+    SPLASH_GAZE_RADIUS, SPLASH_MINI_TOP_PAD, SPLASH_STEP_COUNT, SPLASH_WANTED_SCALE,
 };
 
 use crate::assist::{self, AssistRuntime, SplashBitmap};
@@ -24,6 +24,40 @@ fn color32(color: Rgba) -> egui::Color32 {
 
 fn with_alpha(color: Rgba, alpha: u8) -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(color.r, color.g, color.b, alpha)
+}
+
+/// Live magnifier lens size and zoom from settings.
+#[derive(Clone, Copy)]
+pub struct LensPaint {
+    pub size: f32,
+    pub zoom: f32,
+}
+
+/// ComboMouse / look-to pie fills.
+#[derive(Clone, Copy)]
+pub struct PieColors {
+    pub inner: Rgba,
+    pub outer: Rgba,
+}
+
+impl PieColors {
+    pub fn from_session(session: &Session, theme: &Theme) -> Self {
+        let canvas = theme.bg_main;
+        Self {
+            inner: theme
+                .resolve_token(&session.combo_inner_color(), canvas)
+                .unwrap_or(Rgba::rgba(51, 170, 255, 102)),
+            outer: theme
+                .resolve_token(&session.combo_outer_color(), canvas)
+                .unwrap_or(Rgba::rgba(255, 170, 51, 102)),
+        }
+    }
+}
+
+fn push_hit(painted: &mut Vec<egui::Rect>, rect: egui::Rect, interactive: bool) {
+    if interactive {
+        painted.push(rect);
+    }
 }
 
 /// Mouse pick marker, progress, and activation flash.
@@ -83,6 +117,8 @@ pub fn paint(
     aim: Option<(f64, f64)>,
     dwell_progress: f64,
     pick: PickPaint,
+    lens: LensPaint,
+    pies: PieColors,
     targets: &[BoardTarget],
     pause_gaps: &[egui::Rect],
 ) {
@@ -100,34 +136,46 @@ pub fn paint(
     if runtime.rescue.mode() != gazer_core::assist::RescueMode::Hidden {
         paint_rescue(painter, viewport, &runtime.rescue, now_ms, theme, painted);
     }
-    paint_look_maps(ui, painter, viewport, &runtime.maps, theme, icons, painted);
+    paint_look_maps(
+        ui,
+        painter,
+        viewport,
+        &runtime.maps,
+        theme,
+        icons,
+        painted,
+        pies,
+    );
     if runtime.combo.wheel_visible() {
-        paint_combo(ui, painter, viewport, &runtime.combo, theme, icons, painted);
+        paint_combo(
+            ui,
+            painter,
+            viewport,
+            &runtime.combo,
+            theme,
+            icons,
+            painted,
+            pies,
+        );
     }
     if runtime.mag.phase == MagPickPhase::MagPoint {
-        paint_mag_pick(ui, painter, viewport, runtime, theme, painted);
+        paint_mag_pick(ui, painter, viewport, runtime, theme, aim, now_ms, &pick);
     }
-    paint_mouse_pick(painter, viewport, runtime, aim, now_ms, &pick, painted);
+    if runtime.mag.phase != MagPickPhase::MagPoint {
+        paint_mouse_pick(painter, viewport, runtime, aim, now_ms, &pick);
+    }
     if runtime.drag.active() {
-        paint_left_drag(painter, viewport, &runtime.drag, theme, painted);
+        paint_left_drag(ui, painter, viewport, &runtime.drag, theme, icons, painted);
     }
     if show_magnifier {
-        paint_magnifier(ui, painter, viewport, runtime, theme, painted, aim);
+        paint_magnifier(ui, painter, viewport, runtime, theme, aim, lens);
     }
     if runtime.reticle.enabled() {
         if let Some((x, y)) = runtime.reticle.position().or(aim) {
-            paint_reticle(
-                painter,
-                viewport,
-                x,
-                y,
-                runtime.reticle.opacity(),
-                dwell_progress,
-                theme,
-                painted,
-            );
+            paint_reticle(painter, viewport, x, y, runtime.reticle.opacity(), theme);
         }
     }
+    let _ = dwell_progress;
 }
 
 fn ensure_splash_texture(
@@ -771,6 +819,7 @@ fn paint_rescue(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_look_maps(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -779,6 +828,7 @@ fn paint_look_maps(
     theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
+    pies: PieColors,
 ) {
     for dest in [
         LookToDest::Scroll,
@@ -790,10 +840,11 @@ fn paint_look_maps(
         if !map.enabled() || !map.has_origin() {
             continue;
         }
-        paint_look_map(ui, painter, viewport, map, theme, icons, painted);
+        paint_look_map(ui, painter, viewport, map, theme, icons, painted, pies);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_look_map(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -802,6 +853,7 @@ fn paint_look_map(
     theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
+    pies: PieColors,
 ) {
     let (ox, oy) = map.origin();
     let origin = viewport.min + egui::vec2(ox as f32, oy as f32);
@@ -828,41 +880,35 @@ fn paint_look_map(
             false,
             -1,
             (0.0, 0.0),
+            pies,
         );
-        painted.push(egui::Rect::from_center_size(
-            origin,
-            egui::vec2(
-                map.pie_layout().pie_outer as f32 * 2.0 + 20.0,
-                map.pie_layout().pie_outer as f32 * 2.0 + 20.0,
+        push_hit(
+            painted,
+            egui::Rect::from_center_size(
+                origin,
+                egui::vec2(
+                    map.pie_layout().pie_outer as f32 * 2.0 + 20.0,
+                    map.pie_layout().pie_outer as f32 * 2.0 + 20.0,
+                ),
             ),
-        ));
+            true,
+        );
         return;
     }
-    let hub = map.config().hub_px.max(8) as f32;
-    painter.circle_stroke(origin, hub, egui::Stroke::new(2.4, color32(theme.progress)));
-    if map.suspended() {
-        painter.circle_filled(origin, hub * 0.45, with_alpha(theme.progress, 90));
+    if !map.suspended() && map.config().chrome_inner.shown() {
+        paint_look_orb(painter, origin, map, theme);
     }
-    painted.push(egui::Rect::from_center_size(
-        origin,
-        egui::vec2(hub * 2.0 + 16.0, hub * 2.0 + 16.0),
-    ));
-    let dead = map.config().deadzone_px as f32;
-    painter.circle_stroke(
-        origin,
-        dead,
-        egui::Stroke::new(2.0, with_alpha(theme.progress, 140)),
-    );
-    painted.push(egui::Rect::from_center_size(
-        origin,
-        egui::vec2(dead * 2.0 + 16.0, dead * 2.0 + 16.0),
-    ));
+    if map.config().chrome_pause.shown() {
+        paint_look_activator(ui, painter, origin, map, theme, icons);
+    }
+    let _ = painted;
 }
 
 fn speed_label(map: &LookToScroll) -> String {
     format!("{:.3}", map.config().max_speed)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_combo(
     ui: &egui::Ui,
     painter: &egui::Painter,
@@ -871,6 +917,7 @@ fn paint_combo(
     theme: &Theme,
     icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
+    pies: PieColors,
 ) {
     let (ox, oy) = combo.origin();
     let origin = viewport.min + egui::vec2(ox as f32, oy as f32);
@@ -889,12 +936,14 @@ fn paint_combo(
         combo.drag_held(),
         ComboSlice::Drag as i32,
         combo.nudge_dir(),
+        pies,
     );
     let outer = combo.layout().pie_outer as f32;
-    painted.push(egui::Rect::from_center_size(
-        origin,
-        egui::vec2(outer * 2.0 + 20.0, outer * 2.0 + 20.0),
-    ));
+    push_hit(
+        painted,
+        egui::Rect::from_center_size(origin, egui::vec2(outer * 2.0 + 20.0, outer * 2.0 + 20.0)),
+        true,
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -913,19 +962,25 @@ fn paint_pie(
     armed: bool,
     armed_wedge: i32,
     drift: (f64, f64),
+    pies: PieColors,
 ) {
-    let inner_fill = egui::Color32::from_rgba_unmultiplied(255, 196, 40, 51);
-    let outer_fill = egui::Color32::from_rgba_unmultiplied(12, 14, 18, 153);
+    let inner_fill = color32(pies.inner);
+    let outer_fill = color32(pies.outer);
     for slice in &layout.wedges {
         let hover = band == PieBand::Slice && wedge == slice.id;
         let is_armed = armed && armed_wedge == slice.id;
-        let fill = if is_armed {
-            with_alpha(theme.accent, 180)
-        } else if hover {
-            egui::Color32::from_rgba_unmultiplied(12, 14, 18, 173)
-        } else {
-            outer_fill
-        };
+        let mut fill = outer_fill;
+        if hover || is_armed {
+            fill = egui::Color32::from_rgba_unmultiplied(
+                fill.r(),
+                fill.g(),
+                fill.b(),
+                fill.a().saturating_add(20),
+            );
+        }
+        if is_armed {
+            fill = with_alpha(theme.accent, 180);
+        }
         paint_wedge(
             painter,
             origin,
@@ -934,14 +989,12 @@ fn paint_pie(
             color32(theme.accent),
             hover || is_armed,
         );
-        if hover && progress > 0.0 {
-            paint_progress_arc(
+        if hover {
+            paint_wedge_progress(
                 painter,
                 origin,
-                slice.outer as f32,
-                slice.start_cw,
-                slice.span_deg,
-                progress as f32,
+                slice,
+                progress.max(0.08) as f32,
                 color32(theme.progress),
             );
         }
@@ -956,8 +1009,13 @@ fn paint_pie(
             icons.paint(ctx, painter, name, icon, Rgba::rgba(255, 255, 255, 235));
         }
     }
-    painter.circle_filled(origin, layout.ring_outer as f32, inner_fill);
-    painter.circle_filled(origin, layout.deadzone as f32, egui::Color32::TRANSPARENT);
+    paint_annulus(
+        painter,
+        origin,
+        layout.deadzone as f32,
+        layout.ring_outer as f32,
+        inner_fill,
+    );
     painter.circle_stroke(
         origin,
         layout.deadzone as f32,
@@ -969,13 +1027,12 @@ fn paint_pie(
         egui::Stroke::new(2.0, color32(theme.accent)),
     );
     if band == PieBand::Drift {
-        paint_progress_arc(
+        paint_annulus_progress(
             painter,
             origin,
+            layout.deadzone as f32,
             layout.ring_outer as f32,
-            0.0,
-            360.0,
-            progress as f32,
+            progress.max(0.08) as f32,
             color32(theme.progress),
         );
         let len = (drift.0 * drift.0 + drift.1 * drift.1).sqrt();
@@ -1055,70 +1112,37 @@ fn paint_progress_arc(
     painter.add(egui::Shape::line(points, egui::Stroke::new(5.0, color)));
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_reticle(
     painter: &egui::Painter,
     viewport: egui::Rect,
     x: f64,
     y: f64,
     opacity: f64,
-    dwell: f64,
     theme: &Theme,
-    painted: &mut Vec<egui::Rect>,
 ) {
     let center = viewport.min + egui::vec2(x as f32, y as f32);
-    let alpha = (opacity.clamp(0.05, 0.5) * 255.0) as u8;
-    painter.circle_filled(center, 18.0, with_alpha(theme.progress, alpha));
-    painter.circle_stroke(
-        center,
-        22.0,
-        egui::Stroke::new(2.0, with_alpha(theme.accent, alpha)),
-    );
-    painter.line_segment(
-        [
-            center - egui::vec2(10.0, 0.0),
-            center + egui::vec2(10.0, 0.0),
-        ],
-        egui::Stroke::new(1.5, with_alpha(theme.text, alpha)),
-    );
-    painter.line_segment(
-        [
-            center - egui::vec2(0.0, 10.0),
-            center + egui::vec2(0.0, 10.0),
-        ],
-        egui::Stroke::new(1.5, with_alpha(theme.text, alpha)),
-    );
-    if dwell > 0.0 {
-        paint_progress_arc(
-            painter,
-            center,
-            26.0,
-            0.0,
-            360.0,
-            dwell as f32,
-            color32(theme.progress),
-        );
-    }
-    painted.push(egui::Rect::from_center_size(center, egui::vec2(56.0, 56.0)));
+    let alpha = (opacity.clamp(0.05, 0.50) * 255.0).round() as u8;
+    painter.circle_filled(center, 75.0, with_alpha(theme.progress, alpha));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_magnifier(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
     runtime: &AssistRuntime,
     theme: &Theme,
-    painted: &mut Vec<egui::Rect>,
     aim: Option<(f64, f64)>,
+    lens: LensPaint,
 ) {
     let Some((x, y)) = runtime.reticle.position().or(aim) else {
         return;
     };
-    let lens = 220.0;
-    let zoom = 2.0;
-    let source = (lens / zoom) as i32;
+    let lens_size = lens.size.clamp(160.0, 900.0);
+    let zoom = lens.zoom.clamp(1.25, 6.0);
+    let source = (lens_size / zoom).round().max(20.0) as i32;
     let (px, py) = runtime.view_to_px(x, y);
-    let source_px = runtime.view_len_to_px(f64::from(source));
+    let source_px = runtime.view_len_to_px(f64::from(source)).max(2);
     if let Some(pixels) =
         assist::capture(px - source_px / 2, py - source_px / 2, source_px, source_px)
     {
@@ -1130,17 +1154,17 @@ fn paint_magnifier(
             .ctx()
             .load_texture("gazer-mag", image, egui::TextureOptions::LINEAR);
         let center = viewport.min + egui::vec2(x as f32, y as f32);
-        let rect = egui::Rect::from_center_size(center, egui::vec2(lens, lens));
-        painter.circle_filled(center, lens * 0.5, egui::Color32::from_rgb(20, 24, 30));
-        painter.image(
+        painter.circle_filled(center, lens_size * 0.5, egui::Color32::from_rgb(20, 24, 30));
+        paint_textured_ellipse(
+            painter,
             texture.id(),
-            rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-            egui::Color32::WHITE,
+            center,
+            lens_size * 0.5 - 2.0,
+            lens_size * 0.5 - 2.0,
         );
         painter.circle_stroke(
             center,
-            lens * 0.5 - 2.0,
+            lens_size * 0.5 - 2.0,
             egui::Stroke::new(3.0, color32(theme.accent)),
         );
         painter.line_segment(
@@ -1157,17 +1181,19 @@ fn paint_magnifier(
             ],
             egui::Stroke::new(1.5, with_alpha(theme.accent, 180)),
         );
-        painted.push(rect);
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_mag_pick(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
     runtime: &AssistRuntime,
     theme: &Theme,
-    painted: &mut Vec<egui::Rect>,
+    aim: Option<(f64, f64)>,
+    now_ms: i64,
+    pick: &PickPaint,
 ) {
     let mag = &runtime.mag;
     let src = mag.source;
@@ -1188,19 +1214,62 @@ fn paint_mag_pick(
             viewport.min + egui::vec2(dest.left as f32, dest.top as f32),
             egui::vec2(dest.width as f32, dest.height as f32),
         );
-        painter.image(
-            texture.id(),
-            rect,
-            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        if mag.round_window {
+            painter.circle_filled(
+                rect.center(),
+                rect.width().min(rect.height()) * 0.5,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+            );
+            paint_textured_ellipse(
+                painter,
+                texture.id(),
+                rect.center(),
+                rect.width() * 0.5 - 1.5,
+                rect.height() * 0.5 - 1.5,
+            );
+            painter.circle_stroke(
+                rect.center(),
+                rect.width().min(rect.height()) * 0.5 - 1.5,
+                egui::Stroke::new(3.0, color32(theme.progress)),
+            );
+        } else {
+            painter.rect_filled(
+                rect,
+                0.0,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+            );
+            painter.image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            painter.rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(3.0, color32(theme.progress)),
+                egui::StrokeKind::Inside,
+            );
+        }
+        painter.text(
+            egui::pos2(rect.center().x, rect.top() + 18.0),
+            egui::Align2::CENTER_CENTER,
+            "Dwell to pick point (static zoom)",
+            egui::FontId::proportional(14.0),
             egui::Color32::WHITE,
         );
-        painter.rect_stroke(
-            rect,
-            0.0,
-            egui::Stroke::new(3.0, color32(theme.accent)),
-            egui::StrokeKind::Outside,
-        );
-        painted.push(rect);
+        if let Some((gx, gy)) = aim {
+            let local = viewport.min + egui::vec2(gx as f32, gy as f32);
+            if rect.contains(local) {
+                paint_pick_style(
+                    painter,
+                    local,
+                    pick,
+                    mag.progress(),
+                    runtime.pick_flashing(now_ms),
+                );
+            }
+        }
     }
 }
 
@@ -1211,7 +1280,6 @@ fn paint_mouse_pick(
     aim: Option<(f64, f64)>,
     now_ms: i64,
     pick: &PickPaint,
-    painted: &mut Vec<egui::Rect>,
 ) {
     let flashing = runtime.pick_flashing(now_ms);
     let at = if flashing {
@@ -1231,7 +1299,6 @@ fn paint_mouse_pick(
         0.0
     };
     paint_pick_style(painter, center, pick, progress, flashing);
-    painted.push(egui::Rect::from_center_size(center, egui::vec2(64.0, 64.0)));
 }
 
 fn paint_pick_style(
@@ -1387,47 +1454,415 @@ fn paint_pick_progress(painter: &egui::Painter, rect: egui::Rect, progress: f64,
 }
 
 fn paint_left_drag(
+    ui: &egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
     drag: &LeftDrag,
     theme: &Theme,
+    icons: &mut Icons,
     painted: &mut Vec<egui::Rect>,
 ) {
     let start = viewport.min + egui::vec2(drag.start_x as f32, drag.start_y as f32);
     let end = viewport.min + egui::vec2(drag.end_x as f32, drag.end_y as f32);
-    painter.line_segment([start, end], egui::Stroke::new(2.0, color32(theme.accent)));
-    painter.circle_filled(start, 6.0, color32(theme.accent));
+    paint_dotted_arrow(painter, start, end, color32(theme.accent));
+    painter.circle_stroke(start, 9.0, egui::Stroke::new(2.0, egui::Color32::BLACK));
+    painter.circle_filled(start, 9.0, color32(theme.accent));
+    painter.circle_filled(start, 3.0, egui::Color32::WHITE);
+    if drag.phase == LeftDragPhase::Aim {
+        painter.circle_stroke(
+            end,
+            24.0,
+            egui::Stroke::new(
+                2.0,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+            ),
+        );
+        paint_progress_arc(
+            painter,
+            end,
+            24.0,
+            0.0,
+            360.0,
+            drag.progress() as f32,
+            color32(theme.accent),
+        );
+    }
     if let Some(fan) = drag.fan {
         for (index, (choice, cx, cy)) in fan.buttons.iter().enumerate() {
             let center = viewport.min + egui::vec2(*cx as f32, *cy as f32);
             let hot = drag.hot == Some(index);
+            let rim = match choice {
+                DragChoice::Release => egui::Color32::from_rgb(52, 168, 92),
+                DragChoice::Cancel => egui::Color32::from_rgb(196, 72, 72),
+                DragChoice::Move => egui::Color32::from_rgb(245, 196, 32),
+            };
+            painter.circle_filled(
+                center + egui::vec2(0.0, 2.0),
+                fan.button_radius as f32,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 80),
+            );
             painter.circle_filled(
                 center,
                 fan.button_radius as f32,
                 if hot {
-                    with_alpha(theme.accent, 200)
+                    egui::Color32::from_rgba_unmultiplied(48, 54, 64, 242)
                 } else {
-                    egui::Color32::from_rgba_unmultiplied(20, 20, 24, 220)
+                    egui::Color32::from_rgba_unmultiplied(28, 32, 40, 235)
                 },
             );
-            let label = match choice {
-                DragChoice::Release => "Release",
-                DragChoice::Move => "Move",
-                DragChoice::Cancel => "Cancel",
-            };
-            painter.text(
+            painter.circle_stroke(
                 center,
-                egui::Align2::CENTER_CENTER,
-                label,
-                egui::FontId::proportional(14.0),
-                color32(theme.text),
+                fan.button_radius as f32,
+                egui::Stroke::new(if hot { 4.0 } else { 3.0 }, rim),
             );
-            painted.push(egui::Rect::from_center_size(
-                center,
-                egui::vec2(fan.hit_radius as f32 * 2.0, fan.hit_radius as f32 * 2.0),
-            ));
+            if hot {
+                paint_progress_arc(
+                    painter,
+                    center,
+                    fan.button_radius as f32 + 8.0,
+                    0.0,
+                    360.0,
+                    drag.progress() as f32,
+                    rim,
+                );
+            }
+            let side = fan.button_radius as f32 * 1.35;
+            let icon = egui::Rect::from_center_size(center, egui::vec2(side, side));
+            let name = match choice {
+                DragChoice::Move => "mouseMove",
+                DragChoice::Release => "check",
+                DragChoice::Cancel => "close",
+            };
+            icons.paint(
+                ui.ctx(),
+                painter,
+                name,
+                icon,
+                Rgba::rgba(255, 255, 255, 235),
+            );
+            push_hit(
+                painted,
+                egui::Rect::from_center_size(
+                    center,
+                    egui::vec2(fan.hit_radius as f32 * 2.0, fan.hit_radius as f32 * 2.0),
+                ),
+                true,
+            );
         }
     }
+}
+
+fn paint_look_orb(painter: &egui::Painter, origin: egui::Pos2, map: &LookToScroll, theme: &Theme) {
+    let inner = map.config().chrome_inner;
+    if !inner.shown() {
+        return;
+    }
+    let (gx, gy) = map.last_offset();
+    let gain = map.last_gain();
+    let len = (gx * gx + gy * gy).sqrt();
+    let mut stretch = 0.0;
+    let mut ang = 0.0;
+    if len > 0.05 && gain > 0.02 {
+        let falloff = (map.config().max_px - map.config().deadzone_px).max(40) as f64;
+        stretch = (falloff / 3.0).max(48.0) * gain;
+        ang = gy.atan2(gx).to_degrees();
+    }
+    let radius = map.config().deadzone_px.max(1) as f32;
+    let shift = (stretch * 0.5) as f32;
+    let accent = theme.progress;
+    if inner.fill {
+        let fill_alpha = (22.0 + 20.0 * gain).round().clamp(0.0, 255.0) as u8;
+        for grow in [10.0, 6.0, 3.0, 0.0] {
+            paint_stretched_ellipse(
+                painter,
+                origin,
+                shift,
+                radius + shift + grow,
+                radius + grow,
+                ang as f32,
+                with_alpha(accent, fill_alpha / 3),
+                None,
+            );
+        }
+        paint_stretched_ellipse(
+            painter,
+            origin,
+            shift,
+            radius + shift,
+            radius,
+            ang as f32,
+            with_alpha(accent, fill_alpha),
+            None,
+        );
+    }
+    if inner.border {
+        paint_stretched_ellipse(
+            painter,
+            origin,
+            shift,
+            radius + shift,
+            radius,
+            ang as f32,
+            egui::Color32::TRANSPARENT,
+            Some(egui::Stroke::new(2.4, with_alpha(accent, 200))),
+        );
+    }
+}
+
+fn paint_look_activator(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    map: &LookToScroll,
+    theme: &Theme,
+    icons: &mut Icons,
+) {
+    let pause = map.config().chrome_pause;
+    let hub_r = map.config().hub_px.max(16) as f32;
+    if pause.fill {
+        painter.circle_filled(
+            origin,
+            hub_r,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 50),
+        );
+        painter.circle_filled(origin, hub_r, with_alpha(theme.progress, 40));
+    }
+    if pause.border {
+        painter.circle_stroke(
+            origin,
+            hub_r,
+            egui::Stroke::new(2.2, with_alpha(theme.progress, 150)),
+        );
+    }
+    if map.suspended() {
+        let side = hub_r * 1.2;
+        let icon = egui::Rect::from_center_size(origin, egui::vec2(side, side));
+        icons.paint(
+            ui.ctx(),
+            painter,
+            "Sleep",
+            icon,
+            Rgba::rgba(255, 255, 255, 230),
+        );
+    } else if map.config().hub_enabled {
+        painter.circle_stroke(
+            origin,
+            (hub_r - 1.5).max(4.0),
+            egui::Stroke::new(
+                2.0,
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+            ),
+        );
+        paint_progress_arc(
+            painter,
+            origin,
+            (hub_r - 1.5).max(4.0),
+            0.0,
+            360.0,
+            map.center_progress() as f32,
+            color32(theme.progress),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_stretched_ellipse(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    shift: f32,
+    rx: f32,
+    ry: f32,
+    ang_deg: f32,
+    fill: egui::Color32,
+    stroke: Option<egui::Stroke>,
+) {
+    let steps = 48;
+    let rad = ang_deg.to_radians();
+    let (sin, cos) = rad.sin_cos();
+    let mut points = Vec::with_capacity(steps);
+    for index in 0..steps {
+        let t = index as f32 / steps as f32 * std::f32::consts::TAU;
+        let lx = shift + rx * t.cos();
+        let ly = ry * t.sin();
+        points.push(egui::pos2(
+            origin.x + lx * cos - ly * sin,
+            origin.y + lx * sin + ly * cos,
+        ));
+    }
+    if fill.a() > 0 {
+        painter.add(egui::Shape::convex_polygon(
+            points.clone(),
+            fill,
+            stroke.unwrap_or(egui::Stroke::NONE),
+        ));
+    } else if let Some(stroke) = stroke {
+        painter.add(egui::Shape::closed_line(points, stroke));
+    }
+}
+
+fn paint_wedge_progress(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    wedge: &gazer_core::assist::PieWedge,
+    progress: f32,
+    color: egui::Color32,
+) {
+    let span = wedge.span_deg * f64::from(progress.clamp(0.0, 1.0));
+    if span <= 0.2 {
+        return;
+    }
+    let steps = ((span / 6.0).ceil() as usize).max(4);
+    let mut outer = Vec::with_capacity(steps + 1);
+    let mut inner = Vec::with_capacity(steps + 1);
+    for index in 0..=steps {
+        let deg = wedge.start_cw + span * (index as f64 / steps as f64);
+        let (ox, oy) = point_on_ray(f64::from(origin.x), f64::from(origin.y), deg, wedge.outer);
+        let (ix, iy) = point_on_ray(f64::from(origin.x), f64::from(origin.y), deg, wedge.inner);
+        outer.push(egui::pos2(ox as f32, oy as f32));
+        inner.push(egui::pos2(ix as f32, iy as f32));
+    }
+    let mut path = outer;
+    inner.reverse();
+    path.extend(inner);
+    painter.add(egui::Shape::convex_polygon(
+        path,
+        with_alpha_color(color, 90),
+        egui::Stroke::NONE,
+    ));
+}
+
+fn paint_annulus(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    inner: f32,
+    outer: f32,
+    fill: egui::Color32,
+) {
+    paint_annulus_span(painter, origin, inner, outer, 0.0, 360.0, fill);
+}
+
+fn paint_annulus_progress(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    inner: f32,
+    outer: f32,
+    progress: f32,
+    color: egui::Color32,
+) {
+    paint_annulus_span(
+        painter,
+        origin,
+        inner,
+        outer,
+        0.0,
+        360.0 * f64::from(progress.clamp(0.0, 1.0)),
+        with_alpha_color(color, 90),
+    );
+}
+
+fn paint_annulus_span(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    inner: f32,
+    outer: f32,
+    start_cw: f64,
+    span_deg: f64,
+    fill: egui::Color32,
+) {
+    if outer <= inner + 0.5 || span_deg <= 0.2 {
+        return;
+    }
+    let steps = ((span_deg / 6.0).ceil() as usize).max(8);
+    let mut mesh = egui::Mesh::default();
+    for index in 0..=steps {
+        let deg = start_cw + span_deg * (index as f64 / steps as f64);
+        let (ox, oy) = point_on_ray(
+            f64::from(origin.x),
+            f64::from(origin.y),
+            deg,
+            f64::from(outer),
+        );
+        let (ix, iy) = point_on_ray(
+            f64::from(origin.x),
+            f64::from(origin.y),
+            deg,
+            f64::from(inner),
+        );
+        mesh.colored_vertex(egui::pos2(ox as f32, oy as f32), fill);
+        mesh.colored_vertex(egui::pos2(ix as f32, iy as f32), fill);
+        if index > 0 {
+            let base = ((index - 1) * 2) as u32;
+            mesh.add_triangle(base, base + 1, base + 2);
+            mesh.add_triangle(base + 1, base + 3, base + 2);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn paint_textured_ellipse(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    center: egui::Pos2,
+    rx: f32,
+    ry: f32,
+) {
+    let steps = 64;
+    let mut mesh = egui::Mesh::with_texture(texture);
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: egui::pos2(0.5, 0.5),
+        color: egui::Color32::WHITE,
+    });
+    for index in 0..=steps {
+        let t = index as f32 / steps as f32 * std::f32::consts::TAU;
+        let (sin, cos) = t.sin_cos();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: egui::pos2(center.x + rx * cos, center.y + ry * sin),
+            uv: egui::pos2(0.5 + 0.5 * cos, 0.5 + 0.5 * sin),
+            color: egui::Color32::WHITE,
+        });
+        if index > 0 {
+            mesh.add_triangle(0, index as u32, index as u32 + 1);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+fn paint_dotted_arrow(
+    painter: &egui::Painter,
+    start: egui::Pos2,
+    end: egui::Pos2,
+    ink: egui::Color32,
+) {
+    let delta = end - start;
+    let len = delta.length();
+    if len < 10.0 {
+        return;
+    }
+    let unit = delta / len;
+    let normal = egui::vec2(-unit.y, unit.x);
+    let base = end - unit * 16.0;
+    let shaft = (base - start).length();
+    let mut traveled = 0.0;
+    while traveled <= shaft {
+        let point = start + unit * traveled;
+        painter.circle_filled(
+            point,
+            3.2,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+        );
+        painter.circle_filled(point, 1.8, ink);
+        traveled += 8.0;
+    }
+    painter.add(egui::Shape::convex_polygon(
+        vec![end, base + normal * 9.0, base - normal * 9.0],
+        ink,
+        egui::Stroke::new(1.5, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180)),
+    ));
+}
+
+fn with_alpha_color(color: egui::Color32, alpha: u8) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha)
 }
 
 #[cfg(test)]
@@ -1509,5 +1944,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn visual_overlays_stay_out_of_the_window_hit_region() {
+        let mut painted = Vec::new();
+        let reticle =
+            egui::Rect::from_center_size(egui::pos2(400.0, 300.0), egui::vec2(150.0, 150.0));
+        let lens = egui::Rect::from_center_size(egui::pos2(400.0, 300.0), egui::vec2(400.0, 400.0));
+        let pick = egui::Rect::from_center_size(egui::pos2(400.0, 300.0), egui::vec2(64.0, 64.0));
+        super::push_hit(&mut painted, reticle, false);
+        super::push_hit(&mut painted, lens, false);
+        super::push_hit(&mut painted, pick, false);
+        assert!(
+            painted.is_empty(),
+            "reticle, magnifier lens, and pick marker must pass clicks through"
+        );
+        let fan = egui::Rect::from_center_size(egui::pos2(520.0, 300.0), egui::vec2(80.0, 80.0));
+        super::push_hit(&mut painted, fan, true);
+        assert_eq!(painted, vec![fan]);
     }
 }

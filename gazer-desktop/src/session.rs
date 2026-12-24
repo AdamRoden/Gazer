@@ -392,7 +392,7 @@ impl Session {
     }
 
     pub fn show_magnifier(&self) -> bool {
-        self.assist.magnifier || self.assist.mag_pick
+        self.assist.magnifier
     }
 
     pub fn look_to_scroll(&self) -> bool {
@@ -453,6 +453,91 @@ impl Session {
 
     pub fn mag_pick_dwell_ms(&self) -> i32 {
         self.desktop.mag_pick_dwell_ms
+    }
+
+    pub fn mag_lens_size(&self) -> f32 {
+        self.doc
+            .get("magLensSize")
+            .and_then(Value::as_i64)
+            .map(|value| value as f32)
+            .unwrap_or(400.0)
+            .clamp(160.0, 900.0)
+    }
+
+    pub fn mag_zoom(&self) -> f32 {
+        self.doc
+            .get("magZoom")
+            .and_then(Value::as_f64)
+            .map(|value| value as f32)
+            .unwrap_or(2.0)
+            .clamp(1.25, 6.0)
+    }
+
+    pub fn pick_zoom(&self) -> f64 {
+        self.doc
+            .get("pickZoom")
+            .and_then(Value::as_f64)
+            .unwrap_or(4.0)
+            .clamp(1.25, 8.0)
+    }
+
+    pub fn pick_window_px(&self) -> i32 {
+        self.doc
+            .get("pickWindowPx")
+            .and_then(Value::as_i64)
+            .map(|value| value as i32)
+            .unwrap_or(880)
+            .clamp(200, 1600)
+    }
+
+    pub fn pick_window_round(&self) -> bool {
+        self.bool("pickWindowRound")
+    }
+
+    pub fn combo_inner_color(&self) -> String {
+        self.color_token("comboInnerColor", "#6633AAFF")
+    }
+
+    pub fn combo_outer_color(&self) -> String {
+        self.color_token("comboOuterColor", "#66FFAA33")
+    }
+
+    pub fn look_to_map_settings(
+        &self,
+        dest: gazer_core::assist::LookToDest,
+    ) -> gazer_core::assist::LookToMapSettings {
+        use gazer_core::assist::{LookToDest, LookToMapSettings, LookToPartChrome};
+        let key = match dest {
+            LookToDest::Mouse => "mouse",
+            LookToDest::LeftStick => "leftStick",
+            LookToDest::RightStick => "rightStick",
+            LookToDest::Scroll => "scroll",
+        };
+        let mut settings = LookToMapSettings::for_dest(dest);
+        let Some(map) = self.doc.get("lookToMaps").and_then(|maps| maps.get(key)) else {
+            return settings;
+        };
+        if let Some(hub) = map.get("hubRadius").and_then(Value::as_i64) {
+            settings.hub_px = hub as i32;
+        }
+        if let Some(deadzone) = map.get("deadzone").and_then(Value::as_i64) {
+            settings.deadzone_px = deadzone as i32;
+        }
+        if let Some(max) = map.get("maxRadius").and_then(Value::as_i64) {
+            settings.max_px = max as i32;
+        }
+        if let Some(speed) = map.get("speed").and_then(Value::as_f64) {
+            settings.max_speed = speed;
+        }
+        let chrome = |border_key: &str, fill_key: &str| LookToPartChrome {
+            border: map.get(border_key).and_then(Value::as_bool).unwrap_or(true),
+            fill: map.get(fill_key).and_then(Value::as_bool).unwrap_or(true),
+        };
+        settings.chrome_pause = chrome("borderPause", "fillPause");
+        settings.chrome_inner = chrome("borderInner", "fillInner");
+        settings.chrome_max = chrome("borderMax", "fillMax");
+        settings.chrome_outer = chrome("borderOuter", "fillOuter");
+        settings
     }
 
     pub fn show_splash(&self) -> bool {
@@ -2410,6 +2495,16 @@ mod tests {
         session.setting("settings.defaults.resetSelected").unwrap();
         assert!(session.settings_doc().get("scanGraceMs").is_none());
         assert_eq!(session.settings_doc()["dwellGraceMs"], json!(50));
+    }
+
+    #[test]
+    fn live_lens_stays_off_when_only_mag_pick_is_enabled() {
+        let mut session = Session::blank();
+        session.assist.mag_pick = true;
+        session.assist.magnifier = false;
+        assert!(!session.show_magnifier());
+        session.assist.magnifier = true;
+        assert!(session.show_magnifier());
     }
 
     #[test]

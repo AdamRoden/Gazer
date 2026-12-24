@@ -762,4 +762,29 @@ mod tests {
             assert_eq!(attribute_name(&again), spec.attr, "{}", spec.attr);
         }
     }
+
+    fn parse_named(attr: &str, value: &str) -> PageAction {
+        let spec = find_spec(attr).unwrap_or_else(|| panic!("missing spec {attr}"));
+        let mut action = PageAction::default();
+        fill_from_spec(spec, value, &mut action).unwrap_or_else(|error| panic!("{attr}: {error}"));
+        action
+    }
+
+    #[test]
+    fn gaze_zoom_tokens_parse_settings_off_and_level() {
+        let settings = parse_named("mouseMoveToGaze", "");
+        assert_eq!(settings.zoom_mode, ZoomMode::Settings);
+        assert_eq!(settings.zoom_level, 0);
+
+        let off = parse_named("mouseLeftClickAtGaze", "0");
+        assert_eq!(off.zoom_mode, ZoomMode::Off);
+        assert_eq!(off.zoom_level, 0);
+
+        let level = parse_named("mouseRightClickAtGaze", "4");
+        assert_eq!(level.zoom_mode, ZoomMode::Level);
+        assert_eq!(level.zoom_level, 4);
+
+        let default = parse_named("mouseMiddleClickAtGaze", "default");
+        assert_eq!(default.zoom_mode, ZoomMode::Settings);
+    }
 }

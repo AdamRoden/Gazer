@@ -4,7 +4,7 @@
 //! status-overlay rules match the Qt `assist/` and `ui/` overlays. Injection
 //! and painting stay with the caller.
 
-use crate::page::{DwellStateMachine, GraceResult, InvalidGazeGrace};
+use crate::page::{DwellStateMachine, GraceResult, InvalidGazeGrace, ZoomMode};
 
 /// ComboMouse command slices. Look-to pies store a slot index instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -914,6 +914,28 @@ pub fn step_lts_axis_accel_sec(sec: &mut f64, active: bool, accumulate: bool, dt
     }
 }
 
+/// Outline and fill for one look-to overlay part. Drawn when either is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LookToPartChrome {
+    pub border: bool,
+    pub fill: bool,
+}
+
+impl Default for LookToPartChrome {
+    fn default() -> Self {
+        Self {
+            border: true,
+            fill: true,
+        }
+    }
+}
+
+impl LookToPartChrome {
+    pub fn shown(self) -> bool {
+        self.border || self.fill
+    }
+}
+
 /// Pixel radii for the analog gaze disk.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LookToMapSettings {
@@ -928,6 +950,10 @@ pub struct LookToMapSettings {
     pub center_dwell_ms: i32,
     pub axis_mode: LtsScrollMode,
     pub pie: LookToPie,
+    pub chrome_pause: LookToPartChrome,
+    pub chrome_inner: LookToPartChrome,
+    pub chrome_max: LookToPartChrome,
+    pub chrome_outer: LookToPartChrome,
 }
 
 impl LookToMapSettings {
@@ -944,6 +970,10 @@ impl LookToMapSettings {
             center_dwell_ms: 700,
             axis_mode: LtsScrollMode::Both,
             pie: LookToPie::default(),
+            chrome_pause: LookToPartChrome::default(),
+            chrome_inner: LookToPartChrome::default(),
+            chrome_max: LookToPartChrome::default(),
+            chrome_outer: LookToPartChrome::default(),
         };
         settings.max_speed = match dest {
             LookToDest::Mouse => LOOK_TO_MOUSE_SPEED_DEFAULT,
@@ -1051,6 +1081,9 @@ pub struct LookToScroll {
     inner_px: f64,
     shared_px: f64,
     outer_px: f64,
+    last_dx: f64,
+    last_dy: f64,
+    last_gain: f64,
 }
 
 impl LookToScroll {
@@ -1085,6 +1118,9 @@ impl LookToScroll {
             inner_px: HOLE_RADIUS_PX,
             shared_px: RING_OUTER_PX,
             outer_px: PIE_OUTER_PX,
+            last_dx: 0.0,
+            last_dy: 0.0,
+            last_gain: 0.0,
         }
     }
 
@@ -1134,6 +1170,18 @@ impl LookToScroll {
 
     pub fn pie_progress(&self) -> f64 {
         self.pie_dwell.progress()
+    }
+
+    pub fn center_progress(&self) -> f64 {
+        self.center_progress
+    }
+
+    pub fn last_offset(&self) -> (f64, f64) {
+        (self.last_dx, self.last_dy)
+    }
+
+    pub fn last_gain(&self) -> f64 {
+        self.last_gain
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -1389,6 +1437,8 @@ impl LookToScroll {
         self.invalid.on_valid();
         let dx = gaze_x - self.origin_x;
         let dy = gaze_y - self.origin_y;
+        self.last_dx = dx;
+        self.last_dy = dy;
         let dist = (dx * dx + dy * dy).sqrt();
         let dir_x = if dist > 1.0 { dx / dist } else { 0.0 };
         let dir_y = if dist > 1.0 { dy / dist } else { 0.0 };
@@ -1404,6 +1454,7 @@ impl LookToScroll {
         } else {
             0.0
         };
+        self.last_gain = gain;
         let grow = self.engaged && gain > 0.0;
         if self.dest == LookToDest::Mouse && gain <= 0.0 {
             self.accel_sec_v = 0.0;
@@ -1901,6 +1952,24 @@ pub fn gaze_in_zoom_window(gaze_x: f64, gaze_y: f64, display: PixelRect, round: 
     nx * nx + ny * ny <= 1.0
 }
 
+/// True when this XML zoom token should open the static pick window.
+pub fn zoom_uses_mag_pick(mode: ZoomMode, level: i32, settings_enabled: bool) -> bool {
+    match mode {
+        ZoomMode::Off => false,
+        ZoomMode::Level => level > 0,
+        ZoomMode::Settings => settings_enabled,
+    }
+}
+
+/// Per-cell zoom `N` wins; otherwise the settings pick zoom.
+pub fn zoom_resolved_level(mode: ZoomMode, level: i32, fallback: f64) -> f64 {
+    if mode == ZoomMode::Level && level > 0 {
+        f64::from(level)
+    } else {
+        fallback
+    }
+}
+
 /// Two-stage mag-pick: region dwell, then zoomed point dwell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MagPickPhase {
@@ -1967,7 +2036,15 @@ impl MagPick {
     }
 
     pub fn arm(&mut self, mag: bool) {
+        self.arm_with_zoom(mag, self.zoom);
+    }
+
+    /// Arm mag-pick or a direct dwell. `zoom` is the static pick magnification.
+    pub fn arm_with_zoom(&mut self, mag: bool, zoom: f64) {
         self.mag_enabled = mag;
+        if zoom > 0.0 {
+            self.zoom = zoom.clamp(1.25, 8.0);
+        }
         self.phase = if mag {
             MagPickPhase::MagRegion
         } else {
@@ -3711,5 +3788,42 @@ mod tests {
             lts_menu_action_from_hit(PieBand::Deadzone, 0, &pie),
             LtsMenuAction::None
         );
+    }
+
+    #[test]
+    fn zoom_tokens_choose_direct_or_level() {
+        assert!(!zoom_uses_mag_pick(ZoomMode::Off, 0, true));
+        assert!(zoom_uses_mag_pick(ZoomMode::Level, 4, false));
+        assert!(zoom_uses_mag_pick(ZoomMode::Settings, 0, true));
+        assert!(!zoom_uses_mag_pick(ZoomMode::Settings, 0, false));
+        assert_eq!(zoom_resolved_level(ZoomMode::Level, 3, 4.0), 3.0);
+        assert_eq!(zoom_resolved_level(ZoomMode::Settings, 0, 4.0), 4.0);
+        assert_eq!(zoom_resolved_level(ZoomMode::Off, 0, 4.0), 4.0);
+    }
+
+    #[test]
+    fn mag_pick_waits_for_dwell_before_placing() {
+        let mut mag = MagPick {
+            dwell_ms: 200,
+            ..MagPick::default()
+        };
+        mag.arm(false);
+        let screen = PixelRect::new(0, 0, 1920, 1080);
+        assert_eq!(
+            mag.on_gaze(0, true, 100.0, 80.0, screen),
+            MagPickEvent::None
+        );
+        assert_eq!(
+            mag.on_gaze(80, true, 100.0, 80.0, screen),
+            MagPickEvent::None
+        );
+        assert!(mag.armed());
+        assert_eq!(
+            mag.on_gaze(120, true, 100.0, 80.0, screen),
+            MagPickEvent::None
+        );
+        let placed = mag.on_gaze(400, true, 100.0, 80.0, screen);
+        assert_eq!(placed, MagPickEvent::Placed { x: 100, y: 80 });
+        assert!(!mag.armed());
     }
 }

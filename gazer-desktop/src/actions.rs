@@ -245,6 +245,7 @@ impl Pointer {
         let name = button_name(button);
         match kind {
             ClickKind::Double => {
+                self.release_if_held(button)?;
                 inject::click(button, 2)?;
                 self.mark_up(button);
                 Ok(format!("{name} double-click"))
@@ -263,6 +264,7 @@ impl Pointer {
                 Ok(format!("{name} {}", if down { "down" } else { "up" }))
             }
             ClickKind::Default => {
+                self.release_if_held(button)?;
                 inject::click(button, 1)?;
                 self.mark_up(button);
                 Ok(format!("{name} click"))
@@ -288,6 +290,13 @@ impl Pointer {
         if let Ok(index) = held_index(button) {
             self.held[index] = false;
         }
+    }
+
+    fn release_if_held(&mut self, button: &str) -> Result<(), String> {
+        if self.holding(button) {
+            self.set_held(button, false)?;
+        }
+        Ok(())
     }
 }
 
@@ -344,22 +353,6 @@ pub fn apply(
     }
 }
 
-pub fn at_gaze(
-    pointer: &mut Pointer,
-    effect: &BoardEffect,
-    point: Option<(i32, i32)>,
-) -> Result<Option<String>, String> {
-    let Some((x, y)) = point else {
-        return Err("No gaze point".to_string());
-    };
-    inject::move_to(x, y)?;
-    match effect {
-        BoardEffect::GazeMove => Ok(Some("Gaze move".to_string())),
-        BoardEffect::GazeClick { button, kind } => Ok(Some(pointer.click(button, *kind)?)),
-        _ => Err("Not a gaze effect".to_string()),
-    }
-}
-
 fn write(
     phrase: &mut Phrase,
     mods: &mut Mods,
@@ -401,6 +394,7 @@ pub fn speak(text: &str) {
     crate::tts::speak(text);
 }
 
+#[cfg(test)]
 pub fn gaze_pixels(nx: f64, ny: f64, width: i32, height: i32) -> (i32, i32) {
     (
         (nx * f64::from(width)).round() as i32,
