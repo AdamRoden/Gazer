@@ -127,8 +127,11 @@ mod tests {
     use super::*;
     use gazer_core::HeadConfig;
 
+    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn disable_zeros_sticks_and_clears_latches() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         vigem::reset_test_axes();
         let mut drive = Drive {
             config: HeadConfig {
@@ -155,6 +158,7 @@ mod tests {
 
     #[test]
     fn tracking_loss_zeros_sticks() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         vigem::reset_test_axes();
         let mut drive = Drive {
             config: HeadConfig {
