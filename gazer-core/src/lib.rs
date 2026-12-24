@@ -13,6 +13,7 @@ mod desktop_settings;
 mod harper_rules;
 pub mod head_pose;
 pub mod mapping;
+pub mod material;
 pub mod page;
 pub mod phrase_caret;
 pub mod settings_board;
@@ -27,7 +28,8 @@ pub use head_pose::{
 pub use phrase_caret::{caret_at_ratio, move_caret, utf16_len, CaretMove};
 pub use settings_board::{
     apply_board_command, mouse_pick_flags, progress_style_flags, set_color, set_numeric,
-    setting_label, setting_prop, slider_ratio, swatch_color, ApplyOutcome, BoardSideEffect,
+    setting_label, setting_prop, slider_ratio, swatch_color, theme_cell_stamp, ApplyOutcome,
+    BoardSideEffect, ThemeCellStamp,
 };
 
 pub use button_action::{normalize_button_json, plan_button_json, BUTTON_COMMANDS};

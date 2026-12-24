@@ -215,6 +215,34 @@ impl BoardView {
         }
     }
 
+    fn pick_open_color(&mut self, layout: &BoardLayout, sample: Option<(f64, f64, bool)>) {
+        if self.session.color_draft().is_none() {
+            return;
+        }
+        let Some((x, y, true)) = sample else {
+            return;
+        };
+        for target in &layout.targets {
+            if !target.rect.contains(x, y) {
+                continue;
+            }
+            if target.role.eq_ignore_ascii_case("colorfield") || target.id.ends_with("colorfield") {
+                self.session.pick_color_field(target.rect, x, y);
+                return;
+            }
+            if target.id.ends_with("track_h") || target.id.ends_with("track_a") {
+                let t = ((x - target.rect.x) / target.rect.w.max(1.0)).clamp(0.0, 1.0);
+                let channel = if target.id.ends_with("track_h") {
+                    "h"
+                } else {
+                    "a"
+                };
+                self.session.pick_color_slider(channel, t);
+                return;
+            }
+        }
+    }
+
     fn profile_has(&self, name: &str) -> bool {
         !self.profile.outputs_for(name).is_empty()
     }
@@ -421,6 +449,7 @@ impl BoardView {
         crate::guard::beat();
         let sample = gaze_sample(&self.tracker, &response, viewport, self.head.gaze_offset());
         self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
+        self.pick_open_color(&layout, sample);
         self.drive_assist(viewport, sample, now_ms);
         let overlay_owns = self.assist.owns_gaze();
         let engaged_id = {
@@ -589,6 +618,10 @@ impl BoardView {
             let Some(hit) = hit_board_scene(&layout.surfaces, &layout.targets, x, y) else {
                 return;
             };
+            if hit.role.eq_ignore_ascii_case("colorfield") {
+                self.session.pick_color_field(hit.rect, x, y);
+                return;
+            }
             if !live_target(hit, self.session.dwell_suspended()) && !phrase_display(hit) {
                 return;
             }
@@ -1730,6 +1763,7 @@ fn paint_live_target(
         live.rect = progress_zone;
     }
     painted.push(painted_chip(origin, &live));
+    stamp_theme_live(&mut live, session, theme);
     let role = target.role.trim().to_ascii_lowercase();
     if role == "swatch" || role == "swatchrect" {
         let color = session.swatch_color(&target.setting_key, &target.bind);
@@ -1739,14 +1773,24 @@ fn paint_live_target(
                 live.caption = color.to_ascii_uppercase();
             }
         }
+        if live.id == "hex" || live.id.ends_with("/hex") {
+            if let Some(draft) = session.color_draft() {
+                live.background = draft.to_string();
+                live.label = draft.to_ascii_uppercase();
+                live.caption = draft.to_ascii_uppercase();
+            }
+        }
     }
-    let mut label = if role == "slider" && !target.setting_key.is_empty() {
-        ((session.slider_ratio(&target.setting_key) * 100.0).round() as i32).to_string()
-    } else if target.setting_key.is_empty() {
-        target.label.clone()
-    } else {
-        session.label(&target.setting_key)
-    };
+    let mut label =
+        if role == "slider" && (live.id.ends_with("track_h") || live.id.ends_with("track_a")) {
+            color_slider_label(session, &live)
+        } else if role == "slider" && !target.setting_key.is_empty() {
+            ((session.slider_ratio(&target.setting_key) * 100.0).round() as i32).to_string()
+        } else if target.setting_key.is_empty() {
+            live.label.clone()
+        } else {
+            session.label(&target.setting_key)
+        };
     label = key_glyphs::display_label(&label, &target.icon, &target.actions, look.shift_held);
     let active = !target.bind.is_empty() && session.prop(&target.bind);
     let locked = session.locked(&target.bind);
@@ -1768,6 +1812,81 @@ fn paint_live_target(
         &ProgressChrome::from_session(session),
         icons,
     );
+}
+
+fn stamp_theme_live(live: &mut BoardTarget, session: &Session, theme: &Theme) {
+    let id = live.id.rsplit('/').next().unwrap_or(&live.id);
+    if let Some(stamp) = gazer_core::theme_cell_stamp(session.settings_doc(), id) {
+        if !stamp.background.is_empty() {
+            live.background = stamp.background;
+        }
+        if !stamp.foreground.is_empty() {
+            live.foreground = stamp.foreground;
+        }
+        if !stamp.border.is_empty() {
+            live.border_color = stamp.border;
+        }
+        if !stamp.progress.is_empty() {
+            live.progress_color = stamp.progress;
+        }
+        if stamp.clear_caption {
+            live.caption.clear();
+        }
+        if !stamp.label.is_empty() || id.starts_with("pal_") {
+            live.label = stamp.label;
+        }
+        if let Some(thickness) = stamp.thickness {
+            live.thickness = Some(gazer_core::page::PageBox {
+                values: vec![thickness],
+            });
+        }
+    }
+    if let Some(index) = id
+        .strip_prefix("shade_bg_")
+        .and_then(|n| n.parse::<i32>().ok())
+    {
+        let mut seeds = crate::theme::ThemeSeeds::from_settings(session.settings_doc());
+        seeds.brightness = index.clamp(0, 4);
+        let pal = seeds.resolve();
+        live.background = crate::theme::hex_of(pal.bg_main);
+        live.border_color = crate::theme::hex_of(mix_tone(pal.bg_main, 95));
+        live.foreground = crate::theme::hex_of(pal.accent);
+        live.progress_color = crate::theme::hex_of(pal.progress);
+    }
+    if id == "tint_none" {
+        let mut seeds = crate::theme::ThemeSeeds::from_settings(session.settings_doc());
+        seeds.appearance = if theme.appearance.is_dark() {
+            crate::theme::Appearance::Dark
+        } else {
+            crate::theme::Appearance::Light
+        };
+        seeds.tint = crate::theme::TintFamily::None;
+        live.background = crate::theme::hex_of(seeds.resolve().bg_main);
+        live.foreground = crate::theme::hex_of(contrast_on(
+            crate::theme::parse_hex(&live.background).unwrap_or(theme.bg_main),
+        ));
+    }
+    if id == "hex" {
+        if let Some(draft) = session.color_draft() {
+            live.background = draft.to_string();
+            live.label = draft
+                .chars()
+                .take(7)
+                .collect::<String>()
+                .to_ascii_uppercase();
+            if let Some(color) = crate::theme::parse_css_color(draft) {
+                live.foreground = crate::theme::hex_of(contrast_on(color));
+            }
+        }
+    }
+    if matches!(
+        live.role.trim().to_ascii_lowercase().as_str(),
+        "colorfield" | "preview"
+    ) {
+        if let Some(draft) = session.color_draft() {
+            live.caption = draft.to_string();
+        }
+    }
 }
 
 fn paint_status(painter: &egui::Painter, at: egui::Pos2, text: &str) -> egui::Rect {
@@ -1898,6 +2017,45 @@ fn paint_target(
         };
     }
     match role.as_str() {
+        "colorfield" => {
+            paint_color_field(&painter, rect, &target.caption, scale);
+        }
+        "preview" => {
+            paint_color_preview(&painter, rect, &target.caption, scale);
+            paint_chip_content(
+                ctx,
+                &painter,
+                icons,
+                target,
+                rect,
+                caption,
+                fade_color(fg, opacity),
+                theme,
+                scale,
+                false,
+            );
+        }
+        "piepreview" => {
+            paint_chrome(
+                &painter,
+                origin,
+                None,
+                rect,
+                &target.background,
+                &target.border_color,
+                target.radius.as_ref(),
+                target.thickness.as_ref(),
+                target.blur,
+                theme,
+                canvas,
+                false,
+                false,
+                false,
+                scale,
+                opacity,
+            );
+            paint_pie_preview(&painter, rect, &target.caption, theme, scale);
+        }
         "slider" => {
             paint_chrome(
                 &painter,
@@ -2027,29 +2185,38 @@ fn paint_target(
             );
         }
         "choice" => {
-            paint_chrome(
-                &painter,
-                origin,
-                None,
-                rect,
-                &target.background,
-                &target.border_color,
-                target.radius.as_ref(),
-                target.thickness.as_ref(),
-                target.blur,
-                theme,
-                canvas,
-                hovered,
-                on,
-                true,
-                scale,
-                opacity,
-            );
-            let content = rect.with_max_x(rect.right() - control_mark(rect));
-            paint_chip_content(
-                ctx, &painter, icons, target, content, caption, fg, theme, scale, false,
-            );
-            paint_choice_radio(&painter, rect, theme, on, scale);
+            let scheme = target.id.contains("shade_bg_")
+                && !target.progress_color.is_empty()
+                && !target.background.is_empty();
+            if scheme {
+                paint_theme_card(
+                    &painter, rect, target, theme, canvas, hovered, on, progress, scale,
+                );
+            } else {
+                paint_chrome(
+                    &painter,
+                    origin,
+                    None,
+                    rect,
+                    &target.background,
+                    &target.border_color,
+                    target.radius.as_ref(),
+                    target.thickness.as_ref(),
+                    target.blur,
+                    theme,
+                    canvas,
+                    hovered,
+                    on,
+                    true,
+                    scale,
+                    opacity,
+                );
+                let content = rect.with_max_x(rect.right() - control_mark(rect));
+                paint_chip_content(
+                    ctx, &painter, icons, target, content, caption, fg, theme, scale, false,
+                );
+                paint_choice_radio(&painter, rect, theme, on, scale);
+            }
         }
         _ => {
             paint_chrome(
@@ -2086,7 +2253,14 @@ fn paint_target(
     }
     let owns_progress = matches!(
         role.as_str(),
-        "slider" | "scrollbar" | "tab" | "swatch" | "swatchrect"
+        "slider"
+            | "scrollbar"
+            | "tab"
+            | "swatch"
+            | "swatchrect"
+            | "colorfield"
+            | "preview"
+            | "piepreview"
     );
     if progress > 0.0 && target.interactive && !owns_progress {
         paint_progress(
@@ -2187,10 +2361,289 @@ fn paint_chrome(
     );
 }
 
+fn color_slider_label(session: &Session, target: &BoardTarget) -> String {
+    let Some(hex) = session.color_draft() else {
+        return "0".to_string();
+    };
+    let color = crate::theme::parse_css_color(hex).unwrap_or(Rgba::rgb(0, 220, 255));
+    if target.id.ends_with("track_h") {
+        let (h, _, _, _) = crate::theme::rgb_to_hsv(color);
+        ((f32::from(h as u16) / 359.0) * 100.0).round().to_string()
+    } else {
+        ((f32::from(color.a) * 100.0) / 255.0).round().to_string()
+    }
+}
+
+fn paint_color_field(painter: &egui::Painter, rect: egui::Rect, caption: &str, scale: f32) {
+    let color = crate::theme::parse_css_color(caption).unwrap_or(Rgba::rgb(0, 220, 255));
+    let (h, s, v, _) = crate::theme::rgb_to_hsv(color);
+    let field = rect.shrink(2.0 * scale);
+    if field.width() < 4.0 || field.height() < 4.0 {
+        return;
+    }
+    let radius = (field.width().min(field.height()) * 0.04).clamp(6.0 * scale, 14.0 * scale);
+    paint_checker(painter, field, 8.0 * scale);
+    let hue = crate::theme::hsv_to_rgb(h, 255, 255, 255);
+    let steps = 24;
+    for i in 0..steps {
+        let t0 = i as f32 / steps as f32;
+        let t1 = (i + 1) as f32 / steps as f32;
+        let x0 = field.left() + field.width() * t0;
+        let x1 = field.left() + field.width() * t1;
+        let left = mix(Rgba::rgb(255, 255, 255), hue, f64::from(t0));
+        let right = mix(Rgba::rgb(255, 255, 255), hue, f64::from(t1));
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(egui::pos2(x0, field.top()), color32(left));
+        mesh.colored_vertex(egui::pos2(x1, field.top()), color32(right));
+        mesh.colored_vertex(egui::pos2(x1, field.bottom()), color32(right));
+        mesh.colored_vertex(egui::pos2(x0, field.bottom()), color32(left));
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(egui::Shape::mesh(mesh));
+    }
+    for i in 0..steps {
+        let t0 = i as f32 / steps as f32;
+        let t1 = (i + 1) as f32 / steps as f32;
+        let y0 = field.top() + field.height() * t0;
+        let y1 = field.top() + field.height() * t1;
+        let a0 = (t0 * 255.0).round() as u8;
+        let a1 = (t1 * 255.0).round() as u8;
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(
+            egui::pos2(field.left(), y0),
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, a0),
+        );
+        mesh.colored_vertex(
+            egui::pos2(field.right(), y0),
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, a0),
+        );
+        mesh.colored_vertex(
+            egui::pos2(field.right(), y1),
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, a1),
+        );
+        mesh.colored_vertex(
+            egui::pos2(field.left(), y1),
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, a1),
+        );
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        painter.add(egui::Shape::mesh(mesh));
+    }
+    painter.rect_stroke(
+        field,
+        radius,
+        egui::Stroke::new(
+            1.2 * scale,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let handle = (field.width().min(field.height()) * 0.035).clamp(7.0 * scale, 12.0 * scale);
+    let u = f32::from(s) / 255.0;
+    let w = f32::from(v) / 255.0;
+    let pos = egui::pos2(
+        field.left() + handle + u * (field.width() - 2.0 * handle).max(1.0),
+        field.top() + handle + (1.0 - w) * (field.height() - 2.0 * handle).max(1.0),
+    );
+    painter.circle_stroke(
+        pos,
+        handle,
+        egui::Stroke::new(2.2 * scale, egui::Color32::WHITE),
+    );
+    painter.circle_stroke(
+        pos,
+        (handle - 1.4 * scale).max(1.0),
+        egui::Stroke::new(
+            1.2 * scale,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+        ),
+    );
+}
+
+fn paint_color_preview(painter: &egui::Painter, rect: egui::Rect, caption: &str, scale: f32) {
+    let color = crate::theme::parse_css_color(caption).unwrap_or(Rgba::rgb(0, 220, 255));
+    paint_checker(painter, rect, 8.0 * scale);
+    let radius = (rect.width().min(rect.height()) * 0.12).clamp(6.0 * scale, 16.0 * scale);
+    painter.rect_filled(rect, radius, color32(color));
+    painter.rect_stroke(
+        rect.shrink(1.0 * scale),
+        radius,
+        egui::Stroke::new(
+            1.5 * scale,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 80),
+        ),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn paint_checker(painter: &egui::Painter, rect: egui::Rect, tile: f32) {
+    let tile = tile.max(4.0);
+    let mut y = rect.top();
+    let mut row = 0;
+    while y < rect.bottom() {
+        let mut x = rect.left();
+        let mut col = 0;
+        let h = (rect.bottom() - y).min(tile);
+        while x < rect.right() {
+            let w = (rect.right() - x).min(tile);
+            let lite = (row + col) % 2 == 0;
+            let fill = if lite {
+                egui::Color32::from_rgb(200, 200, 200)
+            } else {
+                egui::Color32::from_rgb(140, 140, 140)
+            };
+            painter.rect_filled(
+                egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)),
+                0.0,
+                fill,
+            );
+            x += tile;
+            col += 1;
+        }
+        y += tile;
+        row += 1;
+    }
+}
+
+fn paint_pie_preview(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    caption: &str,
+    theme: &Theme,
+    scale: f32,
+) {
+    let parts: Vec<&str> = caption.split('|').collect();
+    let icons: Vec<&str> = if parts.len() == 3 {
+        parts[2]
+            .split(',')
+            .filter(|item| !item.is_empty())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let count = icons.len().clamp(1, 8);
+    let selected = parts
+        .get(1)
+        .and_then(|n| n.parse::<i32>().ok())
+        .unwrap_or(-1);
+    let center = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.38;
+    painter.circle_filled(center, radius, color32(theme.bg_main));
+    painter.circle_stroke(
+        center,
+        radius,
+        egui::Stroke::new(2.0 * scale, color32(theme.accent)),
+    );
+    for i in 0..count {
+        let angle =
+            (i as f32 + 0.5) / count as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        let pos = egui::pos2(
+            center.x + angle.cos() * radius * 0.62,
+            center.y + angle.sin() * radius * 0.62,
+        );
+        let on = selected == i as i32;
+        painter.circle_filled(
+            pos,
+            10.0 * scale,
+            color32(if on { theme.accent } else { theme.border }),
+        );
+        if let Some(icon) = icons.get(i) {
+            painter.text(
+                pos,
+                egui::Align2::CENTER_CENTER,
+                *icon,
+                egui::FontId::proportional(9.0 * scale),
+                color32(theme.text),
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_theme_card(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    target: &BoardTarget,
+    theme: &Theme,
+    canvas: Rgba,
+    hovered: bool,
+    active: bool,
+    progress: f32,
+    scale: f32,
+) {
+    let window = theme
+        .resolve_token(&target.background, canvas)
+        .unwrap_or(theme.bg_main);
+    let surface = theme
+        .resolve_token(&target.border_color, canvas)
+        .unwrap_or(mix(window, theme.text, 0.08));
+    let accent = theme
+        .resolve_token(&target.foreground, canvas)
+        .unwrap_or(theme.accent);
+    painter.rect_filled(rect, 10.0 * scale, color32(window));
+    if active {
+        painter.rect_stroke(
+            rect,
+            10.0 * scale,
+            egui::Stroke::new(2.4 * scale, color32(accent)),
+            egui::StrokeKind::Inside,
+        );
+    } else if hovered {
+        painter.rect_stroke(
+            rect,
+            10.0 * scale,
+            egui::Stroke::new(1.5 * scale, color32(theme.border)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let pad = (rect.width().min(rect.height()) * 0.06).clamp(6.0 * scale, 12.0 * scale);
+    let mock = rect.shrink(pad);
+    painter.rect_filled(mock, 8.0 * scale, color32(surface));
+    let cell_w = (mock.width() * 0.36).max(12.0 * scale);
+    let cell_h = (mock.height() * 0.42).max(14.0 * scale);
+    let kb = egui::Rect::from_center_size(
+        egui::pos2(mock.center().x - cell_w * 0.55, mock.center().y),
+        egui::vec2(cell_w, cell_h),
+    );
+    let mouse = egui::Rect::from_center_size(
+        egui::pos2(mock.center().x + cell_w * 0.55, mock.center().y),
+        egui::vec2(cell_w, cell_h),
+    );
+    painter.rect_filled(kb, 6.0 * scale, color32(mix(surface, accent, 0.38)));
+    painter.rect_stroke(
+        kb,
+        6.0 * scale,
+        egui::Stroke::new(2.0 * scale, color32(accent)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_stroke(
+        mouse,
+        6.0 * scale,
+        egui::Stroke::new(
+            2.0 * scale,
+            color32(
+                theme
+                    .resolve_token(&target.progress_color, canvas)
+                    .unwrap_or(theme.progress),
+            ),
+        ),
+        egui::StrokeKind::Inside,
+    );
+    if progress > 0.0 {
+        painter.rect_stroke(
+            rect.expand(2.0 * scale),
+            10.0 * scale,
+            egui::Stroke::new(2.0 * scale, color32(accent)),
+            egui::StrokeKind::Outside,
+        );
+    }
+}
+
 fn frost_fill(fill: Rgba, canvas: Rgba, _blur: f64) -> Rgba {
-    // Qt glass tints the blurred desktop with the authored fill.
+    // Qt glass tints the blurred desktop with the authored fill. Keep the
+    // authored alpha so frosted chips stay translucent and never go opaque gray.
     if fill.a == 0 {
-        canvas
+        canvas.with_alpha(canvas.a.min(0x99))
     } else {
         fill
     }
@@ -3707,6 +4160,9 @@ mod tests {
         assert_eq!(corners.sw, 0);
         let frost = frost_fill(Rgba::rgba(0, 0, 0, 0x99), Rgba::rgb(10, 10, 11), 15.0);
         assert_eq!(frost, Rgba::rgba(0, 0, 0, 0x99));
+        assert!(frost.a < 255);
+        let empty = frost_fill(Rgba::rgba(0, 0, 0, 0), Rgba::rgb(10, 10, 11), 15.0);
+        assert!(empty.a < 255);
         let edges = gazer_core::page::resolved_edges(
             Some(&gazer_core::page::PageBox {
                 values: vec![4.0, 1.0, 0.0, 2.0],

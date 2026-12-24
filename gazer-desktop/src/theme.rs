@@ -817,7 +817,7 @@ fn keep_value(color: Rgba, value_source: Rgba) -> Rgba {
     hsv_to_rgb(h, s, v, a)
 }
 
-fn rgb_to_hsv(color: Rgba) -> (i32, u8, u8, u8) {
+pub fn rgb_to_hsv(color: Rgba) -> (i32, u8, u8, u8) {
     let r = f64::from(color.r) / 255.0;
     let g = f64::from(color.g) / 255.0;
     let b = f64::from(color.b) / 255.0;
@@ -843,7 +843,7 @@ fn rgb_to_hsv(color: Rgba) -> (i32, u8, u8, u8) {
     )
 }
 
-fn hsv_to_rgb(h: i32, s: u8, v: u8, a: u8) -> Rgba {
+pub fn hsv_to_rgb(h: i32, s: u8, v: u8, a: u8) -> Rgba {
     let h = h.rem_euclid(360);
     let s = f64::from(s) / 255.0;
     let v = f64::from(v) / 255.0;
@@ -881,121 +881,44 @@ fn surface_tint(family: TintFamily, primary: Rgba) -> Option<Rgba> {
 
 /// Material 500 of one generated family. Index 0 primary … 5 triadic2.
 fn material_shade(source: Rgba, family: usize, shade: usize) -> Rgba {
-    let palettes = material_generate(source);
-    palettes[family.min(5)][shade.min(9)]
+    let (r, g, b) = gazer_core::material::shade_rgb(source.r, source.g, source.b, family, shade);
+    Rgba::rgb(r, g, b)
 }
 
-fn material_generate(source: Rgba) -> [[Rgba; 10]; 6] {
-    let rgb = RgbF::from_rgba(source);
-    [
-        fill_shades(rgb),
-        fill_shades(rotate_rgb(rgb, 180.0)),
-        fill_shades(rotate_rgb(rgb, -30.0)),
-        fill_shades(rotate_rgb(rgb, 30.0)),
-        fill_shades(rotate_rgb(rgb, 60.0)),
-        fill_shades(rotate_rgb(rgb, 120.0)),
-    ]
+/// Tailwind picker hex at `index`, family-major, shade 50…950.
+#[must_use]
+pub fn picker_palette_color(index: usize, alpha: u8) -> Option<Rgba> {
+    let hex = PICKER_HEX.get(index)?;
+    parse_hex(hex).map(|color| color.with_alpha(alpha))
 }
 
-#[derive(Clone, Copy)]
-struct RgbF {
-    r: f64,
-    g: f64,
-    b: f64,
+#[must_use]
+pub fn picker_palette_count() -> usize {
+    PICKER_HEX.len()
 }
 
-impl RgbF {
-    fn from_rgba(color: Rgba) -> Self {
-        Self {
-            r: f64::from(color.r) / 255.0,
-            g: f64::from(color.g) / 255.0,
-            b: f64::from(color.b) / 255.0,
-        }
+/// Column is family (red = 0). Row is shade with 950 at top (row 0).
+#[must_use]
+pub fn picker_palette_row_col(index: usize) -> Option<(usize, usize)> {
+    if index >= PICKER_HEX.len() {
+        return None;
     }
+    let family = index / PICKER_WEIGHTS.len();
+    let shade = index % PICKER_WEIGHTS.len();
+    Some((family, PICKER_WEIGHTS.len() - 1 - shade))
+}
 
-    fn to_rgba(self) -> Rgba {
-        Rgba::rgb(
-            (255.0 * self.r.clamp(0.0, 1.0)).round() as u8,
-            (255.0 * self.g.clamp(0.0, 1.0)).round() as u8,
-            (255.0 * self.b.clamp(0.0, 1.0)).round() as u8,
+#[must_use]
+pub fn hex_of(color: Rgba) -> String {
+    if color.a == 255 {
+        format!("#{:02X}{:02X}{:02X}", color.r, color.g, color.b)
+    } else {
+        format!(
+            "#{:02X}{:02X}{:02X}{:02X}",
+            color.a, color.r, color.g, color.b
         )
     }
 }
-
-fn rotate_rgb(color: RgbF, angle: f64) -> RgbF {
-    let mut hsl = rgb_f_to_hsl(color);
-    hsl.0 = (hsl.0 + angle).rem_euclid(360.0);
-    hsl_to_rgb_f(hsl)
-}
-
-fn rgb_f_to_hsl(color: RgbF) -> (f64, f64, f64) {
-    let max = color.r.max(color.g).max(color.b);
-    let min = color.r.min(color.g).min(color.b);
-    let delta = max - min;
-    let l = (0.5 * (max + min)).clamp(0.0, 1.0);
-    let mut h = 0.0;
-    let mut s = 0.0;
-    if delta > 1.0 / 65536.0 {
-        h = if (max - color.r).abs() < 1e-12 {
-            60.0 * ((color.g - color.b) / delta)
-        } else if (max - color.g).abs() < 1e-12 {
-            60.0 * ((color.b - color.r) / delta) + 120.0
-        } else {
-            60.0 * ((color.r - color.g) / delta) + 240.0
-        };
-        s = if l > 0.0 && l <= 0.5 {
-            (delta / (2.0 * l)).clamp(0.0, 1.0)
-        } else {
-            (delta / (2.0 - 2.0 * l)).clamp(0.0, 1.0)
-        };
-    }
-    h = (h + 360.0).round().rem_euclid(360.0);
-    (h, s, l)
-}
-
-fn hsl_to_rgb_f(color: (f64, f64, f64)) -> RgbF {
-    let chroma = (1.0 - (2.0 * color.2 - 1.0).abs()) * color.1;
-    let mut hue = color.0.rem_euclid(360.0) / 60.0;
-    if hue < 0.0 {
-        hue += 6.0;
-    }
-    let x = chroma * (1.0 - ((hue % 2.0) - 1.0).abs());
-    let mut out = RgbF {
-        r: color.2 - chroma / 2.0,
-        g: color.2 - chroma / 2.0,
-        b: color.2 - chroma / 2.0,
-    };
-    match hue.floor() as i32 {
-        0 => {
-            out.r += chroma;
-            out.g += x;
-        }
-        1 => {
-            out.r += x;
-            out.g += chroma;
-        }
-        2 => {
-            out.g += chroma;
-            out.b += x;
-        }
-        3 => {
-            out.g += x;
-            out.b += chroma;
-        }
-        4 => {
-            out.r += x;
-            out.b += chroma;
-        }
-        _ => {
-            out.r += chroma;
-            out.b += x;
-        }
-    }
-    out
-}
-
-// Golden Material palettes and shade fill: port of MaterialPalette.cpp (MIT).
-include!("theme_material.rs");
 
 #[cfg(test)]
 mod tests {
@@ -1061,5 +984,11 @@ mod tests {
         assert!(parse_css_color("transparent").unwrap().is_clear());
         let mixed = mix(Rgba::rgb(0, 0, 0), Rgba::rgb(255, 255, 255), 0.5);
         assert_eq!(mixed, Rgba::rgb(128, 128, 128));
+        assert_eq!(picker_palette_count(), 198);
+        assert_eq!(picker_palette_row_col(0), Some((0, 10)));
+        assert_eq!(
+            picker_palette_color(0, 255).unwrap(),
+            parse_hex("#fef2f2").unwrap()
+        );
     }
 }

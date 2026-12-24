@@ -232,6 +232,10 @@ pub fn numpad_page(key: &str, buffer: &str) -> PageDocument {
 
 /// Build a live color page for `settings.edit.color.<key>`.
 pub fn color_page(key: &str, hex: &str) -> PageDocument {
+    let draft = crate::theme::parse_css_color(hex).unwrap_or(crate::theme::Rgba::rgb(0, 220, 255));
+    let alpha = draft.a;
+    let hex_shown = format!("#{:02X}{:02X}{:02X}", draft.r, draft.g, draft.b);
+    let opacity = ((f32::from(alpha) * 100.0) / 255.0).round() as i32;
     let mut doc = PageDocument {
         id: "settings_color".to_string(),
         name: format!("Color {key}"),
@@ -240,47 +244,184 @@ pub fn color_page(key: &str, hex: &str) -> PageDocument {
     };
     let mut grid = PageGrid {
         id: "board".to_string(),
-        rows: 4,
-        columns: 4,
+        rows: 2,
+        columns: 2,
         desktop_mode: true,
+        column_tracks: vec![star(1.0), star(2.0)],
+        gap_px: 12,
         ..PageGrid::default()
     };
-    let swatches = [
-        ("#1E97F3", 0, 0),
-        ("#0B57D0", 0, 1),
-        ("#81C995", 0, 2),
-        ("#FDD663", 0, 3),
-        ("#F28B82", 1, 0),
-        ("#FFFFFF", 1, 1),
-        ("#202124", 1, 2),
-        ("#99FF473D", 1, 3),
-    ];
-    for (index, (color, row, col)) in swatches.iter().enumerate() {
+
+    let mut left = nested("picker", 0, 0, 5, 10, 6);
+    left.row_tracks = vec![star(6.5), star(1.0), star(0.9), star(0.9), star(0.8)];
+
+    let mut hsv = nested("hsv", 0, 0, 3, 3, 6);
+    hsv.col_span = 10;
+    hsv.row_tracks = vec![star(0.9), star(6.0), star(0.9)];
+    hsv.column_tracks = vec![star(0.9), star(8.0), star(0.9)];
+    hsv.cells.push(command_cell(
+        "field_up",
+        "↑",
+        "settings.color.field.up",
+        0,
+        1,
+    ));
+    hsv.cells.push(command_cell(
+        "field_left",
+        "←",
+        "settings.color.field.left",
+        1,
+        0,
+    ));
+    let mut field = command_cell("colorfield", "", "", 1, 1);
+    field.leaf.role = "colorfield".to_string();
+    field.leaf.caption = crate::theme::hex_of(draft);
+    hsv.cells.push(field);
+    hsv.cells.push(command_cell(
+        "field_right",
+        "→",
+        "settings.color.field.right",
+        1,
+        2,
+    ));
+    hsv.cells.push(command_cell(
+        "field_down",
+        "↓",
+        "settings.color.field.down",
+        2,
+        1,
+    ));
+    left.sub_grids.push(hsv);
+
+    left.cells.push(command_cell(
+        "dec_h",
+        "",
+        "settings.color.nudge.h.dec",
+        2,
+        0,
+    ));
+    let mut hue = command_cell("track_h", "Hue", "", 2, 1);
+    hue.leaf.role = "slider".to_string();
+    hue.leaf.caption = "h".to_string();
+    hue.col_span = 8;
+    left.cells.push(hue);
+    left.cells.push(command_cell(
+        "inc_h",
+        "",
+        "settings.color.nudge.h.inc",
+        2,
+        9,
+    ));
+
+    left.cells.push(command_cell(
+        "dec_a",
+        "",
+        "settings.color.nudge.a.dec",
+        3,
+        0,
+    ));
+    let mut alpha_track = command_cell("track_a", "Opacity", "", 3, 1);
+    alpha_track.leaf.role = "slider".to_string();
+    alpha_track.leaf.caption = "a".to_string();
+    alpha_track.col_span = 8;
+    left.cells.push(alpha_track);
+    left.cells.push(command_cell(
+        "inc_a",
+        "",
+        "settings.color.nudge.a.inc",
+        3,
+        9,
+    ));
+
+    let mut hex_cell = command_cell("hex", &hex_shown, "settings.color.editHex", 4, 0);
+    hex_cell.col_span = 6;
+    hex_cell.leaf.style.background = crate::theme::hex_of(draft);
+    hex_cell.leaf.caption = crate::theme::hex_of(draft);
+    left.cells.push(hex_cell);
+    let mut preview = command_cell("preview", "", "", 1, 0);
+    preview.leaf.role = "preview".to_string();
+    preview.col_span = 10;
+    preview.leaf.caption = crate::theme::hex_of(draft);
+    left.cells.push(preview);
+    let mut opacity_label = command_cell(
+        "opacity_label",
+        &format!("{opacity}%"),
+        "settings.color.edit.a",
+        4,
+        6,
+    );
+    opacity_label.col_span = 4;
+    opacity_label.leaf.role = "value".to_string();
+    left.cells.push(opacity_label);
+    grid.sub_grids.push(left);
+
+    let mut right = nested("swatches", 0, 1, 2, 1, 6);
+    right.row_tracks = vec![star(11.0), star(1.1)];
+    let mut palette = nested(
+        "palette",
+        0,
+        0,
+        crate::theme::picker_palette_count() as i32 / 18,
+        18,
+        4,
+    );
+    palette.rows = 11;
+    palette.columns = 18;
+    for index in 0..crate::theme::picker_palette_count() {
+        let Some((col, row)) = crate::theme::picker_palette_row_col(index) else {
+            continue;
+        };
+        let color = crate::theme::picker_palette_color(index, alpha)
+            .unwrap_or(crate::theme::Rgba::rgb(0, 0, 0));
         let mut cell = command_cell(
-            &format!("sw_{index}"),
+            &format!("palette_{index}"),
             "",
             &format!("settings.color.palette.{index}"),
-            *row,
-            *col,
+            row as i32,
+            col as i32,
         );
-        cell.leaf.role = "swatch".to_string();
-        cell.leaf.caption = (*color).to_string();
-        cell.leaf.style.background = (*color).to_string();
-        grid.cells.push(cell);
+        cell.leaf.role = "swatchrect".to_string();
+        cell.leaf.style.background = crate::theme::hex_of(color);
+        palette.cells.push(cell);
     }
-    grid.cells
-        .push(command_cell("hex", hex, "settings.color.editHex", 2, 0));
-    grid.cells
-        .push(command_cell("save", "Save", "settings.color.save", 3, 1));
-    grid.cells.push(command_cell(
+    right.sub_grids.push(palette);
+
+    let mut actions = nested("actions", 1, 0, 1, 2, 6);
+    actions
+        .cells
+        .push(command_cell("save", "Save", "settings.color.save", 0, 0));
+    actions.cells.push(command_cell(
         "cancel",
         "Cancel",
         "settings.color.cancel",
-        3,
-        2,
+        0,
+        1,
     ));
+    right.sub_grids.push(actions);
+    grid.sub_grids.push(right);
     doc.grids.push(grid);
     doc
+}
+
+fn nested(id: &str, row: i32, col: i32, rows: i32, columns: i32, gap: i32) -> PageGrid {
+    PageGrid {
+        id: id.to_string(),
+        nested: true,
+        row,
+        col,
+        rows,
+        columns,
+        gap_px: gap,
+        ..PageGrid::default()
+    }
+}
+
+fn star(weight: f64) -> gazer_core::page::PageTrackSize {
+    gazer_core::page::PageTrackSize {
+        kind: gazer_core::page::TrackKind::Star,
+        star: weight,
+        dim: gazer_core::page::PageDim::default(),
+    }
 }
 
 fn command_cell(id: &str, label: &str, command: &str, row: i32, col: i32) -> PageCell {
@@ -386,5 +527,30 @@ mod tests {
             classify(&mut session, "", 0, "compose.open"),
             CommandOut::OpenPage("compose".to_string())
         );
+    }
+
+    #[test]
+    fn color_page_builds_the_full_tailwind_palette() {
+        let page = color_page("customPrimaryColor", "#1E97F3");
+        let palette = page.grids[0]
+            .sub_grids
+            .iter()
+            .find(|grid| grid.id == "swatches")
+            .unwrap()
+            .sub_grids
+            .iter()
+            .find(|grid| grid.id == "palette")
+            .unwrap();
+        assert_eq!(palette.cells.len(), 198);
+        assert_eq!(palette.rows, 11);
+        assert_eq!(palette.columns, 18);
+        assert!(page.grids[0]
+            .sub_grids
+            .iter()
+            .any(|grid| grid.id == "picker"
+                && grid
+                    .sub_grids
+                    .iter()
+                    .any(|hsv| hsv.cells.iter().any(|cell| cell.leaf.role == "colorfield"))));
     }
 }

@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     apply_desktop_settings, apply_speak_settings, default_dwell_sequence,
-    default_rapid_dwell_sequence, DesktopSettings, SpeakSettings,
+    default_rapid_dwell_sequence, material, DesktopSettings, SpeakSettings,
 };
 
 /// One integer key the boards nudge or type.
@@ -423,6 +423,19 @@ pub fn slider_ratio(doc: &Value, key: &str) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// Live Theme-page paint for `pal_*`, `shade_bg_*`, `tint_*`, and color wells.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ThemeCellStamp {
+    pub background: String,
+    pub foreground: String,
+    pub border: String,
+    pub progress: String,
+    pub label: String,
+    pub caption: String,
+    pub thickness: Option<f64>,
+    pub clear_caption: bool,
+}
+
 /// Hex color for a swatch `settingKey` or theme tint bind.
 #[must_use]
 pub fn swatch_color(doc: &Value, setting_key: &str, bind: &str) -> String {
@@ -434,16 +447,24 @@ pub fn swatch_color(doc: &Value, setting_key: &str, bind: &str) -> String {
         }
         return default_color(setting_key).to_string();
     }
-    match bind {
-        "theme.tint.none" => "#9AA0A6".to_string(),
-        "theme.tint.primary" => json_str(doc, "customPrimaryColor", "#1E97F3").to_string(),
-        "theme.tint.complementary" => "#F3A11E".to_string(),
-        "theme.tint.analogous1" => "#1EF3C8".to_string(),
-        "theme.tint.analogous2" => "#1E5AF3".to_string(),
-        "theme.tint.tertiary1" => "#C81EF3".to_string(),
-        "theme.tint.tertiary2" => "#F31E5A".to_string(),
-        _ => String::new(),
+    if bind == "theme.tint.none" {
+        return String::new();
     }
+    if let Some(family) = bind.strip_prefix("theme.tint.") {
+        return material::tint_hex(primary_seed(doc), family);
+    }
+    String::new()
+}
+
+/// Stamp live Theme settings colors onto a laid-out cell. `shade_bg_*` is left
+/// to the desktop Fluent resolver; this covers Material palette and tint chips.
+#[must_use]
+pub fn theme_cell_stamp(doc: &Value, id: &str) -> Option<ThemeCellStamp> {
+    let id = local_id(id);
+    if let Some(stamp) = stamp_palette_swatch(doc, id) {
+        return Some(stamp);
+    }
+    stamp_tint_chip(doc, id)
 }
 
 /// Apply a settings, theme, or head-pose command. Unknown names return `None`.
@@ -758,7 +779,7 @@ fn apply_theme(doc: &mut Value, rest: &str) -> ApplyOutcome {
         }
         name if name.starts_with("tint.") => {
             let family = name.trim_start_matches("tint.");
-            set_str(doc, "themeTintFamily", family);
+            set_theme_tint_family(doc, family);
             ApplyOutcome::changed(format!("Tint {family}"))
         }
         _ => ApplyOutcome::note(rest),
@@ -772,9 +793,109 @@ fn apply_theme_shade(doc: &mut Value, rest: &str) -> ApplyOutcome {
         .next()
         .and_then(|n| n.parse::<i32>().ok())
         .unwrap_or(5);
-    let hex = shade_hex(family, step);
-    set_str(doc, "customSecondaryColor", hex);
+    if material::family_index(family).is_none() {
+        return ApplyOutcome::note(rest);
+    }
+    let hex = material::progress_shade_hex(primary_seed(doc), family, step);
+    set_str(doc, "customSecondaryColor", &hex);
     ApplyOutcome::changed(format!("Progress {family} {step}"))
+}
+
+/// Qt `AppSettings::setThemeTintFamily`: write the family and sync appearance.
+fn set_theme_tint_family(doc: &mut Value, family: &str) {
+    set_str(doc, "themeTintFamily", family);
+    sync_appearance_with_tint(doc);
+}
+
+fn sync_appearance_with_tint(doc: &mut Value) {
+    let dark = appearance_is_dark(doc);
+    let tinted = tint_family(doc) != "none";
+    let next = match (dark, tinted) {
+        (true, true) => "darkTinted",
+        (true, false) => "dark",
+        (false, true) => "lightTinted",
+        (false, false) => "light",
+    };
+    set_str(doc, "themeAppearance", next);
+}
+
+fn appearance_is_dark(doc: &Value) -> bool {
+    matches!(
+        appearance(doc).as_str(),
+        "dark" | "darktinted" | "dark_tinted" | "dark-tinted"
+    )
+}
+
+fn primary_seed(doc: &Value) -> &str {
+    json_str(doc, "customPrimaryColor", "#1E97F3")
+}
+
+fn secondary_seed(doc: &Value) -> &str {
+    json_str(doc, "customSecondaryColor", "#99FF473D")
+}
+
+fn local_id(id: &str) -> &str {
+    id.rsplit('/').next().unwrap_or(id)
+}
+
+fn stamp_palette_swatch(doc: &Value, id: &str) -> Option<ThemeCellStamp> {
+    let rest = id.strip_prefix("pal_")?;
+    let split = rest.rfind('_')?;
+    if split == 0 {
+        return None;
+    }
+    let family = &rest[..split];
+    material::family_index(family)?;
+    let index = rest[split + 1..].parse::<i32>().ok()?;
+    let background = material::shade_hex(primary_seed(doc), family, index);
+    let selected = material::same_rgb(&background, secondary_seed(doc));
+    Some(ThemeCellStamp {
+        foreground: contrast_hex(&background),
+        background,
+        label: if selected {
+            "S".to_string()
+        } else {
+            String::new()
+        },
+        thickness: Some(if selected { 3.0 } else { 0.0 }),
+        clear_caption: true,
+        ..ThemeCellStamp::default()
+    })
+}
+
+fn stamp_tint_chip(doc: &Value, id: &str) -> Option<ThemeCellStamp> {
+    let family = id.strip_prefix("tint_")?;
+    if family == "none" {
+        return None;
+    }
+    material::family_index(family)?;
+    let background = material::tint_hex(primary_seed(doc), family);
+    Some(ThemeCellStamp {
+        foreground: contrast_hex(&background),
+        background,
+        ..ThemeCellStamp::default()
+    })
+}
+
+fn contrast_hex(fill: &str) -> String {
+    let Some((r, g, b)) = parse_rgb_bytes(fill) else {
+        return "#E3E3E3".to_string();
+    };
+    let luma = 0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b);
+    if luma > 140.0 {
+        "#1F1F1F".to_string()
+    } else {
+        "#E3E3E3".to_string()
+    }
+}
+
+fn parse_rgb_bytes(token: &str) -> Option<(u8, u8, u8)> {
+    let hex = token.trim().trim_start_matches('#');
+    if hex.len() != 6 && hex.len() != 8 {
+        return None;
+    }
+    let value = u32::from_str_radix(hex, 16).ok()?;
+    Some(((value >> 16) as u8, (value >> 8) as u8, value as u8))
 }
 
 fn apply_head_pose(doc: &mut Value, rest: &str) -> ApplyOutcome {
@@ -1059,29 +1180,6 @@ fn default_color(key: &str) -> &'static str {
     }
 }
 
-fn shade_hex(family: &str, step: i32) -> &'static str {
-    let step = step.clamp(1, 9);
-    match (family, step) {
-        ("primary", 1) => "#0D47A1",
-        ("primary", 2) => "#1565C0",
-        ("primary", 3) => "#1976D2",
-        ("primary", 4) => "#1E88E5",
-        ("primary", 5) => "#2196F3",
-        ("primary", 6) => "#42A5F5",
-        ("primary", 7) => "#64B5F6",
-        ("primary", 8) => "#90CAF9",
-        ("primary", _) => "#BBDEFB",
-        ("complementary", 5) => "#FB8C00",
-        ("analogous1", 5) => "#00897B",
-        ("analogous2", 5) => "#3949AB",
-        ("tertiary1", 5) => "#8E24AA",
-        ("tertiary2", 5) => "#D81B60",
-        (_, 1) => "#212121",
-        (_, 9) => "#F5F5F5",
-        _ => "#546E7A",
-    }
-}
-
 fn normalize_hex(hex: &str) -> Option<String> {
     let text = hex.trim().trim_start_matches('#');
     if text.len() == 6 && text.chars().all(|ch| ch.is_ascii_hexdigit()) {
@@ -1179,6 +1277,7 @@ mod tests {
         assert_eq!(setting_prop(&doc, "theme.brightness.4"), Some(true));
         apply_board_command(&mut doc, "theme.tint.primary").unwrap();
         assert_eq!(setting_prop(&doc, "theme.tint.primary"), Some(true));
+        assert_eq!(doc["themeAppearance"], json!("lightTinted"));
 
         apply_board_command(&mut doc, "settings.reset").unwrap();
         assert_eq!(doc["themeAppearance"], json!("dark"));
@@ -1237,5 +1336,87 @@ mod tests {
         assert_eq!(doc["mousePickStyle"], json!(2));
         let nested = json!({"mousePickStyle": {"cursor": false, "dot": true, "crosshair": true}});
         assert_eq!(mouse_pick_flags(&nested), 6);
+    }
+
+    #[test]
+    fn theme_shade_uses_material_order_custom_primary_and_progress_alpha() {
+        let mut doc = json!({
+            "customPrimaryColor": "#1E97F3",
+            "themeAppearance": "dark",
+        });
+        apply_board_command(&mut doc, "settings.theme.shade.primary.9").unwrap();
+        let dark = doc["customSecondaryColor"].as_str().unwrap().to_string();
+        apply_board_command(&mut doc, "settings.theme.shade.primary.1").unwrap();
+        let light = doc["customSecondaryColor"].as_str().unwrap().to_string();
+        assert!(dark.starts_with("#99"));
+        assert!(light.starts_with("#99"));
+        let luma = |hex: &str| {
+            let rgb = u32::from_str_radix(&hex[3..], 16).unwrap();
+            ((rgb >> 16) & 0xff) + ((rgb >> 8) & 0xff) + (rgb & 0xff)
+        };
+        assert!(
+            luma(&dark) < luma(&light),
+            "{dark} should be darker than {light}"
+        );
+
+        apply_board_command(&mut doc, "settings.theme.shade.primary.5").unwrap();
+        let factory = doc["customSecondaryColor"].as_str().unwrap().to_string();
+        doc["customPrimaryColor"] = json!("#FF0000");
+        apply_board_command(&mut doc, "settings.theme.shade.primary.5").unwrap();
+        let custom = doc["customSecondaryColor"].as_str().unwrap().to_string();
+        assert_ne!(factory, custom);
+        assert!(custom.starts_with("#99"));
+        apply_board_command(&mut doc, "settings.theme.shade.complementary.5").unwrap();
+        assert_ne!(
+            doc["customSecondaryColor"].as_str().unwrap(),
+            custom.as_str()
+        );
+    }
+
+    #[test]
+    fn set_theme_tint_family_syncs_appearance() {
+        let mut doc = json!({ "themeAppearance": "dark" });
+        apply_board_command(&mut doc, "theme.tint.complementary").unwrap();
+        assert_eq!(doc["themeTintFamily"], json!("complementary"));
+        assert_eq!(doc["themeAppearance"], json!("darkTinted"));
+        apply_board_command(&mut doc, "theme.light").unwrap();
+        apply_board_command(&mut doc, "theme.tint.analogous1").unwrap();
+        assert_eq!(doc["themeAppearance"], json!("lightTinted"));
+        apply_board_command(&mut doc, "theme.tint.none").unwrap();
+        assert_eq!(doc["themeAppearance"], json!("light"));
+        apply_board_command(&mut doc, "theme.dark").unwrap();
+        apply_board_command(&mut doc, "theme.tint.none").unwrap();
+        assert_eq!(doc["themeAppearance"], json!("dark"));
+    }
+
+    #[test]
+    fn theme_page_stamps_palette_and_tint_from_material() {
+        let doc = json!({
+            "customPrimaryColor": "#1E97F3",
+            "customSecondaryColor": material::progress_shade_hex("#1E97F3", "primary", 5),
+        });
+        let dark = theme_cell_stamp(&doc, "pal_primary_9").unwrap();
+        let light = theme_cell_stamp(&doc, "pal_primary_1").unwrap();
+        assert_eq!(
+            dark.background,
+            material::shade_hex("#1E97F3", "primary", 9)
+        );
+        assert_eq!(
+            light.background,
+            material::shade_hex("#1E97F3", "primary", 1)
+        );
+        let mid = theme_cell_stamp(&doc, "pal_primary_5").unwrap();
+        assert_eq!(mid.label, "S");
+        assert_eq!(mid.thickness, Some(3.0));
+        let tint = theme_cell_stamp(&doc, "tint_complementary").unwrap();
+        assert_eq!(
+            tint.background,
+            material::tint_hex("#1E97F3", "complementary")
+        );
+        assert_eq!(
+            swatch_color(&doc, "", "theme.tint.analogous1"),
+            material::tint_hex("#1E97F3", "analogous1")
+        );
+        assert!(theme_cell_stamp(&doc, "tint_none").is_none());
     }
 }

@@ -467,7 +467,7 @@ fn find_nearest(color: Lab) -> (usize, usize) {
     out
 }
 
-fn fill_shades(color: RgbF) -> [Rgba; 10] {
+fn fill_shades(color: RgbF) -> [(u8, u8, u8); 10] {
     let c = rgb_to_lab(color);
     let near = find_nearest(c);
     let row = GOLDEN[near.0];
@@ -489,11 +489,11 @@ fn fill_shades(color: RgbF) -> [Rgba; 10] {
     let t = LIGHTNESS_WEIGHTS[near.1];
     let n = CHROMA_WEIGHTS[near.1];
     let mut r = 100.0;
-    let mut out = [Rgba::rgb(0, 0, 0); 10];
+    let mut out = [(0u8, 0u8, 0u8); 10];
     for i in 0..10 {
         if near.1 == i {
             r = (h.l - 1.7).max(0.0);
-            out[i] = color.to_rgba();
+            out[i] = color.to_u8();
             continue;
         }
         let b = lab_to_lch(Lab {
@@ -520,7 +520,7 @@ fn fill_shades(color: RgbF) -> [Rgba; 10] {
             a: c_lch.c * angle.cos(),
             b: c_lch.c * angle.sin(),
         })
-        .to_rgba();
+        .to_u8();
     }
     out
 }
