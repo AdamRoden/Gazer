@@ -41,6 +41,68 @@ pub fn play_wav(wav: &[u8], device_id: &str, cancelled: impl Fn() -> bool) -> Re
     }
 }
 
+/// Play packed 16-bit LE PCM on `device_id`. Empty id uses the default render device.
+pub fn play_pcm16(
+    pcm: &[u8],
+    sample_rate: u32,
+    device_id: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    STOP.store(false, Ordering::SeqCst);
+    let device = resolve_output_id(device_id);
+    #[cfg(windows)]
+    {
+        windows_play::play_pcm16(pcm, sample_rate, &device, cancelled)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pcm, sample_rate, device, cancelled);
+        Ok(())
+    }
+}
+
+/// One pull from a PCM source. `Wait` means try again without ending the stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PcmPull {
+    Data(Vec<u8>),
+    Wait,
+    Done,
+}
+
+/// Play 16-bit LE PCM chunks as they arrive. `PcmPull::Done` ends the stream.
+pub fn play_pcm16_stream<F, E>(
+    mut next: F,
+    sample_rate: u32,
+    device_id: &str,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), E>
+where
+    F: FnMut() -> Result<PcmPull, E>,
+    E: From<String>,
+{
+    STOP.store(false, Ordering::SeqCst);
+    let device = resolve_output_id(device_id);
+    #[cfg(windows)]
+    {
+        windows_play::play_pcm16_stream(&mut next, sample_rate, &device, cancelled)
+    }
+    #[cfg(not(windows))]
+    {
+        loop {
+            match next()? {
+                PcmPull::Done => break,
+                PcmPull::Data(_) | PcmPull::Wait => {
+                    if cancelled() {
+                        break;
+                    }
+                }
+            }
+        }
+        let _ = (sample_rate, device);
+        Ok(())
+    }
+}
+
 /// PCM payload of a RIFF WAVE file: channels, sample rate, bits, data.
 #[must_use]
 pub fn wav_pcm(wav: &[u8]) -> Option<(u16, u32, u16, &[u8])> {
@@ -163,7 +225,7 @@ mod windows_enum {
 
 #[cfg(windows)]
 mod windows_play {
-    use super::{wav_pcm, STOP};
+    use super::{wav_pcm, PcmPull, STOP};
     use std::sync::atomic::Ordering;
     use windows::core::HSTRING;
     use windows::Win32::Media::Audio::{
@@ -183,36 +245,93 @@ mod windows_play {
         if bits != 16 || pcm.is_empty() {
             return Err("Unsupported WAV".to_string());
         }
-        unsafe { play_pcm(pcm, channels, rate, bits, device_id, cancelled) }
+        unsafe {
+            play_pcm_stream(
+                &mut once_pcm(pcm),
+                channels,
+                rate,
+                bits,
+                device_id,
+                cancelled,
+            )
+        }
     }
 
-    unsafe fn play_pcm(
+    pub fn play_pcm16(
         pcm: &[u8],
+        sample_rate: u32,
+        device_id: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), String> {
+        if pcm.len() < 2 {
+            return Err("empty audio".to_string());
+        }
+        unsafe {
+            play_pcm_stream(
+                &mut once_pcm(pcm),
+                1,
+                sample_rate.max(8_000),
+                16,
+                device_id,
+                cancelled,
+            )
+        }
+    }
+
+    pub fn play_pcm16_stream<F, E>(
+        next: &mut F,
+        sample_rate: u32,
+        device_id: &str,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<(), E>
+    where
+        F: FnMut() -> Result<PcmPull, E>,
+        E: From<String>,
+    {
+        unsafe { play_pcm_stream(next, 1, sample_rate.max(8_000), 16, device_id, cancelled) }
+    }
+
+    fn once_pcm<'a>(pcm: &'a [u8]) -> impl FnMut() -> Result<PcmPull, String> + 'a {
+        let mut sent = false;
+        move || {
+            if sent {
+                Ok(PcmPull::Done)
+            } else {
+                sent = true;
+                Ok(PcmPull::Data(pcm.to_vec()))
+            }
+        }
+    }
+
+    unsafe fn play_pcm_stream<F, E>(
+        next: &mut F,
         channels: u16,
         rate: u32,
         bits: u16,
         device_id: &str,
         cancelled: impl Fn() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), E>
+    where
+        F: FnMut() -> Result<PcmPull, E>,
+        E: From<String>,
+    {
+        let win_err = |err: windows::core::Error| E::from(err.to_string());
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         let enumerator: IMMDeviceEnumerator =
-            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(|err| err.to_string())?;
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(win_err)?;
         let device = if device_id.trim().is_empty() {
             enumerator
                 .GetDefaultAudioEndpoint(eRender, eConsole)
-                .map_err(|err| err.to_string())?
+                .map_err(win_err)?
         } else {
             match enumerator.GetDevice(&HSTRING::from(device_id)) {
                 Ok(found) => found,
                 Err(_) => enumerator
                     .GetDefaultAudioEndpoint(eRender, eConsole)
-                    .map_err(|err| err.to_string())?,
+                    .map_err(win_err)?,
             }
         };
-        let client: IAudioClient = device
-            .Activate(CLSCTX_ALL, None)
-            .map_err(|err| err.to_string())?;
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(win_err)?;
         let block = channels.saturating_mul(bits / 8).max(1);
         let format = WAVEFORMATEX {
             wFormatTag: WAVE_FORMAT_PCM,
@@ -232,15 +351,43 @@ mod windows_play {
                 &format as *const WAVEFORMATEX,
                 None,
             )
-            .map_err(|err| err.to_string())?;
-        let frames = client.GetBufferSize().map_err(|err| err.to_string())?;
-        let render: IAudioRenderClient = client.GetService().map_err(|err| err.to_string())?;
-        client.Start().map_err(|err| err.to_string())?;
-        let mut offset = 0usize;
-        while offset < pcm.len() {
+            .map_err(win_err)?;
+        let frames = client.GetBufferSize().map_err(win_err)?;
+        let render: IAudioRenderClient = client.GetService().map_err(win_err)?;
+        client.Start().map_err(win_err)?;
+        let mut pending = Vec::new();
+        let mut src_done = false;
+        let mut heard = false;
+        loop {
             if cancelled() || STOP.load(Ordering::SeqCst) {
                 let _ = client.Stop();
                 return Ok(());
+            }
+            let low_water = (rate as usize)
+                .saturating_mul(block as usize)
+                .saturating_div(10)
+                .max(block as usize * 2);
+            if !src_done && pending.len() < low_water {
+                match next() {
+                    Ok(PcmPull::Data(chunk)) => pending.extend_from_slice(&chunk),
+                    Ok(PcmPull::Wait) => {}
+                    Ok(PcmPull::Done) => src_done = true,
+                    Err(err) => {
+                        let _ = client.Stop();
+                        if heard {
+                            return Ok(());
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+            let even = pending.len() - (pending.len() % block as usize);
+            if even == 0 {
+                if src_done {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                continue;
             }
             let padding = client.GetCurrentPadding().unwrap_or(0);
             let avail = frames.saturating_sub(padding);
@@ -249,19 +396,20 @@ mod windows_play {
                 continue;
             }
             let want_bytes = (avail as usize).saturating_mul(block as usize);
-            let take = want_bytes.min(pcm.len() - offset);
+            let take = want_bytes.min(even);
             let write_frames = (take / block as usize) as u32;
             if write_frames == 0 {
-                break;
+                if src_done {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(8));
+                continue;
             }
-            let dest = render
-                .GetBuffer(write_frames)
-                .map_err(|err| err.to_string())?;
-            std::ptr::copy_nonoverlapping(pcm[offset..].as_ptr(), dest, take);
-            render
-                .ReleaseBuffer(write_frames, 0)
-                .map_err(|err| err.to_string())?;
-            offset += write_frames as usize * block as usize;
+            let dest = render.GetBuffer(write_frames).map_err(win_err)?;
+            std::ptr::copy_nonoverlapping(pending.as_ptr(), dest, take);
+            render.ReleaseBuffer(write_frames, 0).map_err(win_err)?;
+            pending.drain(..take);
+            heard = true;
         }
         loop {
             if cancelled() || STOP.load(Ordering::SeqCst) {
@@ -274,7 +422,11 @@ mod windows_play {
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
         let _ = client.Stop();
-        Ok(())
+        if heard {
+            Ok(())
+        } else {
+            Err(E::from("empty audio".to_string()))
+        }
     }
 }
 

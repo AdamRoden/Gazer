@@ -16,6 +16,7 @@ mod compose_commands;
 mod crash_dump;
 mod dll;
 mod editor;
+mod eleven_stream;
 mod fonts;
 mod gaze;
 mod guard;

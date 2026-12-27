@@ -389,12 +389,7 @@ fn soundboard_press(session: &mut Session, command: &str) -> CommandOut {
                 CommandOut::Note("Clip play".to_string())
             }
         }
-        "assign" => {
-            if !plan.tag.is_empty() {
-                return CommandOut::Insert(format!("[{}]", plan.tag));
-            }
-            CommandOut::Note("Assigned".to_string())
-        }
+        "assign" => assign_button(session, &plan),
         "command" => classify_button_command(session, &plan.command),
         _ => {
             if plan.text.trim().is_empty() {
@@ -405,6 +400,35 @@ fn soundboard_press(session: &mut Session, command: &str) -> CommandOut {
             }
         }
     }
+}
+
+fn assign_button(session: &mut Session, plan: &gazer_core::ButtonPlan) -> CommandOut {
+    let model = session
+        .settings_doc()
+        .get("speechModel")
+        .and_then(|value| value.as_str())
+        .unwrap_or("sapi");
+    if !plan.voice_id.is_empty() {
+        let key = if crate::tts::is_eleven_model(model) {
+            "elevenVoiceId"
+        } else {
+            "sapiVoiceToken"
+        };
+        let _ = session.setting_write(key, serde_json::json!(plan.voice_id));
+    }
+    if !plan.style.is_empty() {
+        let name = crate::tts::normalize_style_name(&plan.style);
+        if !name.is_empty() {
+            let _ = session.setting_write("speechStyle", serde_json::json!(name));
+        }
+    }
+    if !plan.tag.is_empty() {
+        let tag = crate::tts::normalize_standing_tag(&plan.tag);
+        if !tag.is_empty() {
+            return CommandOut::Insert(format!("[{tag}]"));
+        }
+    }
+    CommandOut::Note("Assigned".to_string())
 }
 
 fn classify_button_command(session: &mut Session, command: &str) -> CommandOut {
@@ -843,6 +867,57 @@ mod tests {
             CommandOut::StopSpeech
         );
         assert!(!crate::tts::busy());
+    }
+
+    #[test]
+    fn assign_button_applies_voice_style_and_tag() {
+        let mut session = Session::blank();
+        let _ = session.setting_write("speechModel", serde_json::json!("eleven_v4"));
+        let id = session.compose().board.topics[0].buttons[0].id.clone();
+        {
+            let button = session.compose_mut().board.find_button_mut(&id).unwrap();
+            button.action_type = "assign".to_string();
+            button.action_voice_id = "voice-assign".to_string();
+            button.action_style = "[Happy]".to_string();
+            button.action_tag = "loud".to_string();
+        }
+        assert_eq!(
+            classify(&mut session, "", 0, &format!("soundboard.play.{id}")),
+            CommandOut::Insert("[loud]".to_string())
+        );
+        assert_eq!(
+            session
+                .settings_doc()
+                .get("elevenVoiceId")
+                .and_then(|value| value.as_str()),
+            Some("voice-assign")
+        );
+        assert_eq!(
+            session
+                .settings_doc()
+                .get("speechStyle")
+                .and_then(|value| value.as_str()),
+            Some("Happy")
+        );
+
+        let _ = session.setting_write("speechModel", serde_json::json!("sapi"));
+        {
+            let button = session.compose_mut().board.find_button_mut(&id).unwrap();
+            button.action_voice_id = "sapi-token".to_string();
+            button.action_style.clear();
+            button.action_tag.clear();
+        }
+        assert_eq!(
+            classify(&mut session, "", 0, &format!("soundboard.play.{id}")),
+            CommandOut::Note("Assigned".to_string())
+        );
+        assert_eq!(
+            session
+                .settings_doc()
+                .get("sapiVoiceToken")
+                .and_then(|value| value.as_str()),
+            Some("sapi-token")
+        );
     }
 
     #[test]

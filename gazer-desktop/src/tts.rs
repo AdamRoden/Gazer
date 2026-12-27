@@ -1,16 +1,14 @@
-//! Sentence split, ElevenLabs HTTP, and a background speaker.
+//! Sentence split, Speak worker, and SAPI playback.
 //!
 //! Model ids, standing tags, and sentence boundaries match `ElevenRequest`.
 //! The HTTP body matches `ElevenHttp`: `text`, `model_id`, and optional
 //! `previous_text` / `next_text`. Playback runs on a worker so the egui frame
 //! does not wait. A new speak or a clear cancels the utterance in flight.
 
-use std::io::Read;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
@@ -19,7 +17,8 @@ const MODEL_V4: &str = "eleven_v4";
 const MODEL_TURBO: &str = "eleven_v4_turbo";
 const SPEED_MIN: f64 = 0.25;
 const SPEED_MAX: f64 = 4.0;
-const SPEAK_TIMEOUT: Duration = Duration::from_millis(25_000);
+const LATCH_AFTER_FAILS: u32 = 3;
+const STYLE_NAME_MAX: usize = 40;
 
 /// Playback keys from `settings.json`.
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +112,24 @@ pub fn normalize_standing_tag(raw: &str) -> String {
     }
     tag.retain(|ch| ch != '[' && ch != ']');
     tag.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Trim, unwrap one bracket pair, drop leftover brackets, collapse spaces.
+/// `"none"` and an empty result are not style names. Cap is 40.
+pub fn normalize_style_name(raw: &str) -> String {
+    let tag = normalize_standing_tag(raw);
+    if tag.is_empty() || tag.eq_ignore_ascii_case("none") {
+        return String::new();
+    }
+    let mut out: String = tag.chars().take(STYLE_NAME_MAX).collect();
+    while out.ends_with(char::is_whitespace) {
+        out.pop();
+    }
+    if out.eq_ignore_ascii_case("none") {
+        String::new()
+    } else {
+        out
+    }
 }
 
 pub fn apply_standing_tag(phrase: &str, tag: &str) -> String {
@@ -466,7 +483,43 @@ pub fn configure(config: SpeechConfig) {
 }
 
 static SPEAKING: AtomicU64 = AtomicU64::new(0);
-static ELEVEN_LATCHED: AtomicBool = AtomicBool::new(false);
+
+struct ElevenLatch {
+    fp: String,
+    fails: u32,
+    latched: bool,
+}
+
+impl ElevenLatch {
+    const fn new() -> Self {
+        Self {
+            fp: String::new(),
+            fails: 0,
+            latched: false,
+        }
+    }
+
+    fn sync(&mut self, fp: String) {
+        if self.fp != fp {
+            self.fp = fp;
+            self.fails = 0;
+            self.latched = false;
+        }
+    }
+
+    fn heard(&mut self) {
+        self.fails = 0;
+    }
+
+    fn fail(&mut self) {
+        self.fails = self.fails.saturating_add(1);
+        if !self.latched && self.fails >= LATCH_AFTER_FAILS {
+            self.latched = true;
+        }
+    }
+}
+
+static ELEVEN_LATCH: Mutex<ElevenLatch> = Mutex::new(ElevenLatch::new());
 
 pub fn speak(text: &str) {
     let text = text.trim();
@@ -530,9 +583,40 @@ pub fn busy() -> bool {
     SPEAKING.load(Ordering::SeqCst) != 0
 }
 
-/// True after ElevenLabs failed and playback fell back to SAPI.
+/// True after three ElevenLabs failures. Cleared when model, voice, or key change.
 pub fn eleven_latched() -> bool {
-    ELEVEN_LATCHED.load(Ordering::SeqCst)
+    ELEVEN_LATCH
+        .lock()
+        .map(|latch| latch.latched)
+        .unwrap_or(false)
+}
+
+fn eleven_fingerprint(config: &SpeechConfig) -> String {
+    format!(
+        "{}\n{}\n{}",
+        normalize_model_id(&config.model),
+        config.eleven_voice_id.trim(),
+        config.api_key.trim()
+    )
+}
+
+fn sync_eleven_latch(config: &SpeechConfig) {
+    let fp = eleven_fingerprint(config);
+    if let Ok(mut latch) = ELEVEN_LATCH.lock() {
+        latch.sync(fp);
+    }
+}
+
+fn record_eleven_heard() {
+    if let Ok(mut latch) = ELEVEN_LATCH.lock() {
+        latch.heard();
+    }
+}
+
+fn record_eleven_fail() {
+    if let Ok(mut latch) = ELEVEN_LATCH.lock() {
+        latch.fail();
+    }
 }
 
 fn current_config() -> SpeechConfig {
@@ -543,7 +627,10 @@ fn worker(rx: Receiver<Command>) {
     let mut config = SpeechConfig::default();
     while let Ok(command) = rx.recv() {
         match command {
-            Command::Configure(next) => config = next,
+            Command::Configure(next) => {
+                sync_eleven_latch(&next);
+                config = next;
+            }
             Command::Cancel { gen } => {
                 if gen == host().gen.load(Ordering::SeqCst) {
                     stop_playback();
@@ -576,20 +663,20 @@ fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64) {
         &config.eleven_voice_id,
         &config.style,
     );
+    sync_eleven_latch(config);
     let want_eleven = plan.route == "eleven"
         && !config.api_key.trim().is_empty()
-        && !config.eleven_voice_id.trim().is_empty();
+        && !config.eleven_voice_id.trim().is_empty()
+        && !eleven_latched();
     if want_eleven {
-        match speak_eleven(phrase, config, gen) {
-            Ok(()) => {
-                ELEVEN_LATCHED.store(false, Ordering::SeqCst);
+        match crate::eleven_stream::speak_eleven(phrase, config, gen) {
+            crate::eleven_stream::ElevenOut::Played => {
+                record_eleven_heard();
                 return;
             }
-            Err(_) if gen != host().gen.load(Ordering::SeqCst) => return,
-            Err(_) => ELEVEN_LATCHED.store(true, Ordering::SeqCst),
+            crate::eleven_stream::ElevenOut::Cancelled => return,
+            crate::eleven_stream::ElevenOut::Failed(_) => record_eleven_fail(),
         }
-    } else {
-        ELEVEN_LATCHED.store(false, Ordering::SeqCst);
     }
     if gen != host().gen.load(Ordering::SeqCst) {
         return;
@@ -605,123 +692,8 @@ pub fn resolve_output_device(wanted: &str) -> String {
     crate::audio_out::resolve_output_id(wanted)
 }
 
-fn speak_eleven(phrase: &str, config: &SpeechConfig, gen: u64) -> Result<(), String> {
-    let prepared = prepare_speak(phrase, &config.model, config.speed, config.pitch);
-    let sends = tagged_sends(phrase, &config.style);
-    for send in sends {
-        if gen != host().gen.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        let pcm = fetch_eleven_pcm(&send, &prepared.model_id, config)?;
-        if gen != host().gen.load(Ordering::SeqCst) {
-            return Err("cancelled".to_string());
-        }
-        let mut playback = config.clone();
-        playback.speed = prepared.speed;
-        if let Some(pitch) = prepared.pitch {
-            playback.pitch = pitch;
-        }
-        play_pcm(&pcm, &playback, gen)?;
-    }
-    Ok(())
-}
-
-fn fetch_eleven_pcm(send: &Send, model_id: &str, config: &SpeechConfig) -> Result<Vec<u8>, String> {
-    let url = eleven_url(config.eleven_voice_id.trim());
-    let body = eleven_http_body(send, model_id);
-    let response = ureq::post(&url)
-        .set("xi-api-key", config.api_key.trim())
-        .set("Accept", "application/octet-stream")
-        .set("Content-Type", "application/json")
-        .timeout(SPEAK_TIMEOUT)
-        .send_string(&body.to_string())
-        .map_err(|err| err.to_string())?;
-    let mut pcm = Vec::new();
-    response
-        .into_reader()
-        .read_to_end(&mut pcm)
-        .map_err(|err| err.to_string())?;
-    if pcm.is_empty() {
-        return Err("empty ElevenLabs audio".to_string());
-    }
-    Ok(pcm)
-}
-
-fn play_pcm(pcm: &[u8], config: &SpeechConfig, gen: u64) -> Result<(), String> {
-    let shaped = shape_pcm(pcm, config.speed, config.pitch, config.volume);
-    let wav = pcm_wav(&shaped, 24_000);
-    play_wav(&wav, gen)
-}
-
-fn shape_pcm(pcm: &[u8], speed: f64, pitch: f64, volume: f64) -> Vec<u8> {
-    let mut samples = Vec::with_capacity(pcm.len() / 2);
-    for chunk in pcm.as_chunks::<2>().0 {
-        samples.push(i16::from_le_bytes(*chunk));
-    }
-    let gain = if volume.is_finite() {
-        volume.clamp(1.0, 5.0)
-    } else {
-        1.0
-    };
-    if (gain - 1.0).abs() > 1e-6 {
-        for sample in &mut samples {
-            let boosted = (*sample as f64 * gain).round() as i32;
-            *sample = boosted.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
-        }
-    }
-    let speed = if speed.is_finite() {
-        speed.clamp(SPEED_MIN, SPEED_MAX)
-    } else {
-        1.0
-    };
-    let pitch = if pitch.is_finite() && pitch != 0.0 {
-        pitch.clamp(0.5, 2.0)
-    } else {
-        1.0
-    };
-    let rate = (speed / pitch).clamp(0.25, 4.0);
-    if (rate - 1.0).abs() > 1e-3 && !samples.is_empty() {
-        samples = resample(&samples, rate);
-    }
-    let mut out = Vec::with_capacity(samples.len() * 2);
-    for sample in samples {
-        out.extend_from_slice(&sample.to_le_bytes());
-    }
-    out
-}
-
-fn resample(samples: &[i16], rate: f64) -> Vec<i16> {
-    let out_len = ((samples.len() as f64) / rate).round().max(1.0) as usize;
-    let mut out = Vec::with_capacity(out_len);
-    for i in 0..out_len {
-        let src = i as f64 * rate;
-        let left = (src.floor() as usize).min(samples.len() - 1);
-        let right = (left + 1).min(samples.len() - 1);
-        let frac = src - left as f64;
-        let mixed = samples[left] as f64 * (1.0 - frac) + samples[right] as f64 * frac;
-        out.push(mixed.round() as i16);
-    }
-    out
-}
-
-fn pcm_wav(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
-    let data_len = pcm.len() as u32;
-    let mut wav = Vec::with_capacity(44 + pcm.len());
-    wav.extend_from_slice(b"RIFF");
-    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
-    wav.extend_from_slice(b"WAVE");
-    wav.extend_from_slice(b"fmt ");
-    wav.extend_from_slice(&16u32.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&1u16.to_le_bytes());
-    wav.extend_from_slice(&sample_rate.to_le_bytes());
-    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
-    wav.extend_from_slice(&2u16.to_le_bytes());
-    wav.extend_from_slice(&16u16.to_le_bytes());
-    wav.extend_from_slice(b"data");
-    wav.extend_from_slice(&data_len.to_le_bytes());
-    wav.extend_from_slice(pcm);
-    wav
+pub(crate) fn generation_cancelled(gen: u64) -> bool {
+    gen != host().gen.load(Ordering::SeqCst)
 }
 
 fn speak_local(text: &str, config: &SpeechConfig, gen: u64) {
@@ -1230,5 +1202,30 @@ mod tests {
         play_clip(path.to_str().unwrap());
         assert_eq!(last_clip(), path.to_str().unwrap());
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn style_name_rejects_none_and_caps() {
+        assert_eq!(normalize_style_name("  [Happy]  "), "Happy");
+        assert!(normalize_style_name("none").is_empty());
+        assert!(normalize_style_name("   ").is_empty());
+        assert_eq!(normalize_style_name(&"x".repeat(50)).len(), STYLE_NAME_MAX);
+    }
+
+    #[test]
+    fn eleven_latch_needs_three_fails_and_resets_on_voice_change() {
+        let mut latch = ElevenLatch::new();
+        latch.sync("v4\nvoice-a\nkey".to_string());
+        latch.fail();
+        latch.fail();
+        assert!(!latch.latched);
+        latch.fail();
+        assert!(latch.latched);
+        latch.heard();
+        assert!(latch.latched);
+        latch.sync("v4\nvoice-a\nkey".to_string());
+        assert!(latch.latched);
+        latch.sync("v4\nvoice-b\nkey".to_string());
+        assert!(!latch.latched);
     }
 }

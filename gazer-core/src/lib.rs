@@ -16,6 +16,7 @@ pub mod head_pose;
 pub mod mapping;
 pub mod material;
 pub mod page;
+pub mod pcm_fx;
 pub mod phrase_caret;
 pub mod phrase_layout;
 pub mod settings_board;
