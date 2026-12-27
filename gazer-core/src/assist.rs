@@ -424,6 +424,108 @@ fn region_of(near_l: bool, near_r: bool, near_t: bool, near_b: bool) -> PieRegio
     PieRegion::Full
 }
 
+impl PieRegion {
+    /// Settings pie-place chips (`c` / `full`, `t` / `top`, …).
+    #[must_use]
+    pub fn from_place_id(id: &str) -> Self {
+        match id.trim().to_ascii_lowercase().as_str() {
+            "tl" => Self::Tl,
+            "tr" => Self::Tr,
+            "bl" => Self::Bl,
+            "br" => Self::Br,
+            "left" | "l" => Self::Left,
+            "right" | "r" => Self::Right,
+            "top" | "t" => Self::Top,
+            "bottom" | "b" => Self::Bottom,
+            _ => Self::Full,
+        }
+    }
+
+    /// Qt `kLookToPiePlaces` id for this region (`full`, `top`, `left`, …).
+    #[must_use]
+    pub fn place_id(self) -> &'static str {
+        match self {
+            Self::Tl => "tl",
+            Self::Top => "top",
+            Self::Tr => "tr",
+            Self::Left => "left",
+            Self::Full => "full",
+            Self::Right => "right",
+            Self::Bl => "bl",
+            Self::Bottom => "bottom",
+            Self::Br => "br",
+        }
+    }
+}
+
+/// Screen-position chips for the dial editor, row-major 3×3.
+///
+/// Matches Qt `kLookToPiePlaces` ids and labels.
+pub const LOOK_TO_PIE_PLACES: &[(&str, &str)] = &[
+    ("tl", "TL"),
+    ("top", "Top"),
+    ("tr", "TR"),
+    ("left", "Left"),
+    ("full", "Center"),
+    ("right", "Right"),
+    ("bl", "BL"),
+    ("bottom", "Bottom"),
+    ("br", "BR"),
+];
+
+/// `place|selected|icon,icon,…` for the dial-editor preview cell.
+#[must_use]
+pub fn look_to_pie_preview_caption(
+    place: &str,
+    selected: i32,
+    pie: &LookToPie,
+    mode: LtsScrollMode,
+) -> String {
+    let n = pie.count.min(LOOK_TO_PIE_MAX);
+    let icons = pie.buttons[..n]
+        .iter()
+        .map(|action| action.icon(mode))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(
+        "{}|{selected}|{icons}",
+        PieRegion::from_place_id(place).place_id()
+    )
+}
+
+/// Parsed dial-editor preview caption. Empty icon lists fail, matching Qt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookToPiePreviewCaption {
+    pub place: PieRegion,
+    pub selected: i32,
+    pub icons: Vec<String>,
+}
+
+#[must_use]
+pub fn look_to_pie_preview_from_caption(caption: &str) -> Option<LookToPiePreviewCaption> {
+    let mut parts = caption.splitn(3, '|');
+    let place = parts.next()?;
+    let selected = parts.next()?;
+    let icons = parts.next()?;
+    let icons: Vec<String> = if icons.is_empty() {
+        Vec::new()
+    } else {
+        icons
+            .split(',')
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    if icons.is_empty() {
+        return None;
+    }
+    Some(LookToPiePreviewCaption {
+        place: PieRegion::from_place_id(place),
+        selected: selected.parse().unwrap_or(-1),
+        icons,
+    })
+}
+
 fn init_sector(
     layout: &mut PieLayout,
     origin_x: f64,
@@ -745,6 +847,55 @@ pub fn make_lts_layout(
         &order,
     );
     layout
+}
+
+/// Fit the live pie for `place` inside `cell`. Origin is in `cell` coordinates.
+///
+/// Matches Qt `lookToPiePreviewLayout`.
+#[must_use]
+pub fn look_to_pie_preview_layout(
+    cell: AssistRect,
+    place: PieRegion,
+    pie: &LookToPie,
+) -> (f64, f64, PieLayout) {
+    let pad = 8.0;
+    let w = cell.w.max(1.0);
+    let h = cell.h.max(1.0);
+    let corner = matches!(
+        place,
+        PieRegion::Tl | PieRegion::Tr | PieRegion::Br | PieRegion::Bl
+    );
+    let vertical_edge = matches!(place, PieRegion::Left | PieRegion::Right);
+    let mut outer = if matches!(place, PieRegion::Full) || corner {
+        w.min(h) * 0.5 - pad
+    } else if vertical_edge {
+        (w - pad * 2.0).min(h * 0.5 - pad)
+    } else {
+        (h - pad * 2.0).min(w * 0.5 - pad)
+    };
+    outer = outer.max(24.0);
+    let inset = 10.0_f64.min(4.0_f64.max(outer * 0.04));
+    let (origin_x, origin_y) = match place {
+        PieRegion::Left => (cell.left() + inset, cell.y + h * 0.5),
+        PieRegion::Right => (cell.right() - inset, cell.y + h * 0.5),
+        PieRegion::Top => (cell.x + w * 0.5, cell.top() + inset),
+        PieRegion::Bottom => (cell.x + w * 0.5, cell.bottom() - inset),
+        PieRegion::Tl => (cell.left() + inset, cell.top() + inset),
+        PieRegion::Tr => (cell.right() - inset, cell.top() + inset),
+        PieRegion::Br => (cell.right() - inset, cell.bottom() - inset),
+        PieRegion::Bl => (cell.left() + inset, cell.bottom() - inset),
+        PieRegion::Full => (cell.x + w * 0.5, cell.y + h * 0.5),
+    };
+    let layout = make_lts_layout(
+        origin_x,
+        origin_y,
+        cell,
+        outer * 0.22,
+        outer * 0.50,
+        outer,
+        pie,
+    );
+    (origin_x, origin_y, layout)
 }
 
 /// Scroll axis lock.
@@ -4092,6 +4243,30 @@ mod tests {
             lts_menu_action_from_hit(PieBand::Deadzone, 0, &pie),
             LtsMenuAction::None
         );
+    }
+
+    #[test]
+    fn look_to_pie_preview_layout_centers_a_full_pie() {
+        let pie = LookToPie::default();
+        let cell = AssistRect::new(0.0, 0.0, 400.0, 400.0);
+        let (ox, oy, layout) =
+            look_to_pie_preview_layout(cell, PieRegion::from_place_id("c"), &pie);
+        assert!((ox - 200.0).abs() < 1e-9);
+        assert!((oy - 200.0).abs() < 1e-9);
+        assert_eq!(layout.wedges.len(), pie.count);
+        let hit = hit_pie(200.0, 40.0, ox, oy, &layout);
+        assert_eq!(hit.band, PieBand::Slice);
+        let left = look_to_pie_preview_layout(cell, PieRegion::from_place_id("l"), &pie);
+        assert!(left.0 < 40.0);
+        assert_eq!(PieRegion::from_place_id("full"), PieRegion::Full);
+        assert_eq!(PieRegion::from_place_id("top"), PieRegion::Top);
+        let caption = look_to_pie_preview_caption("c", 1, &pie, LtsScrollMode::Both);
+        assert!(caption.starts_with("full|1|"), "{caption}");
+        let parsed = look_to_pie_preview_from_caption(&caption).unwrap();
+        assert_eq!(parsed.place, PieRegion::Full);
+        assert_eq!(parsed.selected, 1);
+        assert_eq!(parsed.icons.len(), pie.count);
+        assert!(look_to_pie_preview_from_caption("full|1|").is_none());
     }
 
     #[test]

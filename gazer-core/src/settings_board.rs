@@ -6,8 +6,10 @@
 use serde_json::{json, Map, Value};
 
 use crate::{
-    apply_desktop_settings, apply_speak_settings, default_dwell_sequence,
-    default_rapid_dwell_sequence, material, DesktopSettings, SpeakSettings,
+    apply_desktop_settings, apply_speak_settings, clamp_head_pose_command_at,
+    clamp_head_pose_points, decode_cmd, default_dwell_sequence, default_head_pose_points,
+    default_rapid_dwell_sequence, material, point_index_for_input, step_head_pose_command_at,
+    unique_head_map_id, DesktopSettings, SpeakSettings, MAX_HEAD_POSE_MAPS, MAX_HEAD_POSE_POINTS,
 };
 
 /// One integer key the boards nudge or type.
@@ -248,6 +250,7 @@ pub enum BoardSideEffect {
     OpenLookTo(String),
     OpenLookToPie,
     OpenHeadEditor(String),
+    BeginCurveScrub,
     OpenEditor,
     RecenterHead,
     ResetAll,
@@ -284,6 +287,14 @@ impl ApplyOutcome {
         Self {
             note: note.into(),
             changed: false,
+            side,
+        }
+    }
+
+    fn changed_side(note: impl Into<String>, side: BoardSideEffect) -> Self {
+        Self {
+            note: note.into(),
+            changed: true,
             side,
         }
     }
@@ -678,6 +689,12 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
     if command == "settings.session.showSplash.toggle" {
         return Some(flip(doc, "showSplash", true));
     }
+    if command == "settings.session.autoCollapse.toggle" {
+        return Some(flip(doc, "autoCollapseMain", true));
+    }
+    if command == "settings.session.startDocked.toggle" {
+        return Some(flip(doc, "startDocked", false));
+    }
     if command == "settings.session.showSplash.play" {
         return Some(ApplyOutcome::side(
             "Splash",
@@ -768,6 +785,41 @@ pub fn apply_board_command(doc: &mut Value, command: &str) -> Option<ApplyOutcom
         return Some(ApplyOutcome::note(command));
     }
     None
+}
+
+/// Session-only keys Qt keeps on SettingsUi. They must not land in settings.json.
+pub const SETTINGS_UI_KEYS: &[&str] = &[
+    "headPoseEditId",
+    "headPoseColumn",
+    "headPoseChartAxis",
+    "headPoseChartMap",
+    "headPoseCmdPage",
+    "headPosePointIndex",
+    "lookToPiePlace",
+    "lookToPieSlot",
+    "lookToPreview",
+    "defaultsFilter",
+    "defaultsFilterMenu",
+    "defaultsPicked",
+    "themeAssign",
+    "themeAssignTarget",
+];
+
+/// Drop live editor keys from a settings document before writing the file.
+pub fn strip_settings_ui_keys(doc: &mut Value) {
+    if let Some(object) = doc.as_object_mut() {
+        for key in SETTINGS_UI_KEYS {
+            object.remove(*key);
+        }
+    }
+}
+
+/// Pretty-print `doc` without SettingsUi-only keys.
+#[must_use]
+pub fn persist_settings_json(doc: &Value) -> String {
+    let mut persist = doc.clone();
+    strip_settings_ui_keys(&mut persist);
+    serde_json::to_string_pretty(&persist).unwrap_or_else(|_| "{}".to_string())
 }
 
 /// Write a typed numeric value, clamped to the spec.
@@ -1032,36 +1084,47 @@ fn apply_head_pose(doc: &mut Value, rest: &str) -> ApplyOutcome {
         return ApplyOutcome::side("Recenter", BoardSideEffect::RecenterHead);
     }
     if let Some(axis) = rest.strip_prefix("chart.axis.") {
+        if axis.is_empty() {
+            return ApplyOutcome::note(format!("headPose.{rest}"));
+        }
         set_str(doc, "headPoseChartAxis", axis);
+        set_str(doc, "headPoseChartMap", "");
         return ApplyOutcome::changed(format!("Chart {axis}"));
     }
     if rest == "addMap" {
         let axis = json_str(doc, "headPoseChartAxis", "yaw").to_string();
-        add_head_map(doc, &axis);
-        return ApplyOutcome::changed("Added head map");
+        return add_head_map(doc, &axis);
     }
     if let Some(axis) = rest
         .strip_prefix("axis.")
         .and_then(|rest| rest.strip_suffix(".add"))
     {
-        add_head_map(doc, axis);
-        return ApplyOutcome::changed(format!("Added {axis} map"));
+        if axis.is_empty() {
+            return ApplyOutcome::note(format!("headPose.{rest}"));
+        }
+        return add_head_map(doc, axis);
     }
     if let Some(id) = rest.strip_prefix("chart.map.") {
+        if id.is_empty() {
+            return ApplyOutcome::note(format!("headPose.{rest}"));
+        }
+        if let Some(source) = head_map_field(doc, id, "source") {
+            set_str(doc, "headPoseChartAxis", &source);
+        }
         set_str(doc, "headPoseChartMap", id);
         return ApplyOutcome::changed(format!("Chart map {id}"));
     }
     if let Some(id) = rest.strip_prefix("edit.") {
-        set_str(doc, "headPoseEditId", id);
-        set_str(doc, "headPoseColumn", "edit");
-        return ApplyOutcome::side(
-            format!("Edit {id}"),
-            BoardSideEffect::OpenHeadEditor(id.to_string()),
-        );
+        if id.is_empty() {
+            return ApplyOutcome::note("Unknown map");
+        }
+        return open_head_editor(doc, id);
     }
     if let Some(id) = rest.strip_prefix("duplicate.") {
-        duplicate_head_map(doc, id);
-        return ApplyOutcome::changed(format!("Duplicated {id}"));
+        if id.is_empty() {
+            return ApplyOutcome::note("Unknown map");
+        }
+        return duplicate_head_map(doc, id);
     }
     if rest.starts_with("map.") || rest.starts_with("cmd.") || rest.starts_with("cmdList.") {
         return apply_head_map_edit(doc, rest);
@@ -1125,44 +1188,91 @@ fn factory_reset(doc: &mut Value) {
     });
 }
 
-fn add_head_map(doc: &mut Value, axis: &str) {
+fn add_head_map(doc: &mut Value, axis: &str) -> ApplyOutcome {
     ensure_object(doc);
+    if head_map_count(doc) >= MAX_HEAD_POSE_MAPS {
+        return ApplyOutcome::note(format!("At most {MAX_HEAD_POSE_MAPS} maps"));
+    }
+    let taken = head_map_ids(doc);
+    let id = unique_head_map_id(taken.iter().map(String::as_str));
     let maps = doc
         .as_object_mut()
         .unwrap()
         .entry("headPoseMaps")
         .or_insert_with(|| json!([]));
     let Some(list) = maps.as_array_mut() else {
-        return;
+        return ApplyOutcome::note("headPoseMaps");
     };
-    let id = format!("{axis}{}", list.len() + 1);
-    list.push(json!({
-        "id": id,
-        "enabled": true,
-        "source": axis,
-        "dest": "mouseX",
-        "points": [[-30.0, -600.0], [-5.0, 0.0], [5.0, 0.0], [30.0, 600.0]],
-    }));
+    list.push(default_head_map_json(&id, axis));
+    open_head_editor(doc, &id)
 }
 
-fn duplicate_head_map(doc: &mut Value, id: &str) {
-    let Some(list) = doc.get("headPoseMaps").and_then(Value::as_array).cloned() else {
-        return;
-    };
-    let Some(found) = list
-        .iter()
-        .find(|map| map.get("id").and_then(Value::as_str) == Some(id))
+fn duplicate_head_map(doc: &mut Value, id: &str) -> ApplyOutcome {
+    if head_map_count(doc) >= MAX_HEAD_POSE_MAPS {
+        return ApplyOutcome::note(format!("At most {MAX_HEAD_POSE_MAPS} maps"));
+    }
+    let Some(found) = doc
+        .get("headPoseMaps")
+        .and_then(Value::as_array)
+        .and_then(|list| {
+            list.iter()
+                .find(|map| map.get("id").and_then(Value::as_str) == Some(id))
+                .cloned()
+        })
     else {
-        return;
+        return ApplyOutcome::note("Unknown map");
     };
-    let mut copy = found.clone();
-    copy["id"] = json!(format!("{id}_copy"));
+    let taken = head_map_ids(doc);
+    let new_id = unique_head_map_id(taken.iter().map(String::as_str));
+    let mut copy = found;
+    copy["id"] = json!(new_id.clone());
     if let Some(maps) = doc.get_mut("headPoseMaps").and_then(Value::as_array_mut) {
         maps.push(copy);
     }
+    open_head_editor(doc, &new_id)
+}
+
+fn open_head_editor(doc: &mut Value, id: &str) -> ApplyOutcome {
+    let Some(source) = head_map_field(doc, id, "source") else {
+        return ApplyOutcome::note("Unknown map");
+    };
+    set_str(doc, "headPoseEditId", id);
+    set_str(doc, "headPoseColumn", "edit");
+    set_str(doc, "headPoseChartMap", id);
+    set_str(doc, "headPoseChartAxis", &source);
+    set_i32(doc, "headPosePointIndex", 0);
+    ApplyOutcome::changed_side(
+        format!("Edit {id}"),
+        BoardSideEffect::OpenHeadEditor(id.to_string()),
+    )
 }
 
 fn apply_head_map_edit(doc: &mut Value, rest: &str) -> ApplyOutcome {
+    if rest == "map.curve.scrub" {
+        if json_str(doc, "headPoseEditId", "").is_empty() {
+            return ApplyOutcome::note("headPose.map.curve.scrub");
+        }
+        return ApplyOutcome::side("Curve", BoardSideEffect::BeginCurveScrub);
+    }
+    if rest == "cmdList.cancel" {
+        let column = if json_str(doc, "headPoseEditId", "").is_empty() {
+            "axes"
+        } else {
+            "outputs"
+        };
+        set_str(doc, "headPoseColumn", column);
+        return ApplyOutcome::changed("Back");
+    }
+    if rest == "cmdList.next" {
+        let page = json_i32(doc.get("headPoseCmdPage")).unwrap_or(0) + 1;
+        set_i32(doc, "headPoseCmdPage", page.max(0));
+        return ApplyOutcome::changed("Next");
+    }
+    if rest == "cmdList.prev" {
+        let page = json_i32(doc.get("headPoseCmdPage")).unwrap_or(0) - 1;
+        set_i32(doc, "headPoseCmdPage", page.max(0));
+        return ApplyOutcome::changed("Previous");
+    }
     let id = json_str(doc, "headPoseEditId", "").to_string();
     if id.is_empty() {
         return ApplyOutcome::note(format!("headPose.{rest}"));
@@ -1176,7 +1286,7 @@ fn apply_head_map_edit(doc: &mut Value, rest: &str) -> ApplyOutcome {
         set_str(doc, "headPoseColumn", "outputs");
         return ApplyOutcome::changed("Output");
     }
-    if rest == "map.outputs.back" || rest == "cmdList.cancel" {
+    if rest == "map.outputs.back" {
         set_str(doc, "headPoseColumn", "edit");
         return ApplyOutcome::changed("Back");
     }
@@ -1184,73 +1294,125 @@ fn apply_head_map_edit(doc: &mut Value, rest: &str) -> ApplyOutcome {
         set_str(doc, "headPoseColumn", "commands");
         return ApplyOutcome::changed("Command");
     }
-    if rest == "cmdList.next" {
-        let page = json_i32(doc.get("headPoseCmdPage")).unwrap_or(0) + 1;
-        set_i32(doc, "headPoseCmdPage", page.max(0));
-        return ApplyOutcome::changed("Next");
+    if rest == "map.point.prev" || rest == "map.point.next" {
+        let last = head_edit_point_count(doc, &id).saturating_sub(1);
+        let current = json_i32(doc.get("headPosePointIndex")).unwrap_or(0).max(0) as usize;
+        let next = if rest.ends_with("prev") {
+            current.saturating_sub(1)
+        } else {
+            (current + 1).min(last)
+        };
+        set_i32(doc, "headPosePointIndex", next as i32);
+        return ApplyOutcome::changed(if rest.ends_with("prev") {
+            "Previous point"
+        } else {
+            "Next point"
+        });
     }
-    if rest == "cmdList.prev" {
-        let page = json_i32(doc.get("headPoseCmdPage")).unwrap_or(0) - 1;
-        set_i32(doc, "headPoseCmdPage", page.max(0));
-        return ApplyOutcome::changed("Previous");
-    }
-    let Some(maps) = doc.get_mut("headPoseMaps").and_then(Value::as_array_mut) else {
-        return ApplyOutcome::note(rest);
-    };
     if rest == "map.delete" {
-        maps.retain(|map| map.get("id").and_then(Value::as_str) != Some(id.as_str()));
-        let _ = maps;
+        let source = head_map_field(doc, &id, "source").unwrap_or_else(|| "yaw".to_string());
+        let chart = json_str(doc, "headPoseChartMap", "").to_string();
+        if let Some(maps) = doc.get_mut("headPoseMaps").and_then(Value::as_array_mut) {
+            maps.retain(|map| map.get("id").and_then(Value::as_str) != Some(id.as_str()));
+        }
         set_str(doc, "headPoseEditId", "");
         set_str(doc, "headPoseColumn", "axes");
+        set_i32(doc, "headPosePointIndex", 0);
+        if chart == id {
+            set_str(doc, "headPoseChartMap", "");
+        }
+        set_str(doc, "headPoseChartAxis", &source);
         return ApplyOutcome::changed("Deleted map");
     }
-    let Some(map) = maps
-        .iter_mut()
-        .find(|map| map.get("id").and_then(Value::as_str) == Some(id.as_str()))
-    else {
-        return ApplyOutcome::note(rest);
-    };
+    if let Some(axis) = rest.strip_prefix("map.source.") {
+        if axis.is_empty() {
+            return ApplyOutcome::note(format!("headPose.{rest}"));
+        }
+        {
+            let Some(map) = head_map_mut(doc, &id) else {
+                return ApplyOutcome::note(rest);
+            };
+            map["source"] = json!(axis);
+        }
+        set_str(doc, "headPoseChartAxis", axis);
+        set_str(doc, "headPoseChartMap", &id);
+        set_str(doc, "headPoseColumn", "edit");
+        return ApplyOutcome::changed(format!("Source {axis}"));
+    }
     if rest == "map.enabled.toggle" {
+        let Some(map) = head_map_mut(doc, &id) else {
+            return ApplyOutcome::note(rest);
+        };
         let next = !map.get("enabled").and_then(Value::as_bool).unwrap_or(true);
         map["enabled"] = json!(next);
         return ApplyOutcome::changed(if next { "Map on" } else { "Map off" });
     }
     if rest == "map.invert" {
-        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
-            for point in points {
-                if let Some(pair) = point.as_array_mut() {
-                    if let Some(out) = pair.get(1).and_then(Value::as_f64) {
-                        pair[1] = json!(-out);
-                    }
-                }
-            }
-        }
+        let Some(map) = head_map_mut(doc, &id) else {
+            return ApplyOutcome::note(rest);
+        };
+        invert_map_points(map);
+        clamp_json_head_map(map, None, 0);
         return ApplyOutcome::changed("Inverted");
     }
     if let Some(dest) = rest.strip_prefix("map.dest.") {
-        map["dest"] = json!(dest);
+        if dest.is_empty() {
+            return ApplyOutcome::note(format!("headPose.{rest}"));
+        }
+        {
+            let Some(map) = head_map_mut(doc, &id) else {
+                return ApplyOutcome::note(rest);
+            };
+            map["dest"] = json!(dest);
+        }
+        set_str(doc, "headPoseColumn", "edit");
         return ApplyOutcome::changed(format!("Dest {dest}"));
     }
-    if let Some(name) = rest.strip_prefix("cmd.") {
-        map["dest"] = json!("command");
-        map["command"] = json!(name);
+    if let Some(enc) = rest.strip_prefix("cmd.") {
+        if enc.is_empty() {
+            return ApplyOutcome::note(format!("headPose.{rest}"));
+        }
+        let name = decode_cmd(enc);
+        {
+            let Some(map) = head_map_mut(doc, &id) else {
+                return ApplyOutcome::note(rest);
+            };
+            map["dest"] = json!("command");
+            map["command"] = json!(name.clone());
+        }
+        set_str(doc, "headPoseColumn", "edit");
         return ApplyOutcome::changed(format!("Command {name}"));
     }
     if rest == "map.commandAt.inc" || rest == "map.commandAt.dec" {
-        let dir = if rest.ends_with(".inc") { 1.0 } else { -1.0 };
-        let current = map.get("commandAt").and_then(Value::as_f64).unwrap_or(0.0);
-        map["commandAt"] = json!(current + dir);
+        let dir = if rest.ends_with(".inc") { 1 } else { -1 };
+        {
+            let Some(map) = head_map_mut(doc, &id) else {
+                return ApplyOutcome::note(rest);
+            };
+            let current = map.get("commandAt").and_then(Value::as_f64).unwrap_or(15.0);
+            map["commandAt"] = json!(clamp_head_pose_command_at(step_head_pose_command_at(
+                current, dir
+            )));
+        }
+        set_str(doc, "headPoseColumn", "edit");
         return ApplyOutcome::changed("Trigger");
     }
     if rest == "map.point.add" {
-        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
-            let last = points
-                .last()
-                .and_then(Value::as_array)
-                .and_then(|pair| Some((pair.first()?.as_f64()?, pair.get(1)?.as_f64()?)))
-                .unwrap_or((0.0, 0.0));
-            points.push(json!([last.0 + 5.0, last.1]));
-        }
+        let index = {
+            let Some(map) = head_map_mut(doc, &id) else {
+                return ApplyOutcome::note(rest);
+            };
+            let mut points = json_map_points(map);
+            if points.len() >= MAX_HEAD_POSE_POINTS {
+                return ApplyOutcome::note(format!("At most {MAX_HEAD_POSE_POINTS} points"));
+            }
+            let last = points.last().copied().unwrap_or((0.0, 0.0));
+            let edited_in = (last.0 + 5.0).clamp(-1000.0, 1000.0);
+            points.push((last.0 + 5.0, last.1));
+            write_json_map_points(map, &points);
+            clamp_json_head_map(map, Some(edited_in), points.len().saturating_sub(1))
+        };
+        set_i32(doc, "headPosePointIndex", index as i32);
         return ApplyOutcome::changed("Added point");
     }
     if let Some(index) = rest
@@ -1258,11 +1420,22 @@ fn apply_head_map_edit(doc: &mut Value, rest: &str) -> ApplyOutcome {
         .and_then(|rest| rest.strip_suffix(".del"))
         .and_then(|n| n.parse::<usize>().ok())
     {
-        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
-            if points.len() > 2 && index < points.len() {
-                points.remove(index);
+        let next = {
+            let Some(map) = head_map_mut(doc, &id) else {
+                return ApplyOutcome::note(rest);
+            };
+            let mut points = json_map_points(map);
+            if index >= points.len() {
+                return ApplyOutcome::note("No point");
             }
-        }
+            if points.len() <= 2 {
+                return ApplyOutcome::note("Keep at least two points");
+            }
+            points.remove(index);
+            write_json_map_points(map, &points);
+            clamp_json_head_map(map, None, index.min(points.len().saturating_sub(1)))
+        };
+        set_i32(doc, "headPosePointIndex", next as i32);
         return ApplyOutcome::changed("Removed point");
     }
     if let Some(point_rest) = rest.strip_prefix("map.point.") {
@@ -1272,25 +1445,197 @@ fn apply_head_map_edit(doc: &mut Value, rest: &str) -> ApplyOutcome {
         let dir = parts.next();
         if let (Some(index), Some(axis), Some(dir)) = (index, axis, dir) {
             if dir == "edit" {
+                set_i32(doc, "headPosePointIndex", index as i32);
                 return ApplyOutcome::side(
                     "Edit point",
                     BoardSideEffect::OpenNumpad(format!("headPoint.{index}.{axis}")),
                 );
             }
-            if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
-                if let Some(pair) = points.get_mut(index).and_then(Value::as_array_mut) {
-                    let slot = if axis == "out" { 1 } else { 0 };
-                    let current = pair.get(slot).and_then(Value::as_f64).unwrap_or(0.0);
-                    let delta = if dir == "inc" { 1.0 } else { -1.0 };
-                    if slot < pair.len() {
-                        pair[slot] = json!(current + delta);
-                    }
+            let next = {
+                let Some(map) = head_map_mut(doc, &id) else {
+                    return ApplyOutcome::note(rest);
+                };
+                let mut points = json_map_points(map);
+                if index >= points.len() {
+                    return ApplyOutcome::note("No point");
                 }
-            }
+                let delta = if axis == "out" { 10.0 } else { 1.0 };
+                let sign = if dir == "inc" { 1.0 } else { -1.0 };
+                if axis == "out" {
+                    points[index].1 += sign * delta;
+                } else if axis == "in" {
+                    points[index].0 += sign * delta;
+                } else {
+                    return ApplyOutcome::note(format!("headPose.{rest}"));
+                }
+                let edited_in = points[index].0.clamp(-1000.0, 1000.0);
+                write_json_map_points(map, &points);
+                clamp_json_head_map(map, Some(edited_in), index)
+            };
+            set_i32(doc, "headPosePointIndex", next as i32);
             return ApplyOutcome::changed("Point");
         }
     }
     ApplyOutcome::note(format!("headPose.{rest}"))
+}
+
+fn default_head_map_json(id: &str, axis: &str) -> Value {
+    json!({
+        "id": id,
+        "enabled": true,
+        "source": axis,
+        "dest": "mouseX",
+        "command": "",
+        "commandAt": 15.0,
+        "hysteresis": 2.0,
+        "points": default_head_pose_points()
+            .into_iter()
+            .map(|(input, output)| json!([input, output]))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn head_map_count(doc: &Value) -> usize {
+    doc.get("headPoseMaps")
+        .and_then(Value::as_array)
+        .map(Vec::len)
+        .unwrap_or(0)
+}
+
+fn head_map_ids(doc: &Value) -> Vec<String> {
+    doc.get("headPoseMaps")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|map| map.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn head_map_field(doc: &Value, id: &str, key: &str) -> Option<String> {
+    doc.get("headPoseMaps")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|map| map.get("id").and_then(Value::as_str) == Some(id))?
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn head_map_mut<'a>(doc: &'a mut Value, id: &str) -> Option<&'a mut Value> {
+    doc.get_mut("headPoseMaps")
+        .and_then(Value::as_array_mut)?
+        .iter_mut()
+        .find(|map| map.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn head_edit_point_count(doc: &Value, id: &str) -> usize {
+    doc.get("headPoseMaps")
+        .and_then(Value::as_array)
+        .and_then(|list| {
+            list.iter()
+                .find(|map| map.get("id").and_then(Value::as_str) == Some(id))
+        })
+        .and_then(|map| map.get("points").and_then(Value::as_array).map(Vec::len))
+        .unwrap_or(0)
+}
+
+fn json_map_points(map: &Value) -> Vec<(f64, f64)> {
+    map.get("points")
+        .and_then(Value::as_array)
+        .map(|points| {
+            points
+                .iter()
+                .filter_map(|point| {
+                    let pair = point.as_array()?;
+                    Some((pair.first()?.as_f64()?, pair.get(1)?.as_f64()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn write_json_map_points(map: &mut Value, points: &[(f64, f64)]) {
+    map["points"] = json!(points
+        .iter()
+        .map(|(input, output)| json!([input, output]))
+        .collect::<Vec<_>>());
+}
+
+fn invert_map_points(map: &mut Value) {
+    let mut points = json_map_points(map);
+    for point in &mut points {
+        point.1 = -point.1;
+    }
+    write_json_map_points(map, &points);
+}
+
+/// Set one or both coordinates of a curve handle, clamp, and return the new index.
+///
+/// Numpad save writes one axis. Gaze scrub writes both.
+pub fn set_head_curve_point(
+    doc: &mut Value,
+    index: usize,
+    input: Option<f64>,
+    output: Option<f64>,
+) -> Option<usize> {
+    let id = json_str(doc, "headPoseEditId", "").to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let next = {
+        let map = head_map_mut(doc, &id)?;
+        let mut points = json_map_points(map);
+        if index >= points.len() {
+            return None;
+        }
+        if let Some(input) = input {
+            points[index].0 = input;
+        }
+        if let Some(output) = output {
+            points[index].1 = output;
+        }
+        let edited_in = points[index].0;
+        write_json_map_points(map, &points);
+        clamp_json_head_map(map, Some(edited_in.clamp(-1000.0, 1000.0)), index)
+    };
+    set_i32(doc, "headPosePointIndex", next as i32);
+    Some(next)
+}
+
+/// Move the selected curve handle to `(input, output)` and clamp. Returns the
+/// handle index after sort, matching Qt `feedCurveGaze`.
+pub fn scrub_head_curve_point(
+    doc: &mut Value,
+    index: usize,
+    input: f64,
+    output: f64,
+) -> Option<usize> {
+    let id = json_str(doc, "headPoseEditId", "").to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let n = head_edit_point_count(doc, &id);
+    if n == 0 {
+        return None;
+    }
+    set_head_curve_point(doc, index.min(n - 1), Some(input), Some(output))
+}
+
+fn clamp_json_head_map(map: &mut Value, edited_in: Option<f64>, fallback: usize) -> usize {
+    let mut points = json_map_points(map);
+    clamp_head_pose_points(&mut points);
+    write_json_map_points(map, &points);
+    let command_at = map.get("commandAt").and_then(Value::as_f64).unwrap_or(15.0);
+    map["commandAt"] = json!(clamp_head_pose_command_at(command_at));
+    if let Some(hysteresis) = map.get("hysteresis").and_then(Value::as_f64) {
+        map["hysteresis"] = json!(hysteresis.clamp(0.1, 45.0));
+    }
+    match edited_in {
+        Some(input) => point_index_for_input(&points, input, fallback),
+        None => fallback.min(points.len().saturating_sub(1)),
+    }
 }
 
 fn is_sequence_key(key: &str) -> bool {
@@ -1770,6 +2115,36 @@ mod tests {
         apply_board_command(&mut doc, "settings.reset").unwrap();
         assert_eq!(doc["themeAppearance"], json!("dark"));
         assert_eq!(setting_label(&doc, "scanGraceMs"), "100 ms");
+
+        apply_board_command(&mut doc, "settings.session.autoCollapse.toggle").unwrap();
+        assert_eq!(doc["autoCollapseMain"], json!(false));
+        apply_board_command(&mut doc, "settings.session.startDocked.toggle").unwrap();
+        assert_eq!(doc["startDocked"], json!(true));
+        assert_eq!(
+            setting_prop(&doc, "settings.session.autoCollapse.toggle"),
+            Some(false)
+        );
+        assert_eq!(
+            setting_prop(&doc, "settings.session.startDocked.toggle"),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn persist_settings_json_drops_live_editor_keys() {
+        let doc = json!({
+            "scanGraceMs": 180,
+            "headPoseEditId": "abc123",
+            "headPoseColumn": "edit",
+            "lookToPiePlace": "full",
+            "defaultsFilter": "Dwell",
+            "themeAssign": "primary"
+        });
+        let raw = persist_settings_json(&doc);
+        assert!(raw.contains("scanGraceMs"));
+        for key in SETTINGS_UI_KEYS {
+            assert!(!raw.contains(key), "persisted {key}");
+        }
     }
 
     #[test]
@@ -1917,6 +2292,87 @@ mod tests {
         apply_board_command(&mut doc, "theme.dark").unwrap();
         apply_board_command(&mut doc, "theme.tint.none").unwrap();
         assert_eq!(doc["themeAppearance"], json!("dark"));
+    }
+
+    #[test]
+    fn head_pose_add_opens_editor_with_factory_curve() {
+        let mut doc = json!({});
+        let outcome = apply_board_command(&mut doc, "headPose.axis.pitch.add").unwrap();
+        assert!(matches!(outcome.side, BoardSideEffect::OpenHeadEditor(_)));
+        let id = doc["headPoseMaps"][0]["id"].as_str().unwrap().to_string();
+        assert_eq!(id.len(), 8);
+        assert!(id.chars().all(|ch| ch.is_ascii_hexdigit()));
+        assert_eq!(doc["headPoseMaps"][0]["source"], json!("pitch"));
+        assert_eq!(doc["headPoseMaps"][0]["dest"], json!("mouseX"));
+        assert_eq!(doc["headPoseMaps"][0]["commandAt"], json!(15.0));
+        assert_eq!(doc["headPoseMaps"][0]["hysteresis"], json!(2.0));
+        assert_eq!(
+            doc["headPoseMaps"][0]["points"],
+            json!([[-25.0, -600.0], [-5.0, 0.0], [5.0, 0.0], [25.0, 600.0]])
+        );
+        assert_eq!(doc["headPoseEditId"], json!(id));
+        assert_eq!(doc["headPoseColumn"], json!("edit"));
+        assert_eq!(doc["headPoseChartAxis"], json!("pitch"));
+
+        apply_board_command(&mut doc, "headPose.chart.axis.yaw").unwrap();
+        assert_eq!(doc["headPoseChartMap"], json!(""));
+        assert_eq!(doc["headPoseChartAxis"], json!("yaw"));
+
+        apply_board_command(&mut doc, "headPose.map.dest.command").unwrap();
+        assert_eq!(map_after(&doc, &id)["dest"], json!("command"));
+        assert_eq!(doc["headPoseColumn"], json!("edit"));
+
+        apply_board_command(&mut doc, "headPose.map.pickCommand").unwrap();
+        apply_board_command(&mut doc, "headPose.cmdList.cancel").unwrap();
+        assert_eq!(doc["headPoseColumn"], json!("outputs"));
+
+        apply_board_command(&mut doc, "headPose.map.commandAt.dec").unwrap();
+        assert_eq!(map_after(&doc, &id)["commandAt"], json!(14.0));
+        doc["headPoseMaps"][0]["commandAt"] = json!(1.0);
+        apply_board_command(&mut doc, "headPose.map.commandAt.dec").unwrap();
+        assert_eq!(map_after(&doc, &id)["commandAt"], json!(-1.0));
+
+        apply_board_command(&mut doc, "headPose.map.point.0.out.inc").unwrap();
+        let out = map_after(&doc, &id)["points"][0][1].as_f64().unwrap();
+        assert!((out + 590.0).abs() < 1e-9);
+
+        let scrub = apply_board_command(&mut doc, "headPose.map.curve.scrub").unwrap();
+        assert_eq!(scrub.side, BoardSideEffect::BeginCurveScrub);
+
+        for _ in 0..12 {
+            apply_board_command(&mut doc, "headPose.addMap").unwrap();
+        }
+        let capped = apply_board_command(&mut doc, "headPose.addMap").unwrap();
+        assert!(!capped.changed);
+        assert!(capped.note.contains("12"));
+        assert!(doc["headPoseMaps"].as_array().unwrap().len() <= 12);
+    }
+
+    #[test]
+    fn set_head_curve_point_writes_one_axis_and_clamps() {
+        let mut doc = json!({
+            "headPoseEditId": "yaw1",
+            "headPoseMaps": [{
+                "id": "yaw1",
+                "points": [[-25.0, -600.0], [-5.0, 0.0], [5.0, 0.0], [25.0, 600.0]]
+            }]
+        });
+        let index = set_head_curve_point(&mut doc, 0, None, Some(-500.0)).unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(doc["headPoseMaps"][0]["points"][0][1], json!(-500.0));
+        let scrub = scrub_head_curve_point(&mut doc, 3, 30.0, 700.0).unwrap();
+        assert_eq!(scrub, 3);
+        assert_eq!(doc["headPoseMaps"][0]["points"][3][0], json!(30.0));
+        assert_eq!(doc["headPosePointIndex"], json!(3));
+    }
+
+    fn map_after<'a>(doc: &'a Value, id: &str) -> &'a Value {
+        doc["headPoseMaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|map| map["id"].as_str() == Some(id))
+            .unwrap()
     }
 
     #[test]

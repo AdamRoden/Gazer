@@ -3,6 +3,8 @@
 //! Open pages paint oldest first. The master dock is last, so it stays in front.
 //! A grid `src` is filled from that layout file, and a Host action swaps the slot.
 
+use std::collections::HashMap;
+
 use gazer_core::compose_board::{stamp_compose, ComposeLive};
 use gazer_core::page::{
     layout_scene, load_page_file, BoardEffect, BoardLayout, BoardScreen, NavHistory, PageDocument,
@@ -11,6 +13,9 @@ use gazer_core::page::{
 use gazer_core::stamp_settings;
 
 use crate::session::SettingsStamp;
+
+#[path = "pages_scroll.rs"]
+mod settings_scroll;
 
 #[derive(Clone)]
 struct LivePage {
@@ -64,6 +69,8 @@ pub struct PageStack {
     compose_sapi_fallback: bool,
     settings: SettingsStamp,
     auto_collapse_main: bool,
+    /// Per-fragment settings scroll, matching Qt `m_settingsScroll` keyed by page id.
+    scroll: HashMap<String, i32>,
 }
 
 impl PageStack {
@@ -102,6 +109,7 @@ impl PageStack {
             compose_sapi_fallback: false,
             settings: SettingsStamp::default(),
             auto_collapse_main: true,
+            scroll: HashMap::new(),
         };
         match load_filled("main") {
             Ok(doc) => {
@@ -140,6 +148,7 @@ impl PageStack {
         all.surfaces.extend(master.surfaces);
         all.targets.extend(master.targets);
         all.page_canvases.extend(master.page_canvases);
+        self.clamp_settings_scroll(&all);
         all
     }
 
@@ -168,6 +177,7 @@ impl PageStack {
         all.surfaces.extend(master.surfaces);
         all.targets.extend(master.targets);
         all.page_canvases.extend(master.page_canvases);
+        self.clamp_settings_scroll(&all);
         all
     }
 
@@ -392,6 +402,12 @@ impl PageStack {
     }
 
     pub fn set_settings_stamp(&mut self, stamp: SettingsStamp) {
+        let prev_query = self.settings.defaults_query.clone();
+        let prev_filter = json_text(&self.settings.doc, "defaultsFilter");
+        let next_filter = json_text(&stamp.doc, "defaultsFilter");
+        if prev_query != stamp.defaults_query || prev_filter != next_filter {
+            self.scroll.insert("main_settings_defaults".to_string(), 0);
+        }
         self.settings = stamp;
     }
 
@@ -406,15 +422,18 @@ impl PageStack {
     }
 
     fn stamp_settings_pages(&mut self) {
-        let live = self.settings.live();
-        if let Some(root) = self.root.as_mut() {
-            stamp_settings(&mut root.doc, &live);
-            self.settings.stamp_defaults(&mut root.doc);
+        {
+            let live = self.settings.live();
+            if let Some(root) = self.root.as_mut() {
+                stamp_settings(&mut root.doc, &live);
+                self.settings.stamp_defaults(&mut root.doc);
+            }
+            for page in &mut self.open {
+                stamp_settings(&mut page.doc, &live);
+                self.settings.stamp_defaults(&mut page.doc);
+            }
         }
-        for page in &mut self.open {
-            stamp_settings(&mut page.doc, &live);
-            self.settings.stamp_defaults(&mut page.doc);
-        }
+        self.restamp_settings_scroll();
     }
 
     fn stamp_phrase(&mut self, phrase: &str) {
@@ -438,13 +457,6 @@ impl PageStack {
         if let Some(page) = self.open.iter_mut().find(|page| page.doc.id == "compose") {
             stamp_compose(&mut page.doc, &live);
         }
-    }
-
-    pub fn scroll(&mut self, page_id: &str, delta: i32) {
-        let Some(page) = self.page_mut(page_id) else {
-            return;
-        };
-        shift_scroll(&mut page.doc.grids, delta);
     }
 
     #[cfg(test)]
@@ -516,6 +528,13 @@ impl PageStack {
         }
         self.open.iter_mut().find(|page| page.doc.id == id)
     }
+
+    fn page(&self, id: &str) -> Option<&LivePage> {
+        if self.root.as_ref().is_some_and(|page| page.doc.id == id) {
+            return self.root.as_ref();
+        }
+        self.open.iter().find(|page| page.doc.id == id)
+    }
 }
 
 pub fn fill_document(doc: &mut PageDocument) {
@@ -561,6 +580,8 @@ fn fill_grids(grids: &mut [PageGrid], stack: &mut Vec<String>) {
                     grid.row_tracks = sourced.row_tracks.clone();
                     grid.column_tracks = sourced.column_tracks.clone();
                     grid.flow = sourced.flow;
+                    grid.scroll = sourced.scroll;
+                    grid.scroll_offset = sourced.scroll_offset;
                     grid.cells = sourced.cells.clone();
                     grid.sub_grids = sourced.sub_grids.clone();
                 }
@@ -570,13 +591,11 @@ fn fill_grids(grids: &mut [PageGrid], stack: &mut Vec<String>) {
     }
 }
 
-fn shift_scroll(grids: &mut [PageGrid], delta: i32) {
-    for grid in grids {
-        if grid.scroll {
-            grid.scroll_offset = (grid.scroll_offset + delta).max(0);
-        }
-        shift_scroll(&mut grid.sub_grids, delta);
-    }
+fn json_text(doc: &serde_json::Value, key: &str) -> String {
+    doc.get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn layers_visible(item: &[i32], shown: &[i32]) -> bool {
@@ -747,6 +766,49 @@ mod tests {
         let speak = stack.layout(screen(), "", &|_| false, false).targets;
         assert!(speak.iter().any(|target| target.label == "Speech"));
         assert!(speak.iter().all(|target| target.label != "Presets"));
+    }
+
+    #[test]
+    fn settings_host_stamps_the_head_column() {
+        let mut stack = PageStack::load_main();
+        stack.set_settings_stamp(crate::session::SettingsStamp {
+            doc: serde_json::json!({
+                "headPoseMaps": [{
+                    "id": "yaw1",
+                    "source": "yaw",
+                    "dest": "mouseX",
+                    "enabled": true,
+                    "points": [[-30.0, -600.0], [30.0, 600.0]]
+                }]
+            }),
+            ..crate::session::SettingsStamp::default()
+        });
+        stack.open_page("main_settings_host").unwrap();
+        stack
+            .effect(
+                &BoardEffect::Host("main_settings_head_pose".into()),
+                "main_settings_host",
+            )
+            .unwrap();
+        let head = stack.layout(screen(), "", &|_| false, false).targets;
+        assert!(stack.shows_settings_face("main_settings_head_pose"));
+        assert!(head.iter().any(|target| target.label == "Edit"));
+        assert!(head.iter().any(|target| target.label == "Duplicate"));
+        assert!(head
+            .iter()
+            .any(|target| target.role.eq_ignore_ascii_case("curvefield")));
+    }
+
+    #[test]
+    fn settings_scroll_keeps_offset_after_a_head_stamp() {
+        let mut stack = PageStack::load_main();
+        stack.open_page("main_settings_host").unwrap();
+        assert!(stack.set_settings_scroll("main_settings_host", 96));
+        assert_eq!(stack.settings_scroll_offset("main_settings_host"), 96);
+        let _ = stack.layout(screen(), "", &|_| false, false);
+        let kept = stack.settings_scroll_offset("main_settings_host");
+        let _ = stack.layout(screen(), "", &|_| false, false);
+        assert_eq!(stack.settings_scroll_offset("main_settings_host"), kept);
     }
 
     #[test]

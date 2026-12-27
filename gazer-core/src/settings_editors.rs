@@ -1,9 +1,12 @@
 //! Live Settings editor boards: numpad, hex, array, Harper keys, speech key, look-to.
 
-use crate::assist::{look_to_speed_text, LookToDest, LookToMapSettings, LOOK_TO_PIE_CATALOG};
+use crate::assist::{
+    look_to_pie_preview_caption, look_to_speed_text, LookToDest, LookToMapSettings,
+    LOOK_TO_PIE_CATALOG, LOOK_TO_PIE_PLACES,
+};
 use crate::page::{
-    ActionType, PageAction, PageAnchor, PageCell, PageDim, PageDimPair, PageDocument, PageGrid,
-    PageTrackSize,
+    ActionType, PageAction, PageAnchor, PageBox, PageCell, PageChrome, PageDim, PageDimPair,
+    PageDocument, PageGrid, PageTrackSize,
 };
 
 pub const LIVE_NUMPAD: &str = "settings_numpad_live";
@@ -398,6 +401,7 @@ pub fn lookto_map_page(dest: &str, settings: &LookToMapSettings) -> PageDocument
     let title = dest_id.label();
     let enable = dest_id.command();
     let mut doc = live_doc(LIVE_LOOKTO_MAP, title);
+    add_look_to_chrome(&mut doc);
     let mut grid = init_grid(16, 2, 1080, 900, 6, 12);
     grid.row_tracks = vec![PageTrackSize::star(1.0), PageTrackSize::star(8.0)];
     let mut title_cell = label_cell(
@@ -642,7 +646,9 @@ pub fn lookto_map_page(dest: &str, settings: &LookToMapSettings) -> PageDocument
 #[must_use]
 pub fn lookto_pie_page(settings: &LookToMapSettings, place: &str, slot: i32) -> PageDocument {
     let count = settings.pie.count as i32;
+    let picked = slot >= 0 && slot < count;
     let mut doc = live_doc(LIVE_LOOKTO_PIE, "Dial buttons");
+    add_look_to_chrome(&mut doc);
     let mut grid = init_grid(12, 2, 1080, 900, 6, 12);
     grid.row_tracks = vec![PageTrackSize::star(1.0), PageTrackSize::star(8.0)];
     let mut title = label_cell(
@@ -680,18 +686,7 @@ pub fn lookto_pie_page(settings: &LookToMapSettings, place: &str, slot: i32) -> 
     left.cells.push(where_cell);
     let mut places = nested("places", 1, 0, 3, 3, 8);
     places.style_id = "row".to_string();
-    let place_specs = [
-        ("tl", "Top left"),
-        ("t", "Top"),
-        ("tr", "Top right"),
-        ("l", "Left"),
-        ("c", "Center"),
-        ("r", "Right"),
-        ("bl", "Bottom left"),
-        ("b", "Bottom"),
-        ("br", "Bottom right"),
-    ];
-    for (index, (id, label)) in place_specs.iter().enumerate() {
+    for (index, (id, label)) in LOOK_TO_PIE_PLACES.iter().enumerate() {
         let mut cell = command_cell(
             &format!("place_{id}"),
             label,
@@ -710,7 +705,12 @@ pub fn lookto_pie_page(settings: &LookToMapSettings, place: &str, slot: i32) -> 
     let mut preview = label_cell("pie_view", "", "", 0, 0);
     preview.leaf.role = "piepreview".to_string();
     preview.leaf.style_id = "plain".to_string();
-    preview.leaf.caption = format!("{count} buttons · {place}");
+    preview.leaf.caption = look_to_pie_preview_caption(
+        place,
+        if picked { slot } else { -1 },
+        &settings.pie,
+        settings.axis_mode,
+    );
     preview_host.cells.push(preview);
     left.sub_grids.push(preview_host);
 
@@ -720,13 +720,17 @@ pub fn lookto_pie_page(settings: &LookToMapSettings, place: &str, slot: i32) -> 
     count_row.row = 1;
     count_group.sub_grids.push(count_row);
 
-    let picked = slot >= 0 && slot < count;
     let assign_title = if picked {
         format!("Assign  ·  {}", settings.pie.buttons[slot as usize].label())
     } else {
         "Assign".to_string()
     };
-    let mut assign_group = group_box("sec_assign", &assign_title, 1, 0, 4, 1);
+    let assign_rows = if picked {
+        LOOK_TO_PIE_CATALOG.len().div_ceil(2) as i32
+    } else {
+        1
+    };
+    let mut assign_group = group_box("sec_assign", &assign_title, 1, 0, assign_rows, 1);
     if picked {
         const COLS: usize = 2;
         for (row, chunk) in LOOK_TO_PIE_CATALOG.chunks(COLS).enumerate() {
@@ -945,6 +949,27 @@ fn live_doc(id: &str, name: &str) -> PageDocument {
     }
 }
 
+fn add_look_to_chrome(doc: &mut PageDocument) {
+    let put = |doc: &mut PageDocument, id: &str, bg: &str, radius: Vec<f64>| {
+        doc.styles.push((
+            id.to_string(),
+            PageChrome {
+                background: bg.to_string(),
+                thickness: Some(PageBox { values: vec![0.0] }),
+                radius: Some(PageBox { values: radius }),
+                ..PageChrome::default()
+            },
+        ));
+    };
+    put(doc, "group", "bg95", vec![16.0]);
+    put(doc, "row", "transparent", vec![0.0]);
+    put(doc, "plain", "transparent", vec![0.0]);
+    put(doc, "join", "transparent", vec![0.0]);
+    put(doc, "joinLeft", "transparent", vec![10.0, 0.0, 0.0, 10.0]);
+    put(doc, "joinRight", "transparent", vec![0.0, 10.0, 10.0, 0.0]);
+    put(doc, "button", "transparent", vec![10.0]);
+}
+
 fn init_grid(columns: i32, rows: i32, width: i32, height: i32, gap: i32, margin: i32) -> PageGrid {
     PageGrid {
         id: "board".to_string(),
@@ -1092,6 +1117,13 @@ mod tests {
         let look = lookto_map_page("scroll", &LookToMapSettings::for_dest(LookToDest::Scroll));
         assert_eq!(look.grids[0].size.x.value, 1080.0);
         assert_eq!(look.grids[0].size.y.value, 900.0);
+        assert!(look
+            .styles
+            .iter()
+            .any(|(id, chrome)| id == "group" && chrome.background == "bg95"));
+        assert!(look.styles.iter().any(|(id, chrome)| id == "joinLeft"
+            && chrome.radius.as_ref().map(|box_| box_.values.as_slice())
+                == Some(&[10.0, 0.0, 0.0, 10.0][..])));
         let look_ids = collect_ids(&look);
         for id in [
             "en_t_t",
@@ -1117,9 +1149,22 @@ mod tests {
         assert_eq!(pie.id, LIVE_LOOKTO_PIE);
         let pie_ids = collect_ids(&pie);
         assert!(pie_ids.iter().any(|id| id == "place_tl"));
+        assert!(pie_ids.iter().any(|id| id == "place_full"));
+        assert!(pie_ids.iter().any(|id| id == "place_top"));
         assert!(pie_ids.iter().any(|id| id == "count_r_5"));
         assert!(pie_ids.iter().any(|id| id == "asgn_hint_l"));
         assert!(pie_ids.iter().any(|id| id == "reset"));
+        let preview = pie.grids.iter().find_map(|grid| {
+            fn find<'a>(grid: &'a PageGrid, id: &str) -> Option<&'a PageCell> {
+                grid.cells
+                    .iter()
+                    .find(|cell| cell.leaf.id == id)
+                    .or_else(|| grid.sub_grids.iter().find_map(|child| find(child, id)))
+            }
+            find(grid, "pie_view")
+        });
+        let caption = preview.map(|cell| cell.leaf.caption.as_str()).unwrap_or("");
+        assert!(caption.starts_with("full|-1|"), "preview caption {caption}");
         let assigned = lookto_pie_page(&settings, "tl", 0);
         let assigned_ids = collect_ids(&assigned);
         assert!(assigned_ids.iter().any(|id| id == "asgn_faster"));

@@ -21,15 +21,16 @@ pub use dwell::{
     default_progress_style, drawer_finished, drawer_scale, hides_until_progress,
     hides_until_progress_opacity, hover_shown, key_gravity_pick, map_drawer_rect,
     progress_fill_slice, radial_ring_geom, radial_stroke_px, rapid_dwell_scale, uses_rapid_dwell,
-    AutoClosePhase, DrawerPhase, DwellSnapshot, DwellStateMachine, GraceResult, InvalidGazeGrace,
-    KeyGravityCell, KeyGravityQuery, RadialRing, StartHold, DEFAULT_INVALID_GRACE_MS,
-    DEFAULT_SCAN_GRACE_MS, DRAWER_APPEAR_MS, DRAWER_DISMISS_MS, DRAWER_MIN_SCALE, HOVER_DELAY_MS,
-    MIN_FLASH_MS, PAGE_FADE_OPACITY,
+    AutoClosePhase, DrawerPhase, DwellSnapshot, DwellStateMachine, GazeDwellTracker, GraceResult,
+    InvalidGazeGrace, KeyGravityCell, KeyGravityQuery, RadialRing, StartHold,
+    DEFAULT_INVALID_GRACE_MS, DEFAULT_SCAN_GRACE_MS, DRAWER_APPEAR_MS, DRAWER_DISMISS_MS,
+    DRAWER_MIN_SCALE, HOVER_DELAY_MS, MIN_FLASH_MS, PAGE_FADE_OPACITY,
 };
 pub use geom::{
     effects_of, gaze_covers_board, hit_board, hit_board_scene, hit_gaze, hit_gaze_scene,
-    hit_gaze_scene_engaged, layout_page, layout_scene, layout_with, BoardEffect, BoardLayout,
-    BoardRect, BoardScreen, BoardSurface, BoardTarget, GazeCover, TypedText,
+    hit_gaze_scene_engaged, layout_page, layout_scene, layout_with, scrollbar_visual, BoardEffect,
+    BoardLayout, BoardRect, BoardScreen, BoardSurface, BoardTarget, GazeCover, ScrollBarSpec,
+    ScrollBarVisual, TypedText,
 };
 pub use load::{load_page_file, load_page_xml};
 pub use sequence::{

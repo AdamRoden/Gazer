@@ -1094,6 +1094,16 @@ pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     crate::overlay::with_capture_excluded(|| capture_impl(x, y, width, height))
 }
 
+/// 1×1 screen sample for the color eyedropper. Alpha is forced to 255 in the grab.
+#[must_use]
+pub fn sample_rgba(x: i32, y: i32) -> Option<[u8; 4]> {
+    let bytes = capture(x, y, 1, 1)?;
+    if bytes.len() < 4 {
+        return None;
+    }
+    Some([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
 const LENS_GRAB_MS: i64 = 100;
 
 impl AssistRuntime {

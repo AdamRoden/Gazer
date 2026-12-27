@@ -100,6 +100,106 @@ impl InvalidGazeGrace {
     }
 }
 
+/// Progressive gaze dwell with stable / freeze / cancel radii.
+///
+/// Matches Qt `GazeDwellTracker` (mouse-move, mag-pick, and Head curve scrub).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GazeDwellTracker {
+    dwell_ms: i32,
+    stable_radius_px: i32,
+    freeze_radius_px: i32,
+    cancel_radius_px: i32,
+    commit_track_alpha: f64,
+    reverse_scale: f64,
+    tracking: bool,
+    progress: f64,
+    commit_x: f64,
+    commit_y: f64,
+}
+
+impl Default for GazeDwellTracker {
+    fn default() -> Self {
+        Self {
+            dwell_ms: 700,
+            stable_radius_px: 40,
+            freeze_radius_px: 80,
+            cancel_radius_px: 120,
+            commit_track_alpha: 0.16,
+            reverse_scale: 1.6,
+            tracking: false,
+            progress: 0.0,
+            commit_x: 0.0,
+            commit_y: 0.0,
+        }
+    }
+}
+
+impl GazeDwellTracker {
+    pub fn set_dwell_ms(&mut self, ms: i32) {
+        self.dwell_ms = ms.max(50);
+    }
+
+    pub fn reset(&mut self) {
+        self.tracking = false;
+        self.progress = 0.0;
+        self.commit_x = 0.0;
+        self.commit_y = 0.0;
+    }
+
+    #[must_use]
+    pub fn progress(&self) -> f64 {
+        self.progress
+    }
+
+    #[must_use]
+    pub fn is_tracking(&self) -> bool {
+        self.tracking
+    }
+
+    /// True when progress reaches 1.0 on this sample.
+    pub fn sample(&mut self, gaze_x: f64, gaze_y: f64, dt_sec: f64) -> bool {
+        if !self.tracking {
+            self.tracking = true;
+            self.commit_x = gaze_x;
+            self.commit_y = gaze_y;
+            self.progress = 0.0;
+            return false;
+        }
+        let dx = gaze_x - self.commit_x;
+        let dy = gaze_y - self.commit_y;
+        let dist = (dx * dx + dy * dy).sqrt();
+        let dwell = f64::from(self.dwell_ms).max(1.0);
+        if dist <= f64::from(self.stable_radius_px) {
+            let a = self.commit_track_alpha;
+            self.commit_x = self.commit_x * (1.0 - a) + gaze_x * a;
+            self.commit_y = self.commit_y * (1.0 - a) + gaze_y * a;
+            self.progress = (self.progress + dt_sec * 1000.0 / dwell).clamp(0.0, 1.0);
+        } else {
+            let bleed = if dist <= f64::from(self.freeze_radius_px) {
+                self.reverse_scale
+            } else if dist <= f64::from(self.cancel_radius_px) {
+                self.reverse_scale * 1.8
+            } else {
+                self.reverse_scale * 2.6
+            };
+            self.progress = (self.progress - dt_sec * 1000.0 / dwell * bleed).clamp(0.0, 1.0);
+            let pull = if dist <= f64::from(self.freeze_radius_px) {
+                0.28
+            } else {
+                0.42
+            };
+            self.commit_x = self.commit_x * (1.0 - pull) + gaze_x * pull;
+            self.commit_y = self.commit_y * (1.0 - pull) + gaze_y * pull;
+            if self.progress <= 0.001 {
+                self.commit_x = gaze_x;
+                self.commit_y = gaze_y;
+                self.progress = 0.0;
+            }
+        }
+        self.progress >= 1.0
+    }
+}
+
 /// Block a new dwell until `hold_ms` after the first sample that checks it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StartHold {
@@ -1116,5 +1216,27 @@ mod tests {
         assert!(!hover_shown(99, HOVER_DELAY_MS));
         assert!(hover_shown(100, HOVER_DELAY_MS));
         assert!(hover_shown(0, 0));
+    }
+
+    #[test]
+    fn gaze_dwell_tracker_commits_when_gaze_stays_put() {
+        let mut dwell = GazeDwellTracker::default();
+        dwell.set_dwell_ms(50);
+        assert!(!dwell.sample(10.0, 10.0, 0.016));
+        assert!(dwell.is_tracking());
+        let mut now = 0.0;
+        let mut fired = false;
+        while now < 0.2 {
+            now += 0.016;
+            if dwell.sample(12.0, 11.0, 0.016) {
+                fired = true;
+                break;
+            }
+        }
+        assert!(fired);
+        assert!(dwell.progress() >= 1.0);
+        dwell.reset();
+        assert!(!dwell.is_tracking());
+        assert_eq!(dwell.progress(), 0.0);
     }
 }

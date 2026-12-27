@@ -2,8 +2,13 @@
 
 use serde_json::Value;
 
+use crate::commands::head_pose_command_catalog;
+use crate::head_pose::{
+    axis_label, curve_caption, curve_view, dest_chip_icon, dest_chip_label, dest_summary,
+    dest_unit, encode_cmd, format_axis_value, source_unit,
+};
 use crate::page::{
-    ActionType, PageAction, PageCell, PageDim, PageDocument, PageGrid, PageTrackSize,
+    ActionType, PageAction, PageBox, PageCell, PageDim, PageDocument, PageGrid, PageTrackSize,
 };
 use crate::settings_catalog::{
     catalog_entry_visible, catalog_factory_text, catalog_value_text, SETTINGS_CATALOG,
@@ -26,10 +31,10 @@ const DESTS: &[(&str, &str)] = &[
     ("scrollH", "Scroll H"),
     ("gazeX", "Gaze H"),
     ("gazeY", "Gaze V"),
-    ("joyLx", "Left X"),
-    ("joyLy", "Left Y"),
-    ("joyRx", "Right X"),
-    ("joyRy", "Right Y"),
+    ("joyLX", "Left X"),
+    ("joyLY", "Left Y"),
+    ("joyRX", "Right X"),
+    ("joyRY", "Right Y"),
     ("command", "Command"),
 ];
 
@@ -53,6 +58,10 @@ pub struct SettingsLive<'a> {
     pub api_key: &'a str,
     pub vigem_caption: &'a str,
     pub devices: &'a [PlaybackDevice],
+    pub update_status: &'a str,
+    pub update_note: &'a str,
+    pub update_title: &'a str,
+    pub update_now: &'a str,
 }
 
 impl Default for SettingsLive<'_> {
@@ -67,33 +76,64 @@ impl Default for SettingsLive<'_> {
             api_key: "",
             vigem_caption: "Not installed. Dwell Install to download the official setup.",
             devices: &[],
+            update_status: "Gazer",
+            update_note: "",
+            update_title: "Update available",
+            update_now: "Close",
         }
     }
 }
 
 /// Fill Head axes, Harper lists, Defaults rows, Speak devices, and status labels.
+///
+/// Hosted fragments keep `src` on the body slot. Stamp those faces as well so
+/// Head / Language / Speak / Setup fill when `main_settings_host` is showing.
 pub fn stamp_settings(doc: &mut PageDocument, live: &SettingsLive<'_>) {
     if doc.id == "main_update" {
+        decorate_update(doc, live);
         return;
     }
     if !doc.id.starts_with("main_settings") {
         return;
     }
-    if doc.id == "main_settings_speak" {
+    let faces = settings_faces(doc);
+    if has_face(&faces, "main_settings_speak") {
         decorate_speech_output(doc, live);
     }
-    if doc.id == "main_settings_speak" || doc.id == "main_settings_setup" {
+    if has_face(&faces, "main_settings_speak") || has_face(&faces, "main_settings_setup") {
         stamp_status_labels(doc, live);
     }
-    if doc.id == "main_settings_language" {
+    if has_face(&faces, "main_settings_language") {
         decorate_language(doc, live.doc);
     }
-    if doc.id == "main_settings_head_pose" {
+    if has_face(&faces, "main_settings_head_pose") {
         decorate_head_pose(doc, live);
     }
-    if doc.id == "main_settings_defaults" {
+    if has_face(&faces, "main_settings_defaults") {
         decorate_defaults(doc, live);
     }
+    if has_face(&faces, "main_settings_setup") {
+        stamp_setup_update(doc, live);
+    }
+}
+
+fn settings_faces(doc: &PageDocument) -> Vec<String> {
+    let mut ids = vec![doc.id.clone()];
+    collect_src_ids(&doc.grids, &mut ids);
+    ids
+}
+
+fn collect_src_ids(grids: &[PageGrid], ids: &mut Vec<String>) {
+    for grid in grids {
+        if !grid.src.is_empty() && !ids.iter().any(|id| id == &grid.src) {
+            ids.push(grid.src.clone());
+        }
+        collect_src_ids(&grid.sub_grids, ids);
+    }
+}
+
+fn has_face(faces: &[String], id: &str) -> bool {
+    faces.iter().any(|face| face == id)
 }
 
 fn stamp_status_labels(doc: &mut PageDocument, live: &SettingsLive<'_>) {
@@ -102,6 +142,30 @@ fn stamp_status_labels(doc: &mut PageDocument, live: &SettingsLive<'_>) {
     }
     if let Some(cell) = find_cell_mut(&mut doc.grids, "vigem_status") {
         cell.leaf.caption = live.vigem_caption.to_string();
+    }
+}
+
+fn decorate_update(doc: &mut PageDocument, live: &SettingsLive<'_>) {
+    if let Some(body) = find_cell_mut(&mut doc.grids, "update_body") {
+        body.leaf.label = live.update_status.to_string();
+        body.leaf.caption = live.update_note.to_string();
+    }
+    if let Some(title) = find_cell_mut(&mut doc.grids, "update_title") {
+        title.leaf.label = live.update_title.to_string();
+    }
+    if let Some(now) = find_cell_mut(&mut doc.grids, "update_now") {
+        now.leaf.label = live.update_now.to_string();
+    }
+}
+
+fn stamp_setup_update(doc: &mut PageDocument, live: &SettingsLive<'_>) {
+    if let Some(status) = find_cell_mut(&mut doc.grids, "update_status") {
+        status.leaf.caption = live.update_status.to_string();
+    }
+    if !live.update_note.is_empty() {
+        if let Some(note) = find_cell_mut(&mut doc.grids, "update_note") {
+            note.leaf.caption = live.update_note.to_string();
+        }
     }
 }
 
@@ -332,6 +396,25 @@ fn decorate_head_pose(doc: &mut PageDocument, live: &SettingsLive<'_>) {
                 "Zero all six axes at current pose".to_string()
             };
     }
+    if let Some(curve) = find_cell_mut(&mut doc.grids, "pose_curve") {
+        let view = curve_view(live.doc, 0);
+        curve.leaf.caption = curve_caption(&view.points);
+        curve.leaf.label = format!("{} in → out", axis_label(&view.source));
+        if live.head_edit_id.is_empty() {
+            curve.leaf.actions.clear();
+        } else if !curve
+            .leaf
+            .actions
+            .iter()
+            .any(|action| action.command == "headPose.map.curve.scrub")
+        {
+            curve.leaf.actions.push(PageAction {
+                ty: ActionType::Command,
+                command: "headPose.map.curve.scrub".to_string(),
+                ..PageAction::default()
+            });
+        }
+    }
     if let Some(maps) = find_grid_mut(&mut doc.grids, "sec_maps") {
         fill_head_pose_column(maps, live);
     }
@@ -404,6 +487,7 @@ fn fill_head_pose_axis_list(host: &mut PageGrid, settings: &Value) {
             name.leaf.role = "choice".to_string();
             name.leaf.caption = row.caption.clone();
             name.leaf.active_state = axis_cmd;
+            round_cell(&mut name, 10.0);
             nest.cells.push(name);
             let mut add = command_cell(
                 &format!("add_{}", row.id),
@@ -414,6 +498,7 @@ fn fill_head_pose_axis_list(host: &mut PageGrid, settings: &Value) {
             );
             add.col_span = 2;
             add.leaf.icon = "add".to_string();
+            round_cell(&mut add, 10.0);
             nest.cells.push(add);
         } else {
             let map_cmd = format!("headPose.chart.map.{}", row.id);
@@ -421,6 +506,7 @@ fn fill_head_pose_axis_list(host: &mut PageGrid, settings: &Value) {
             name.leaf.role = "choice".to_string();
             name.leaf.caption = row.caption.clone();
             name.leaf.active_state = map_cmd;
+            round_cell(&mut name, 10.0);
             nest.cells.push(name);
             let mut edit = command_cell(
                 &format!("edit_{}", row.id),
@@ -430,6 +516,7 @@ fn fill_head_pose_axis_list(host: &mut PageGrid, settings: &Value) {
                 1,
             );
             edit.leaf.icon = "editSquare".to_string();
+            round_cell(&mut edit, 10.0);
             nest.cells.push(edit);
             let mut dup = command_cell(
                 &format!("dup_{}", row.id),
@@ -439,6 +526,7 @@ fn fill_head_pose_axis_list(host: &mut PageGrid, settings: &Value) {
                 2,
             );
             dup.leaf.icon = "contentCopy".to_string();
+            round_cell(&mut dup, 10.0);
             nest.cells.push(dup);
         }
         host.sub_grids.push(nest);
@@ -455,107 +543,93 @@ fn fill_head_pose_editor_column(host: &mut PageGrid, settings: &Value, edit_id: 
     };
     let n = map.points.len();
     host.rows = n as i32 + 3;
-    host.row_tracks.clear();
-    let mut act = nested("act_row", 0, 0, 1, 3, 6);
+    let mut weights = vec![1.15, 1.25];
+    weights.extend(std::iter::repeat(1.0).take(n));
+    weights.push(1.05);
+    host.row_tracks = star_tracks(&weights);
+
+    let mut act = row_grid("act_row", 0, 3, 6);
     let mut enable = command_cell("act_en", "Enable", "headPose.map.enabled.toggle", 0, 0);
     enable.leaf.role = "toggle".to_string();
     enable.leaf.active_state = "headPose.map.enabled".to_string();
+    round_cell(&mut enable, 10.0);
     act.cells.push(enable);
     let mut del = command_cell("act_del", "Delete", "headPose.map.delete", 0, 1);
     del.leaf.icon = "delete".to_string();
+    round_cell(&mut del, 10.0);
     act.cells.push(del);
     let mut done = command_cell("act_done", "Done", "headPose.map.done", 0, 2);
     done.leaf.icon = "check".to_string();
+    round_cell(&mut done, 10.0);
     act.cells.push(done);
     host.sub_grids.push(act);
 
-    if map.dest != "command" {
-        let mut out = nested("out_row", 1, 0, 1, 3, 6);
-        out.column_tracks = vec![
-            PageTrackSize::star(4.0),
-            PageTrackSize::star(1.45),
-            PageTrackSize::star(1.45),
-        ];
-        out.cells
-            .push(label_cell("out_name", dest_label(&map.dest), "", 0, 0));
-        out.cells.push(command_cell(
-            "out_pick",
-            "Output",
-            "headPose.map.pickOutput",
-            0,
-            1,
-        ));
-        out.cells.push(command_cell(
-            "out_invert",
-            "Invert",
-            "headPose.map.invert",
-            0,
-            2,
-        ));
+    if !map.dest.eq_ignore_ascii_case("command") {
+        let mut out = row_grid("out_row", 1, 3, 6);
+        out.column_tracks = star_tracks(&[4.0, 1.45, 1.45]);
+        let mut name = label_cell("out_name", dest_chip_label(&map.dest), "", 0, 0);
+        name.leaf.icon = dest_chip_icon(&map.dest).to_string();
+        name.leaf.text_style = "title".to_string();
+        round_cell(&mut name, 10.0);
+        out.cells.push(name);
+        let mut pick = command_cell("out_pick", "Output", "headPose.map.pickOutput", 0, 1);
+        round_cell(&mut pick, 10.0);
+        out.cells.push(pick);
+        let mut invert = command_cell("out_invert", "Invert", "headPose.map.invert", 0, 2);
+        round_cell(&mut invert, 10.0);
+        out.cells.push(invert);
         host.sub_grids.push(out);
     } else {
-        let mut out = nested("out_row", 1, 0, 1, 6, 4);
+        let mut out = row_grid("out_row", 1, 6, 4);
+        out.column_tracks = star_tracks(&[2.2, 0.75, 1.15, 0.75, 1.25, 1.25]);
         let shown = if map.command.is_empty() {
             "Command"
         } else {
             map.command.as_str()
         };
         let mut name = command_cell("out_name", shown, "headPose.map.pickCommand", 0, 0);
+        name.leaf.text_style = "title".to_string();
         if map.command.is_empty() {
             name.leaf.caption = "Choose a command".to_string();
         }
+        round_cell(&mut name, 10.0);
         out.cells.push(name);
-        out.cells.push(command_cell(
-            "at_dec",
-            "−",
-            "headPose.map.commandAt.dec",
-            0,
-            1,
-        ));
-        out.cells.push(label_cell(
+        let mut dec = command_cell("at_dec", "−", "headPose.map.commandAt.dec", 0, 1);
+        round_cell(&mut dec, 10.0);
+        out.cells.push(dec);
+        let mut val = label_cell(
             "at_val",
-            &format!("{:.1}", map.command_at),
+            &format_axis_value(map.command_at, source_unit(&map.source)),
             "Trigger",
             0,
             2,
-        ));
-        out.cells.push(command_cell(
-            "at_inc",
-            "+",
-            "headPose.map.commandAt.inc",
-            0,
-            3,
-        ));
-        out.cells.push(command_cell(
-            "out_pick",
-            "Output",
-            "headPose.map.pickOutput",
-            0,
-            4,
-        ));
-        out.cells.push(command_cell(
-            "out_invert",
-            "Invert",
-            "headPose.map.invert",
-            0,
-            5,
-        ));
+        );
+        val.leaf.role = "value".to_string();
+        round_cell(&mut val, 10.0);
+        out.cells.push(val);
+        let mut inc = command_cell("at_inc", "+", "headPose.map.commandAt.inc", 0, 3);
+        round_cell(&mut inc, 10.0);
+        out.cells.push(inc);
+        let mut pick = command_cell("out_pick", "Output", "headPose.map.pickOutput", 0, 4);
+        round_cell(&mut pick, 10.0);
+        out.cells.push(pick);
+        let mut invert = command_cell("out_invert", "Invert", "headPose.map.invert", 0, 5);
+        round_cell(&mut invert, 10.0);
+        out.cells.push(invert);
         host.sub_grids.push(out);
     }
 
+    let in_unit = source_unit(&map.source);
+    let out_unit = dest_unit(&map.dest);
     for (index, (input, output)) in map.points.iter().enumerate() {
-        let mut row = nested(&format!("pt_{index}"), index as i32 + 2, 0, 1, 3, 6);
-        row.column_tracks = vec![
-            PageTrackSize::star(4.2),
-            PageTrackSize::star(4.2),
-            PageTrackSize::star(0.9),
-        ];
+        let mut row = row_grid(&format!("pt_{index}"), index as i32 + 2, 3, 6);
+        row.column_tracks = star_tracks(&[4.2, 4.2, 0.9]);
         row.sub_grids.push(point_cluster(
             &format!("p{index}_in"),
             0,
             index,
             "in",
-            *input,
+            format_axis_value(*input, in_unit),
             "Input",
         ));
         row.sub_grids.push(point_cluster(
@@ -563,7 +637,7 @@ fn fill_head_pose_editor_column(host: &mut PageGrid, settings: &Value, edit_id: 
             1,
             index,
             "out",
-            *output,
+            format_axis_value(*output, out_unit),
             "Output",
         ));
         let mut trash = command_cell(
@@ -574,12 +648,14 @@ fn fill_head_pose_editor_column(host: &mut PageGrid, settings: &Value, edit_id: 
             2,
         );
         trash.leaf.icon = "delete".to_string();
+        round_cell(&mut trash, 10.0);
         row.cells.push(trash);
         host.sub_grids.push(row);
     }
-    let mut add_row = nested("add_row", n as i32 + 2, 0, 1, 1, 0);
+    let mut add_row = row_grid("add_row", n as i32 + 2, 1, 0);
     let mut add = command_cell("act_add", "Add", "headPose.map.point.add", 0, 0);
     add.leaf.icon = "add".to_string();
+    round_cell(&mut add, 10.0);
     add_row.cells.push(add);
     host.sub_grids.push(add_row);
 }
@@ -589,135 +665,118 @@ fn point_cluster(
     col: i32,
     index: usize,
     op: &str,
-    value: f64,
+    value: String,
     caption: &str,
 ) -> PageGrid {
     let mut grid = nested(id, 0, col, 1, 4, 0);
-    grid.column_tracks = vec![
-        PageTrackSize::star(0.8),
-        PageTrackSize::star(1.45),
-        PageTrackSize::star(0.8),
-        PageTrackSize::star(1.15),
-    ];
+    grid.style_id = "row".to_string();
+    grid.column_tracks = star_tracks(&[0.8, 1.45, 0.8, 1.15]);
     let base = format!("headPose.map.point.{index}.{op}");
-    grid.cells.push(command_cell(
-        &format!("{id}_dec"),
-        "−",
-        &format!("{base}.dec"),
-        0,
-        0,
-    ));
-    grid.cells.push(label_cell(
-        &format!("{id}_val"),
-        &format!("{value:.1}"),
-        caption,
-        0,
-        1,
-    ));
-    grid.cells.push(command_cell(
-        &format!("{id}_inc"),
-        "+",
-        &format!("{base}.inc"),
-        0,
-        2,
-    ));
+    let mut dec = command_cell(&format!("{id}_dec"), "−", &format!("{base}.dec"), 0, 0);
+    join_cell(&mut dec, "joinLeft");
+    grid.cells.push(dec);
+    let mut val = label_cell(&format!("{id}_val"), &value, caption, 0, 1);
+    val.leaf.role = "value".to_string();
+    join_cell(&mut val, "join");
+    grid.cells.push(val);
+    let mut inc = command_cell(&format!("{id}_inc"), "+", &format!("{base}.inc"), 0, 2);
+    join_cell(&mut inc, "join");
+    grid.cells.push(inc);
     let mut edit = command_cell(&format!("{id}_edit"), "Edit", &format!("{base}.edit"), 0, 3);
     edit.leaf.icon = "editSquare".to_string();
+    join_cell(&mut edit, "joinRight");
     grid.cells.push(edit);
     grid
 }
 
-fn fill_head_pose_output_list(host: &mut PageGrid, settings: &Value, edit_id: &str) {
+fn fill_head_pose_output_list(host: &mut PageGrid, _settings: &Value, _edit_id: &str) {
     host.rows = 12;
     host.row_tracks.clear();
-    let mut title = nested("out_head", 0, 0, 1, 2, 6);
-    title
-        .cells
-        .push(label_cell("out_title", "Output", "", 0, 0));
-    title.cells.push(command_cell(
-        "out_back",
-        "Back",
-        "headPose.map.outputs.back",
-        0,
-        1,
-    ));
+    let mut title = row_grid("out_head", 0, 2, 6);
+    title.column_tracks = star_tracks(&[4.2, 1.45]);
+    let mut heading = label_cell("out_title", "Output", "", 0, 0);
+    heading.leaf.text_style = "section".to_string();
+    round_cell(&mut heading, 10.0);
+    title.cells.push(heading);
+    let mut back = command_cell("out_back", "Back", "headPose.map.outputs.back", 0, 1);
+    back.leaf.icon = "ArrowLeft".to_string();
+    round_cell(&mut back, 10.0);
+    title.cells.push(back);
     host.sub_grids.push(title);
-    let current = head_maps(settings)
-        .into_iter()
-        .find(|map| map.id == edit_id)
-        .map(|map| map.dest)
-        .unwrap_or_default();
-    for (index, (id, label)) in DESTS.iter().enumerate() {
-        let cmd = if *id == "command" {
+    for (index, (id, _)) in DESTS.iter().enumerate() {
+        let cmd = if id.eq_ignore_ascii_case("command") {
             "headPose.map.pickCommand".to_string()
         } else {
             format!("headPose.map.dest.{id}")
         };
-        let mut cell = command_cell(&format!("dst_{id}"), label, &cmd, index as i32 + 1, 0);
+        let mut cell = command_cell(
+            &format!("dst_{id}"),
+            dest_chip_label(id),
+            &cmd,
+            index as i32 + 1,
+            0,
+        );
+        cell.leaf.icon = dest_chip_icon(id).to_string();
         cell.leaf.role = "choice".to_string();
         cell.leaf.active_state = format!("headPose.map.dest.{id}");
-        if current == *id {
-            cell.leaf.caption = "Selected".to_string();
-        }
+        round_cell(&mut cell, 10.0);
         host.cells.push(cell);
     }
 }
 
 fn fill_head_pose_command_column(host: &mut PageGrid, live: &SettingsLive<'_>) {
     const PAGE: usize = 8;
-    let names = head_command_catalog();
+    let names = head_pose_command_catalog();
     let pages = names.len().div_ceil(PAGE).max(1);
     let page = live.head_cmd_page.min(pages - 1);
     let start = page * PAGE;
-    host.rows = PAGE as i32 + 1;
+    let page_rows = if names.is_empty() { 1 } else { PAGE };
+    host.rows = page_rows as i32 + 1;
     host.row_tracks.clear();
-    for i in 0..PAGE {
-        let idx = start + i;
-        if idx >= names.len() {
-            host.cells
-                .push(label_cell(&format!("cmd_{i}"), "", "", i as i32, 0));
-            continue;
+    if names.is_empty() {
+        let mut empty = label_cell("cmd_empty", "No commands", "", 0, 0);
+        round_cell(&mut empty, 10.0);
+        host.cells.push(empty);
+    } else {
+        for i in 0..PAGE {
+            let idx = start + i;
+            if idx >= names.len() {
+                let mut blank = label_cell(&format!("cmd_{i}"), "", "", i as i32, 0);
+                round_cell(&mut blank, 10.0);
+                host.cells.push(blank);
+                continue;
+            }
+            let name = names[idx];
+            let enc = encode_cmd(name);
+            let mut cell = command_cell(
+                &format!("cmd_{i}"),
+                name,
+                &format!("headPose.cmd.{enc}"),
+                i as i32,
+                0,
+            );
+            cell.leaf.active_state = format!("headPose.map.command.{enc}");
+            round_cell(&mut cell, 10.0);
+            host.cells.push(cell);
         }
-        let name = names[idx];
-        let mut cell = command_cell(
-            &format!("cmd_{i}"),
-            name,
-            &format!("headPose.cmd.{name}"),
-            i as i32,
-            0,
-        );
-        cell.leaf.active_state = format!("headPose.map.command.{name}");
-        host.cells.push(cell);
     }
-    let mut nav = nested("cmd_nav", PAGE as i32, 0, 1, 4, 6);
-    nav.cells.push(command_cell(
-        "cmd_prev",
-        "Previous",
-        "headPose.cmdList.prev",
-        0,
-        0,
-    ));
-    nav.cells.push(label_cell(
-        "cmd_pg",
-        &format!("{} / {pages}", page + 1),
-        "",
-        0,
-        1,
-    ));
-    nav.cells.push(command_cell(
-        "cmd_next",
-        "Next",
-        "headPose.cmdList.next",
-        0,
-        2,
-    ));
-    nav.cells.push(command_cell(
-        "cmd_back",
-        "Back",
-        "headPose.cmdList.cancel",
-        0,
-        3,
-    ));
+    let mut nav = row_grid("cmd_nav", page_rows as i32, 4, 6);
+    nav.column_tracks = star_tracks(&[1.4, 1.0, 1.4, 1.3]);
+    let mut prev = command_cell("cmd_prev", "Previous", "headPose.cmdList.prev", 0, 0);
+    prev.leaf.icon = "ArrowLeft".to_string();
+    round_cell(&mut prev, 10.0);
+    nav.cells.push(prev);
+    let mut pg = label_cell("cmd_pg", &format!("{} / {pages}", page + 1), "", 0, 1);
+    pg.leaf.role = "value".to_string();
+    round_cell(&mut pg, 10.0);
+    nav.cells.push(pg);
+    let mut next = command_cell("cmd_next", "Next", "headPose.cmdList.next", 0, 2);
+    next.leaf.icon = "ArrowRight".to_string();
+    round_cell(&mut next, 10.0);
+    nav.cells.push(next);
+    let mut back = command_cell("cmd_back", "Back", "headPose.cmdList.cancel", 0, 3);
+    round_cell(&mut back, 10.0);
+    nav.cells.push(back);
     host.sub_grids.push(nav);
 }
 
@@ -917,44 +976,11 @@ fn head_maps(doc: &Value) -> Vec<HeadMap> {
 }
 
 fn map_status_caption(map: &HeadMap) -> String {
-    let mut caption = if map.dest == "command" {
-        if map.command.is_empty() {
-            "Command".to_string()
-        } else {
-            map.command.clone()
-        }
-    } else {
-        dest_label(&map.dest).to_string()
-    };
+    let mut caption = dest_summary(&map.dest, &map.command, map.command_at, &map.source);
     if !map.enabled {
         caption.push_str(" · off");
     }
     caption
-}
-
-fn dest_label(dest: &str) -> &'static str {
-    DESTS
-        .iter()
-        .find(|(id, _)| *id == dest)
-        .map(|(_, label)| *label)
-        .unwrap_or("Mouse H")
-}
-
-fn head_command_catalog() -> Vec<&'static str> {
-    vec![
-        "quitApp",
-        "toggleMagnifier",
-        "toggleLookToScroll",
-        "lookToMouse",
-        "mouseLeftClick",
-        "mouseRightClick",
-        "suspendDwell",
-        "resumeDwell",
-        "compose.speak",
-        "compose.clear",
-        "headPose.recenter",
-        "openSettings",
-    ]
 }
 
 pub(crate) fn harper_dictionary(doc: &Value) -> Vec<String> {
@@ -1032,6 +1058,28 @@ fn nested(id: &str, row: i32, col: i32, rows: i32, columns: i32, gap: i32) -> Pa
         gap_px: gap,
         ..PageGrid::default()
     }
+}
+
+fn round_cell(cell: &mut PageCell, radius: f64) {
+    cell.leaf.style_id = "plain".to_string();
+    cell.leaf.style.thickness = Some(PageBox { values: vec![0.0] });
+    cell.leaf.style.radius = Some(PageBox {
+        values: vec![radius],
+    });
+}
+
+fn star_tracks(weights: &[f64]) -> Vec<PageTrackSize> {
+    weights.iter().map(|w| PageTrackSize::star(*w)).collect()
+}
+
+fn row_grid(id: &str, row: i32, cols: i32, gap: i32) -> PageGrid {
+    let mut grid = nested(id, row, 0, 1, cols, gap);
+    grid.style_id = "row".to_string();
+    grid
+}
+
+fn join_cell(cell: &mut PageCell, style: &str) {
+    cell.leaf.style_id = style.to_string();
 }
 
 fn command_cell(id: &str, label: &str, command: &str, row: i32, col: i32) -> PageCell {
@@ -1145,6 +1193,152 @@ mod tests {
                 .caption,
             "Not mapped"
         );
+        let curve = doc.find_cell("pose_curve").unwrap();
+        assert_eq!(curve.leaf.caption, "-30.00,-600.00;30.00,600.00");
+        assert_eq!(curve.leaf.label, "Yaw in → out");
+        assert!(curve.leaf.actions.is_empty());
+    }
+
+    #[test]
+    fn head_editor_stamps_qt_chrome_units_and_curve_scrub() {
+        let mut doc = load("main_settings_head_pose.xml");
+        let settings = json!({
+            "headPoseMaps": [{
+                "id": "yaw1",
+                "source": "yaw",
+                "dest": "command",
+                "command": "quitApp",
+                "commandAt": 15.0,
+                "enabled": true,
+                "points": [[-25.0, -600.0], [-5.0, 0.0], [5.0, 0.0], [25.0, 600.0]]
+            }]
+        });
+        stamp_settings(
+            &mut doc,
+            &SettingsLive {
+                doc: &settings,
+                head_edit_id: "yaw1",
+                head_column: "edit",
+                ..SettingsLive::default()
+            },
+        );
+        let maps = doc.find_grid("sec_maps").unwrap();
+        assert!(maps.sub_grids.iter().any(|row| row.id == "act_row"));
+        assert!(maps.sub_grids.iter().any(|row| row.id == "out_row"));
+        let out = maps
+            .sub_grids
+            .iter()
+            .find(|row| row.id == "out_row")
+            .unwrap();
+        assert_eq!(out.column_tracks.len(), 6);
+        let at_val = out
+            .cells
+            .iter()
+            .find(|cell| cell.leaf.id == "at_val")
+            .unwrap();
+        assert!(
+            at_val.leaf.label.contains('\u{00b0}'),
+            "{}",
+            at_val.leaf.label
+        );
+        assert_eq!(at_val.leaf.caption, "Trigger");
+        let cluster = maps
+            .sub_grids
+            .iter()
+            .find_map(|row| row.sub_grids.iter().find(|grid| grid.id == "p0_in"))
+            .unwrap();
+        let dec = cluster
+            .cells
+            .iter()
+            .find(|cell| cell.leaf.id == "p0_in_dec")
+            .unwrap();
+        assert_eq!(dec.leaf.style_id, "joinLeft");
+        let curve = doc.find_cell("pose_curve").unwrap();
+        assert!(curve
+            .leaf
+            .actions
+            .iter()
+            .any(|action| action.command == "headPose.map.curve.scrub"));
+        assert_eq!(
+            curve.leaf.caption,
+            "-25.00,-600.00;-5.00,0.00;5.00,0.00;25.00,600.00"
+        );
+    }
+
+    #[test]
+    fn setup_and_update_boards_stamp_updater_captions() {
+        let mut setup = load("main_settings_setup.xml");
+        let settings = json!({});
+        stamp_settings(
+            &mut setup,
+            &SettingsLive {
+                doc: &settings,
+                update_status: "Gazer 0.7.16",
+                update_note: "Gazer checks for updates in the background.",
+                update_title: "Update available",
+                update_now: "Close",
+                ..SettingsLive::default()
+            },
+        );
+        assert_eq!(
+            setup.find_cell("update_status").unwrap().leaf.caption,
+            "Gazer 0.7.16"
+        );
+        assert_eq!(
+            setup.find_cell("update_note").unwrap().leaf.caption,
+            "Gazer checks for updates in the background."
+        );
+        let mut prompt = load("main_update.xml");
+        stamp_settings(
+            &mut prompt,
+            &SettingsLive {
+                doc: &settings,
+                update_status: "Update 0.7.17 is available",
+                update_note: "Gazer checks for updates in the background.",
+                update_title: "Restart Gazer to update",
+                update_now: "Restart Gazer",
+                ..SettingsLive::default()
+            },
+        );
+        assert_eq!(
+            prompt.find_cell("update_title").unwrap().leaf.label,
+            "Restart Gazer to update"
+        );
+        assert_eq!(
+            prompt.find_cell("update_now").unwrap().leaf.label,
+            "Restart Gazer"
+        );
+    }
+
+    #[test]
+    fn host_src_face_stamps_the_head_column() {
+        let mut doc = load("main_settings_head_pose.xml");
+        doc.id = "main_settings_host".to_string();
+        if let Some(board) = doc.grids.first_mut() {
+            board.src = "main_settings_head_pose".to_string();
+        }
+        let settings = json!({
+            "headPoseMaps": [{
+                "id": "yaw1",
+                "source": "yaw",
+                "dest": "mouseX",
+                "enabled": true,
+                "points": [[-30.0, -600.0], [30.0, 600.0]]
+            }]
+        });
+        stamp_settings(
+            &mut doc,
+            &SettingsLive {
+                doc: &settings,
+                ..SettingsLive::default()
+            },
+        );
+        let maps = doc.find_grid("sec_maps").unwrap();
+        assert!(maps.sub_grids.iter().any(|row| row.id == "ax_yaw1"));
+        assert!(maps
+            .sub_grids
+            .iter()
+            .any(|row| row.cells.iter().any(|cell| cell.leaf.label == "Edit")));
     }
 
     #[test]

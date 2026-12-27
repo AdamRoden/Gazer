@@ -9,8 +9,12 @@ use serde_json::{Map, Value};
 const WHEEL: f64 = 120.0;
 const MAX_MOUSE_STEP: f64 = 80.0;
 const MAX_SCROLL_DELTA: f64 = 360.0;
-const MAX_MAPS: usize = 12;
-const MAX_POINTS: usize = 12;
+/// Cap matching `kMaxHeadPoseMaps`.
+pub const MAX_HEAD_POSE_MAPS: usize = 12;
+/// Cap matching `kMaxHeadPoseCurvePoints`.
+pub const MAX_HEAD_POSE_POINTS: usize = 12;
+const MAX_MAPS: usize = MAX_HEAD_POSE_MAPS;
+const MAX_POINTS: usize = MAX_HEAD_POSE_POINTS;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pose {
@@ -292,31 +296,6 @@ impl HeadConfig {
             .collect();
         object.insert("headPoseMaps".to_owned(), Value::Array(maps));
     }
-}
-
-/// Caption `PoseChart::parseCaption` reads: `in,out;in,out`.
-#[must_use]
-pub fn curve_caption(points: &[(f64, f64)]) -> String {
-    points
-        .iter()
-        .map(|(input, output)| format!("{input},{output}"))
-        .collect::<Vec<_>>()
-        .join(";")
-}
-
-/// Parse a curve-field caption back into points.
-#[must_use]
-pub fn parse_curve_caption(caption: &str) -> Vec<(f64, f64)> {
-    caption
-        .split(';')
-        .filter(|pair| !pair.trim().is_empty())
-        .filter_map(|pair| {
-            let mut parts = pair.split(',');
-            let input = parts.next()?.trim().parse().ok()?;
-            let output = parts.next()?.trim().parse().ok()?;
-            Some((input, output))
-        })
-        .collect()
 }
 
 pub fn eval_curve(points: &[(f64, f64)], input: f64) -> f64 {
@@ -683,8 +662,29 @@ fn write_map(map: &HeadPoseMap, existing: &[Value]) -> Value {
     Value::Object(object)
 }
 
-fn default_points() -> Vec<(f64, f64)> {
+/// Factory curve: (−25,−600), (−5,0), (5,0), (25,600).
+#[must_use]
+pub fn default_head_pose_points() -> Vec<(f64, f64)> {
     vec![(-25.0, -600.0), (-5.0, 0.0), (5.0, 0.0), (25.0, 600.0)]
+}
+
+fn default_points() -> Vec<(f64, f64)> {
+    default_head_pose_points()
+}
+
+pub use crate::head_pose_edit::{
+    axis_label, clamp_head_pose_command_at, clamp_head_pose_points, curve_bounds, curve_caption,
+    curve_plot_rect, curve_value_at, curve_view, decode_cmd, dest_chip_icon, dest_chip_label,
+    dest_summary, dest_unit, encode_cmd, format_axis_value, parse_curve_caption,
+    point_index_for_input, source_unit, step_head_pose_command_at, unique_head_map_id, CurveView,
+    CURVE_PLOT_INSET,
+};
+
+/// Axis value relative to the Recenter origin.
+#[must_use]
+pub fn relative_axis(pose: &Pose, origin: &Pose, origin_set: bool, source: &str) -> f64 {
+    let axis = axis_from(source).unwrap_or(Axis::Yaw);
+    relative(pose, origin, origin_set, axis)
 }
 
 fn axis_from(text: &str) -> Option<Axis> {

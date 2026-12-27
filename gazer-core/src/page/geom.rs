@@ -89,6 +89,89 @@ impl BoardRect {
     }
 }
 
+/// Caption `offset,visible,total` for a `role="scrollbar"` cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScrollBarSpec {
+    pub offset: i32,
+    pub visible: i32,
+    pub total: i32,
+}
+
+impl ScrollBarSpec {
+    #[must_use]
+    pub fn parse(caption: &str) -> Self {
+        let mut parts = caption.split(',');
+        let offset = parts
+            .next()
+            .and_then(|part| part.trim().parse().ok())
+            .unwrap_or(0);
+        let visible = parts
+            .next()
+            .and_then(|part| part.trim().parse().ok())
+            .unwrap_or(1);
+        let total = parts
+            .next()
+            .and_then(|part| part.trim().parse().ok())
+            .unwrap_or(1);
+        Self {
+            offset,
+            visible,
+            total,
+        }
+    }
+
+    #[must_use]
+    pub fn max_offset(self) -> i32 {
+        (self.total - self.visible).max(0)
+    }
+
+    #[must_use]
+    pub fn t(self) -> f64 {
+        let max = self.max_offset();
+        if max <= 0 {
+            0.0
+        } else {
+            (f64::from(self.offset) / f64::from(max)).clamp(0.0, 1.0)
+        }
+    }
+}
+
+/// Track and thumb geometry matching Qt `ScrollBar::visual`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ScrollBarVisual {
+    pub track: BoardRect,
+    pub thumb: BoardRect,
+}
+
+/// Paint / gaze geometry for a vertical settings scrollbar.
+#[must_use]
+pub fn scrollbar_visual(cell: BoardRect, spec: ScrollBarSpec, t: Option<f64>) -> ScrollBarVisual {
+    let u = t.unwrap_or_else(|| spec.t()).clamp(0.0, 1.0);
+    let w = (cell.w * 0.42).clamp(10.0, 28.0);
+    let inset_y = (cell.h * 0.04).clamp(6.0, 12.0);
+    let track = BoardRect {
+        x: cell.x + cell.w * 0.5 - w * 0.5,
+        y: cell.y + inset_y,
+        w,
+        h: (cell.h - inset_y * 2.0).max(w),
+    };
+    let frac = if spec.total <= 0 || spec.visible <= 0 {
+        1.0
+    } else {
+        (f64::from(spec.visible) / f64::from(spec.total)).clamp(0.0, 1.0)
+    };
+    let min_h = track.h.min((w * 1.8).max(28.0));
+    let thumb_h = (track.h * frac).clamp(min_h, track.h);
+    let usable = track.h - thumb_h;
+    let thumb = BoardRect {
+        x: track.x,
+        y: track.y + usable * u,
+        w: track.w,
+        h: thumb_h,
+    };
+    ScrollBarVisual { track, thumb }
+}
+
 /// One visible zone or cell, in paint order. The last hit wins.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoardTarget {
@@ -2102,6 +2185,13 @@ mod tests {
         assert_eq!(title.role, "label");
         assert_eq!(title.text_style, "title");
         assert_eq!(title.caption, "Background, accent, and progress");
+        let spec = ScrollBarSpec::parse(&scroll.caption);
+        assert_eq!(spec.offset, parts[0]);
+        assert_eq!(spec.visible, parts[1]);
+        assert_eq!(spec.total, parts[2]);
+        let vis = scrollbar_visual(scroll.rect, spec, None);
+        assert!(vis.track.h >= vis.thumb.h);
+        assert!(vis.thumb.w > 0.0);
 
         let dwell = load_layout("main_settings_dwell.xml");
         let settings = layout_scene(&dwell, screen(), &dwell.show_layers, &|_| false, false);

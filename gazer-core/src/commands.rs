@@ -168,6 +168,32 @@ const MAPPING: &[&str] = &[
     "tab",
 ];
 
+/// Command dest catalog: exact and mapping names, minus settings/editor prefixes.
+#[must_use]
+pub fn head_pose_command_catalog() -> Vec<&'static str> {
+    const SKIP: &[&str] = &[
+        "settings.",
+        "headPose.",
+        "theme.",
+        "compose.",
+        "speech.",
+        "soundboard.",
+        "history.",
+        "gazer.",
+        "lts.",
+        "lookTo.",
+    ];
+    let mut names: Vec<&'static str> = EXACT
+        .iter()
+        .copied()
+        .chain(MAPPING.iter().copied())
+        .filter(|name| !SKIP.iter().any(|prefix| name.starts_with(prefix)))
+        .collect();
+    names.sort_by(|a, b| a.to_ascii_lowercase().cmp(&b.to_ascii_lowercase()));
+    names.dedup();
+    names
+}
+
 /// True when the registry or the mapping profile knows `name`.
 #[must_use]
 pub fn recognizes(name: &str) -> bool {

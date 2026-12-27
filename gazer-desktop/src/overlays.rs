@@ -1007,9 +1007,11 @@ fn paint_look_map(
             |id| {
                 let pie = &map.config().pie;
                 if id >= 0 && (id as usize) < pie.count {
-                    pie.buttons[id as usize].icon(map.config().axis_mode)
+                    pie.buttons[id as usize]
+                        .icon(map.config().axis_mode)
+                        .to_string()
                 } else {
-                    ""
+                    String::new()
                 }
             },
             Some(speed_label(map)),
@@ -1100,7 +1102,12 @@ fn paint_combo(
         combo.progress(),
         theme,
         icons,
-        |id| ComboSlice::from_id(id).map(ComboSlice::icon).unwrap_or(""),
+        |id| {
+            ComboSlice::from_id(id)
+                .map(ComboSlice::icon)
+                .unwrap_or("")
+                .to_string()
+        },
         None,
         combo.drag_held(),
         ComboSlice::Drag as i32,
@@ -1116,7 +1123,7 @@ fn paint_combo(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn paint_pie(
+pub(crate) fn paint_pie(
     ctx: &egui::Context,
     painter: &egui::Painter,
     origin: egui::Pos2,
@@ -1126,7 +1133,7 @@ fn paint_pie(
     progress: f64,
     theme: &Theme,
     icons: &mut Icons,
-    icon_for: impl Fn(i32) -> &'static str,
+    icon_for: impl Fn(i32) -> String,
     hub: Option<String>,
     armed: bool,
     armed_wedge: i32,
@@ -1178,7 +1185,7 @@ fn paint_pie(
             } else {
                 Rgba::rgba(255, 255, 255, 235)
             };
-            icons.paint(ctx, painter, name, icon, fg);
+            icons.paint(ctx, painter, &name, icon, fg);
         }
     }
     paint_annulus(

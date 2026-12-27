@@ -1,9 +1,9 @@
 //! Look-to map JSON, nudges, and pie edits matching Qt `LookToMapSettings`.
 
 use gazer_core::assist::{
-    clamp_look_to_map_settings, clamp_look_to_pie, nudge_look_to_speed, LookToDest,
-    LookToMapSettings, LookToPartChrome, LtsMenuAction, LtsScrollMode, LOOK_TO_PIE_MAX,
-    LOOK_TO_PIE_MIN,
+    clamp_look_to_map_settings, clamp_look_to_pie, look_to_pie_preview_caption,
+    nudge_look_to_speed, LookToDest, LookToMapSettings, LookToPartChrome, LtsMenuAction,
+    LtsScrollMode, PieRegion, LOOK_TO_PIE_MAX, LOOK_TO_PIE_MIN,
 };
 use serde_json::{json, Value};
 
@@ -318,8 +318,8 @@ pub fn map_lit(doc: &Value, dest_id: &str, preview: bool, key: &str) -> bool {
             .is_some_and(|n| draft.pie.count == n),
         other if other.starts_with("lookTo.map.pie.place.") => {
             let place = json_str(doc, "lookToPiePlace");
-            place == other.trim_start_matches("lookTo.map.pie.place.")
-                || (place.is_empty() && other.ends_with(".c"))
+            let chip = other.trim_start_matches("lookTo.map.pie.place.");
+            PieRegion::from_place_id(place) == PieRegion::from_place_id(chip)
         }
         other if other.starts_with("lookTo.map.pie.slot.") => other
             .rsplit('.')
@@ -365,13 +365,7 @@ fn json_i64(doc: &Value, key: &str) -> Option<i64> {
 }
 
 pub fn preview_caption(place: &str, selected: i32, settings: &LookToMapSettings) -> String {
-    let icons = settings.pie.buttons[..settings.pie.count]
-        .iter()
-        .map(|action| action.icon(settings.axis_mode))
-        .collect::<Vec<_>>()
-        .join(",");
-    let place = if place.is_empty() { "c" } else { place };
-    format!("{place}|{selected}|{icons}")
+    look_to_pie_preview_caption(place, selected, &settings.pie, settings.axis_mode)
 }
 
 fn json_i32(map: &Value, key: &str) -> Option<i32> {

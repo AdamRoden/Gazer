@@ -13,6 +13,7 @@ pub mod compose_sheets;
 mod desktop_settings;
 mod harper_rules;
 pub mod head_pose;
+mod head_pose_edit;
 pub mod mapping;
 pub mod material;
 pub mod page;
@@ -26,7 +27,7 @@ pub mod settings_editors;
 pub mod soundboard;
 mod speak_settings;
 
-pub use commands::{commands_in_xml, is_builtin, recognizes};
+pub use commands::{commands_in_xml, head_pose_command_catalog, is_builtin, recognizes};
 pub use compose_board::{stamp_compose, ComposeLive};
 pub use compose_sheets::{
     decode_name, encode_name, files_browser_page, files_page, history_page, item_edit_page,
@@ -35,8 +36,12 @@ pub use compose_sheets::{
     LIVE_HISTORY, LIVE_ITEM_EDIT, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES,
 };
 pub use head_pose::{
-    curve_caption, eval_curve, eval_maps, mapped_axes_ready, parse_curve_caption, HeadConfig,
-    HeadOutput, HeadPoseMap, HeadState, Pose,
+    axis_label, clamp_head_pose_command_at, clamp_head_pose_points, curve_bounds, curve_caption,
+    curve_plot_rect, curve_value_at, curve_view, decode_cmd, default_head_pose_points,
+    dest_chip_icon, dest_chip_label, dest_summary, dest_unit, encode_cmd, eval_curve, eval_maps,
+    format_axis_value, mapped_axes_ready, parse_curve_caption, point_index_for_input,
+    relative_axis, source_unit, step_head_pose_command_at, unique_head_map_id, CurveView,
+    HeadConfig, HeadOutput, HeadPoseMap, HeadState, Pose, MAX_HEAD_POSE_MAPS, MAX_HEAD_POSE_POINTS,
 };
 pub use phrase_caret::{caret_at_ratio, move_caret, utf16_len, CaretMove};
 pub use phrase_layout::{
@@ -47,9 +52,10 @@ pub use phrase_layout::{
 };
 pub use settings_board::{
     apply_array_command, apply_board_command, mouse_pick_flags, parse_hex_draft,
-    progress_style_flags, reset_selected_settings, set_color, set_numeric, setting_label,
-    setting_prop, slider_ratio, swatch_color, theme_cell_stamp, ApplyOutcome, BoardSideEffect,
-    ThemeCellStamp,
+    persist_settings_json, progress_style_flags, reset_selected_settings, scrub_head_curve_point,
+    set_color, set_head_curve_point, set_numeric, setting_label, setting_prop, slider_ratio,
+    strip_settings_ui_keys, swatch_color, theme_cell_stamp, ApplyOutcome, BoardSideEffect,
+    ThemeCellStamp, SETTINGS_UI_KEYS,
 };
 pub use settings_decorate::{stamp_settings, PlaybackDevice, SettingsLive};
 pub use settings_editors::{

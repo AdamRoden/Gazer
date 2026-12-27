@@ -25,6 +25,10 @@ use crate::overlay::{self, PaintedRegion};
 use crate::pages::PageStack;
 use crate::session::Session;
 use crate::theme::{contrast_on, mix, mix_tone, progress_on_fill, Rgba, Theme};
+use gazer_core::assist::{
+    look_to_pie_preview_from_caption, look_to_pie_preview_layout, AssistRect, LookToPie, PieBand,
+    LOOK_TO_PIE_MAX, LOOK_TO_PIE_MIN,
+};
 
 use gazer_core::page::{
     activation_flash_envelope, anchor_delta, auto_close_envelope, character_symbol,
@@ -116,6 +120,7 @@ pub struct BoardView {
     grow_scale: f32,
     pending_inbound: Vec<String>,
     tool_bbox: Option<egui::Rect>,
+    settings_gaze: frame::SettingsGaze,
 }
 
 impl BoardView {
@@ -196,6 +201,7 @@ impl BoardView {
             grow_scale: 1.0,
             pending_inbound: Vec::new(),
             tool_bbox: None,
+            settings_gaze: frame::SettingsGaze::default(),
         }
     }
 
@@ -400,6 +406,50 @@ impl BoardView {
                 self.stack.open_document(page);
             }
         }
+    }
+
+    fn push_settings_stamp(&mut self) {
+        let mut stamp = self.session.settings_stamp();
+        if self.stack.shows_settings_face("main_settings_setup")
+            || self.stack.page_open("main_update")
+        {
+            stamp.update_note = crate::updater::setup_note();
+        }
+        self.stack.set_settings_stamp(stamp);
+    }
+
+    fn restamp_and_relayout(
+        &mut self,
+        screen: BoardScreen,
+        phrase_text: &str,
+        layout: &mut BoardLayout,
+        now_ms: i64,
+    ) {
+        if self.session.take_editor_dirty() {
+            self.stack.close_live_editors();
+            for page in self.session.editor_pages() {
+                self.stack.open_document(page);
+            }
+        }
+        self.push_settings_stamp();
+        let session = &self.session;
+        *layout = if let Some(shown) = &self.dismiss_shown {
+            self.stack.layout_with_root_shown(
+                screen,
+                phrase_text,
+                &|key| session.prop(key),
+                session.dwell_suspended(),
+                shown,
+            )
+        } else {
+            self.stack.layout(
+                screen,
+                phrase_text,
+                &|key| session.prop(key),
+                session.dwell_suspended(),
+            )
+        };
+        apply_drawer_motion(layout, self.drawer_scale_now(now_ms));
     }
 
     fn drain_speech_side_effects(&mut self) {
@@ -852,10 +902,12 @@ impl BoardView {
             self.pointer.holding("right"),
         );
         self.session.set_expanded(self.stack.expanded());
+        self.stack
+            .set_auto_collapse_main(self.session.desktop().auto_collapse_main);
         self.sync_live_binds();
         let _ = self.session.poll_speech_link();
         self.handle_editor_keys(ui);
-        self.stack.set_settings_stamp(self.session.settings_stamp());
+        self.push_settings_stamp();
         if self.session.take_splash() {
             self.assist.play_splash();
         }
@@ -987,28 +1039,12 @@ impl BoardView {
         let sample = offset_sample(raw, self.head.gaze_offset(), !pause.head);
         self.last_aim = raw.and_then(|(x, y, valid)| valid.then_some((x, y)));
         self.tick_phrase_word_grow(&layout, phrase, now_ms);
-        self.pick_open_color(&layout, raw);
+        self.pick_open_color(&layout, raw, now_ms);
         self.feed_volume_gaze(&layout, raw, now_ms);
+        let settings_relayout = self.feed_settings_gaze(&layout, raw, now_ms);
         self.drive_assist(viewport, sample, now_ms, pause);
-        if self.sync_splash_board() {
-            let session = &self.session;
-            layout = if let Some(shown) = &self.dismiss_shown {
-                self.stack.layout_with_root_shown(
-                    screen,
-                    &phrase_text,
-                    &|key| session.prop(key),
-                    session.dwell_suspended(),
-                    shown,
-                )
-            } else {
-                self.stack.layout(
-                    screen,
-                    &phrase_text,
-                    &|key| session.prop(key),
-                    session.dwell_suspended(),
-                )
-            };
-            apply_drawer_motion(&mut layout, self.drawer_scale_now(now_ms));
+        if self.sync_splash_board() || settings_relayout {
+            self.restamp_and_relayout(screen, &phrase_text, &mut layout, now_ms);
         }
         let overlay_owns =
             raw.is_some_and(|(x, y, valid)| self.assist.overlay_owns_sample(valid, x, y));
@@ -1097,6 +1133,14 @@ impl BoardView {
                 }
             }
         }
+        if self.session.note_settings_session(
+            self.stack.shows_settings_face("main_settings_head_pose"),
+            self.stack.page_open(gazer_core::LIVE_SPEECH_LINK),
+            self.stack
+                .page_open(crate::settings_defaults::LIVE_DEFAULTS_CHOICE),
+        ) {
+            self.restamp_and_relayout(screen, &phrase_text, &mut layout, now_ms);
+        }
         let flash_on =
             activation_flash_envelope(now_ms - self.flash_started_ms, self.session.flash_ms())
                 > 0.0
@@ -1138,6 +1182,7 @@ impl BoardView {
             origin: viewport.min,
             size: viewport.size(),
         };
+        let (pie_hover, pie_hover_prog) = self.settings_gaze.pie_hover();
         let look = PaintLook {
             gaze_id: snap.hovered_id.clone(),
             progress: snap.progress as f32,
@@ -1151,6 +1196,8 @@ impl BoardView {
             fade_ids,
             shift_held: self.session.prop("mod.shift"),
             volume_arm: self.volume_paint.clone(),
+            pie_hover,
+            pie_hover_prog,
         };
         paint_layout(
             ui.ctx(),
@@ -2340,6 +2387,8 @@ struct PaintLook {
     fade_ids: Vec<String>,
     shift_held: bool,
     volume_arm: Option<(String, f32)>,
+    pie_hover: i32,
+    pie_hover_prog: f64,
 }
 
 impl PaintLook {
@@ -2850,6 +2899,8 @@ fn paint_live_target(
         &ProgressChrome::from_session(session),
         icons,
         frost,
+        look.pie_hover,
+        look.pie_hover_prog,
     );
 }
 
@@ -3042,6 +3093,8 @@ fn paint_target(
     chrome: &ProgressChrome,
     icons: &mut Icons,
     frost: FrostPaint,
+    pie_hover: i32,
+    pie_hover_prog: f64,
 ) {
     let painter = match target.clip {
         Some(clip) => painter.with_clip_rect(clip_rect_scaled(origin, clip, scale)),
@@ -3098,7 +3151,16 @@ fn paint_target(
                 opacity,
                 frost,
             );
-            paint_pie_preview(&painter, rect, &target.caption, theme, scale);
+            paint_pie_preview(
+                ctx,
+                &painter,
+                icons,
+                rect,
+                &target.caption,
+                theme,
+                pie_hover,
+                pie_hover_prog,
+            );
         }
         "slider" => {
             paint_chrome(
@@ -3559,57 +3621,62 @@ fn paint_checker(painter: &egui::Painter, rect: egui::Rect, tile: f32) {
 }
 
 fn paint_pie_preview(
+    ctx: &egui::Context,
     painter: &egui::Painter,
+    icons: &mut Icons,
     rect: egui::Rect,
     caption: &str,
     theme: &Theme,
-    scale: f32,
+    hover: i32,
+    hover_prog: f64,
 ) {
-    let parts: Vec<&str> = caption.split('|').collect();
-    let icons: Vec<&str> = if parts.len() == 3 {
-        parts[2]
-            .split(',')
-            .filter(|item| !item.is_empty())
-            .collect()
-    } else {
-        Vec::new()
+    let Some(spec) = look_to_pie_preview_from_caption(caption) else {
+        return;
     };
-    let count = icons.len().clamp(1, 8);
-    let selected = parts
-        .get(1)
-        .and_then(|n| n.parse::<i32>().ok())
-        .unwrap_or(-1);
-    let center = rect.center();
-    let radius = rect.width().min(rect.height()) * 0.38;
-    painter.circle_filled(center, radius, color32(theme.bg_main));
-    painter.circle_stroke(
-        center,
-        radius,
-        egui::Stroke::new(2.0 * scale, color32(theme.accent)),
+    let mut pie = LookToPie::default();
+    pie.count = spec.icons.len().clamp(LOOK_TO_PIE_MIN, LOOK_TO_PIE_MAX);
+    let cell = AssistRect {
+        x: 0.0,
+        y: 0.0,
+        w: f64::from(rect.width()),
+        h: f64::from(rect.height()),
+    };
+    let (ox, oy, layout) = look_to_pie_preview_layout(cell, spec.place, &pie);
+    let origin = rect.min + egui::vec2(ox as f32, oy as f32);
+    let icon_names = spec.icons;
+    let band = if hover >= 0 {
+        PieBand::Slice
+    } else {
+        PieBand::None
+    };
+    let armed = spec.selected >= 0 && (spec.selected as usize) < icon_names.len();
+    let painter = painter.with_clip_rect(rect);
+    crate::overlays::paint_pie(
+        ctx,
+        &painter,
+        origin,
+        &layout,
+        band,
+        hover,
+        hover_prog,
+        theme,
+        icons,
+        |id| {
+            if id >= 0 {
+                icon_names.get(id as usize).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            }
+        },
+        None,
+        armed,
+        spec.selected,
+        (0.0, 0.0),
+        crate::overlays::PieColors {
+            inner: Rgba::rgba(51, 170, 255, 102),
+            outer: Rgba::rgba(255, 170, 51, 102),
+        },
     );
-    for i in 0..count {
-        let angle =
-            (i as f32 + 0.5) / count as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
-        let pos = egui::pos2(
-            center.x + angle.cos() * radius * 0.62,
-            center.y + angle.sin() * radius * 0.62,
-        );
-        let on = selected == i as i32;
-        painter.circle_filled(
-            pos,
-            10.0 * scale,
-            color32(if on { theme.accent } else { theme.border }),
-        );
-        if let Some(icon) = icons.get(i) {
-            painter.text(
-                pos,
-                egui::Align2::CENTER_CENTER,
-                *icon,
-                egui::FontId::proportional(9.0 * scale),
-                color32(theme.text),
-            );
-        }
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5311,6 +5378,8 @@ fn paint_preview_target(
         &ProgressChrome::preview(),
         icons,
         FrostPaint::none(),
+        -1,
+        0.0,
     );
 }
 
@@ -5954,61 +6023,175 @@ fn paint_curve_field(
     pose: Option<gazer_core::Pose>,
     theme: &Theme,
 ) {
-    painter.rect_filled(rect, 8.0, color32(theme.bg_main));
-    let maps = &session.desktop().head.maps;
-    let points = maps
-        .first()
-        .map(|map| map.points.clone())
-        .unwrap_or_else(|| vec![(-30.0, -600.0), (-5.0, 0.0), (5.0, 0.0), (30.0, 600.0)]);
-    let caption = gazer_core::curve_caption(&points);
-    let points = gazer_core::parse_curve_caption(&caption);
-    if points.len() < 2 {
-        return;
+    painter.rect_filled(rect, 12.0, color32(theme.bg_main));
+    let view = gazer_core::curve_view(session.settings_doc(), session.head_point_index());
+    let points = if view.points.len() < 2 {
+        gazer_core::default_head_pose_points()
+    } else {
+        view.points.clone()
+    };
+    let (px, py, pw, ph) = gazer_core::curve_plot_rect(
+        f64::from(rect.left()),
+        f64::from(rect.top()),
+        f64::from(rect.width()),
+        f64::from(rect.height()),
+    );
+    let plot = egui::Rect::from_min_size(
+        egui::pos2(px as f32, py as f32),
+        egui::vec2(pw as f32, ph as f32),
+    );
+    let (in_min, in_max, out_min, out_max) = gazer_core::curve_bounds(&points);
+    let plot_bg = mix(theme.bg_main, theme.border, 0.22);
+    painter.rect_filled(plot, 8.0, color32(plot_bg));
+    painter.rect_stroke(
+        plot,
+        8.0,
+        egui::Stroke::new(1.0, color32(theme.border)),
+        egui::StrokeKind::Inside,
+    );
+    let grid = theme.border.with_alpha(70);
+    for i in 1..4 {
+        let u = i as f32 / 4.0;
+        dashed_line(
+            painter,
+            egui::pos2(plot.left() + plot.width() * u, plot.top() + 4.0),
+            egui::pos2(plot.left() + plot.width() * u, plot.bottom() - 4.0),
+            color32(grid),
+        );
+        dashed_line(
+            painter,
+            egui::pos2(plot.left() + 4.0, plot.top() + plot.height() * u),
+            egui::pos2(plot.right() - 4.0, plot.top() + plot.height() * u),
+            color32(grid),
+        );
     }
-    let (mut in_min, mut in_max) = (points[0].0, points[0].0);
-    let (mut out_min, mut out_max) = (points[0].1, points[0].1);
-    for (input, output) in &points {
-        in_min = in_min.min(*input);
-        in_max = in_max.max(*input);
-        out_min = out_min.min(*output);
-        out_max = out_max.max(*output);
-    }
-    if (in_max - in_min).abs() < 1e-6 {
-        in_min -= 1.0;
-        in_max += 1.0;
-    }
-    if (out_max - out_min).abs() < 1e-6 {
-        out_min -= 1.0;
-        out_max += 1.0;
-    }
-    let plot = rect.shrink(10.0);
     let to_plot = |input: f64, output: f64| {
-        let u = ((input - in_min) / (in_max - in_min)) as f32;
-        let v = ((output - out_min) / (out_max - out_min)) as f32;
+        let u = ((input - in_min) / (in_max - in_min).max(1e-9)) as f32;
+        let v = ((output - out_min) / (out_max - out_min).max(1e-9)) as f32;
         egui::pos2(
             plot.left() + u * plot.width(),
             plot.bottom() - v * plot.height(),
         )
     };
-    let mut line = Vec::new();
-    for (input, output) in &points {
-        line.push(to_plot(*input, *output));
-    }
-    painter.add(egui::Shape::line(
-        line,
-        egui::Stroke::new(2.0, color32(theme.accent)),
-    ));
-    for (input, output) in &points {
-        painter.circle_filled(to_plot(*input, *output), 4.0, color32(theme.text));
-    }
-    if let Some(pose) = pose {
-        let live = pose.yaw;
-        let out = gazer_core::eval_curve(&points, live);
-        painter.circle_stroke(
-            to_plot(live, out),
-            7.0,
-            egui::Stroke::new(2.0, color32(theme.accent)),
+    let origin = to_plot(0.0, 0.0);
+    if plot.contains(origin) {
+        let dash = theme.border;
+        dashed_line(
+            painter,
+            egui::pos2(plot.left(), origin.y),
+            egui::pos2(plot.right(), origin.y),
+            color32(dash),
         );
+        dashed_line(
+            painter,
+            egui::pos2(origin.x, plot.top()),
+            egui::pos2(origin.x, plot.bottom()),
+            color32(dash),
+        );
+    }
+    if points.len() >= 2 {
+        let line: Vec<_> = points
+            .iter()
+            .map(|(input, output)| to_plot(*input, *output))
+            .collect();
+        painter.add(egui::Shape::line(
+            line,
+            egui::Stroke::new(2.4, color32(theme.accent)),
+        ));
+    }
+    if plot.contains(origin) {
+        let d = 6.0;
+        let diamond = vec![
+            egui::pos2(origin.x, origin.y - d),
+            egui::pos2(origin.x + d, origin.y),
+            egui::pos2(origin.x, origin.y + d),
+            egui::pos2(origin.x - d, origin.y),
+        ];
+        painter.add(egui::Shape::closed_line(
+            diamond,
+            egui::Stroke::new(1.5, color32(theme.text)),
+        ));
+    }
+    for (index, (input, output)) in points.iter().enumerate() {
+        let pt = to_plot(*input, *output);
+        let selected = view.selected >= 0 && index == view.selected as usize;
+        if selected {
+            painter.circle_filled(pt, 11.0, color32(theme.accent.with_alpha(70)));
+        }
+        painter.circle_filled(
+            pt,
+            if selected { 6.5 } else { 4.5 },
+            color32(if selected { theme.accent } else { plot_bg }),
+        );
+        painter.circle_stroke(
+            pt,
+            if selected { 6.5 } else { 4.5 },
+            egui::Stroke::new(
+                if selected { 2.2 } else { 1.5 },
+                color32(if selected { theme.text } else { theme.accent }),
+            ),
+        );
+    }
+    let live_in = pose.map(|pose| {
+        let head = &session.desktop().head;
+        gazer_core::relative_axis(&pose, &head.origin, head.origin_set, &view.source)
+    });
+    if let Some(live_in) = live_in {
+        let live_out = gazer_core::eval_curve(&points, live_in);
+        let live = to_plot(live_in, live_out);
+        dashed_line(
+            painter,
+            egui::pos2(live.x, plot.top()),
+            egui::pos2(live.x, plot.bottom()),
+            color32(theme.text),
+        );
+        dashed_line(
+            painter,
+            egui::pos2(plot.left(), live.y),
+            egui::pos2(plot.right(), live.y),
+            color32(theme.text),
+        );
+        painter.circle_filled(live, 4.0, color32(theme.text));
+        painter.text(
+            egui::pos2(rect.left() + 12.0, rect.top() + 8.0),
+            egui::Align2::LEFT_TOP,
+            format!("{live_in:.1}  →  {live_out:.1}"),
+            egui::FontId::proportional(11.0),
+            color32(theme.text),
+        );
+    }
+    let muted = color32(theme.text_secondary);
+    let output_galley = painter.layout_no_wrap(
+        "Output".to_string(),
+        egui::FontId::proportional(11.0),
+        muted,
+    );
+    let output_pos = egui::pos2(rect.left() + 8.0, plot.center().y);
+    painter.add(
+        egui::epaint::TextShape::new(output_pos, output_galley, muted)
+            .with_angle(-std::f32::consts::FRAC_PI_2),
+    );
+    painter.text(
+        egui::pos2(plot.center().x, rect.bottom() - 13.0),
+        egui::Align2::CENTER_CENTER,
+        "Input",
+        egui::FontId::proportional(11.0),
+        muted,
+    );
+}
+
+fn dashed_line(painter: &egui::Painter, from: egui::Pos2, to: egui::Pos2, color: egui::Color32) {
+    let delta = to - from;
+    let length = delta.length().max(1.0);
+    let dir = delta / length;
+    let dash = 5.0;
+    let gap = 4.0;
+    let mut walked = 0.0;
+    while walked < length {
+        let start = from + dir * walked;
+        let end = from + dir * (walked + dash).min(length);
+        painter.line_segment([start, end], egui::Stroke::new(1.0, color));
+        walked += dash + gap;
     }
 }
 

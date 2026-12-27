@@ -6,11 +6,11 @@
 use gazer_core::settings_catalog::{catalog_entry_visible, SETTINGS_CATALOG};
 use gazer_core::{
     apply_array_command, apply_board_command, apply_desktop_settings, array_page, harper_keys_page,
-    hex_page, lookto_map_page, lookto_pie_page, numpad_page, parse_hex_draft, set_color,
-    set_numeric, setting_label, setting_prop, slider_ratio, speech_key_page, speech_link_page,
-    swatch_color, write_settings_file, BoardSideEffect, DesktopSettings, PlaybackDevice,
-    SettingsLive, LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS, LIVE_HEX, LIVE_LOOKTO_MAP,
-    LIVE_LOOKTO_PIE, LIVE_NUMPAD, LIVE_SPEECH_KEY, LIVE_SPEECH_LINK,
+    hex_page, lookto_map_page, lookto_pie_page, numpad_page, parse_hex_draft,
+    persist_settings_json, set_color, set_numeric, setting_label, setting_prop, slider_ratio,
+    speech_key_page, speech_link_page, swatch_color, write_settings_file, BoardSideEffect,
+    DesktopSettings, PlaybackDevice, SettingsLive, LIVE_ARRAY, LIVE_COLOR, LIVE_HARPER_KEYS,
+    LIVE_HEX, LIVE_LOOKTO_MAP, LIVE_LOOKTO_PIE, LIVE_NUMPAD, LIVE_SPEECH_KEY, LIVE_SPEECH_LINK,
 };
 use serde_json::{json, Value};
 
@@ -181,6 +181,9 @@ pub struct Session {
     defaults_draft_mask: i32,
     theme_assign_primary: bool,
     head_point_index: usize,
+    look_to_preview: bool,
+    curve_scrub: bool,
+    head_pose_seen: bool,
     clipboard: String,
     api_key: String,
     link_open: bool,
@@ -253,6 +256,9 @@ impl Session {
             defaults_draft_mask: 0,
             theme_assign_primary: true,
             head_point_index: 0,
+            look_to_preview: false,
+            curve_scrub: false,
+            head_pose_seen: false,
             clipboard: String::new(),
             api_key: crate::tts::load_api_key(),
             devices: crate::audio_out::playback_devices(),
@@ -326,6 +332,9 @@ impl Session {
             defaults_draft_mask: 0,
             theme_assign_primary: true,
             head_point_index: 0,
+            look_to_preview: false,
+            curve_scrub: false,
+            head_pose_seen: false,
             clipboard: String::new(),
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
@@ -576,7 +585,7 @@ impl Session {
             name if name.starts_with("lookTo.map.") => crate::settings_lookto::map_lit(
                 &self.doc,
                 &self.look_editor_dest(),
-                self.bool("lookToPreview"),
+                self.look_to_preview(),
                 name,
             ),
             name if let Some(on) = crate::settings_defaults::lit(
@@ -617,12 +626,125 @@ impl Session {
 
     #[must_use]
     pub fn look_to_preview(&self) -> bool {
-        self.bool("lookToPreview")
+        self.look_to_preview
+            && self
+                .editors
+                .iter()
+                .any(|editor| matches!(editor, LiveEditor::LookTo { .. }))
+    }
+
+    #[must_use]
+    pub fn head_point_index(&self) -> usize {
+        self.head_point_index
+    }
+
+    #[must_use]
+    pub fn curve_scrubbing(&self) -> bool {
+        self.curve_scrub && !json_text(&self.doc, "headPoseEditId").is_empty()
+    }
+
+    pub fn end_curve_scrub(&mut self) {
+        self.curve_scrub = false;
+    }
+
+    pub fn apply_curve_scrub(
+        &mut self,
+        cell: gazer_core::page::BoardRect,
+        x: f64,
+        y: f64,
+        persist: bool,
+    ) -> Option<(f64, f64, usize)> {
+        if json_text(&self.doc, "headPoseEditId").is_empty() {
+            return None;
+        }
+        let view = gazer_core::curve_view(&self.doc, self.head_point_index);
+        if view.points.is_empty() {
+            return None;
+        }
+        let (input, output) =
+            gazer_core::curve_value_at(cell.x, cell.y, cell.w, cell.h, x, y, &view.points);
+        let index = gazer_core::scrub_head_curve_point(
+            &mut self.doc,
+            self.head_point_index,
+            input,
+            output,
+        )?;
+        self.head_point_index = index;
+        self.editor_dirty = true;
+        if persist {
+            let _ = self.refresh_from_doc();
+        } else if let Ok(raw) = serde_json::to_string(&self.doc) {
+            self.desktop = apply_desktop_settings(&self.desktop, &raw);
+        }
+        Some((input, output, index))
     }
 
     #[must_use]
     pub fn look_to_preview_dest(&self) -> gazer_core::assist::LookToDest {
         gazer_core::assist::LookToDest::from_id(&self.look_editor_dest())
+    }
+
+    #[must_use]
+    pub fn look_to_pie_open(&self) -> bool {
+        self.editors
+            .iter()
+            .any(|editor| matches!(editor, LiveEditor::LookToPie))
+    }
+
+    #[must_use]
+    pub fn look_to_pie_place(&self) -> String {
+        let current = json_text(&self.doc, "lookToPiePlace");
+        if current.is_empty() {
+            "full".to_string()
+        } else {
+            current
+        }
+    }
+
+    #[must_use]
+    pub fn look_to_pie_slot(&self) -> i32 {
+        self.doc
+            .get("lookToPieSlot")
+            .and_then(Value::as_i64)
+            .unwrap_or(-1) as i32
+    }
+
+    #[must_use]
+    pub fn look_to_pie(&self) -> gazer_core::assist::LookToPie {
+        crate::settings_lookto::load_map(
+            &self.doc,
+            crate::settings_lookto::dest_from_id(&self.lookto_dest()),
+        )
+        .pie
+    }
+
+    #[must_use]
+    pub fn color_pick_at_gaze(&self) -> bool {
+        self.live.color_pick_at_gaze
+    }
+
+    #[must_use]
+    pub fn color_eyedropper(&self) -> bool {
+        self.live.color_eyedropper
+    }
+
+    pub fn apply_sampled_rgb(&mut self, r: u8, g: u8, b: u8) -> Option<String> {
+        let hex = self.color_draft()?.to_string();
+        let alpha = crate::theme::parse_css_color(&hex)
+            .map(|color| color.a)
+            .unwrap_or(255);
+        let next = crate::theme::hex_of(crate::theme::Rgba::rgba(r, g, b, alpha));
+        self.set_color_draft(&next);
+        Some(next)
+    }
+
+    fn clear_color_sample_flags(&mut self) {
+        self.live.color_pick_at_gaze = false;
+        self.live.color_eyedropper = false;
+    }
+
+    pub fn end_color_eyedropper(&mut self) {
+        self.live.color_eyedropper = false;
     }
 
     fn theme_assign_lit(&self, key: &str) -> bool {
@@ -1206,6 +1328,10 @@ impl Session {
             defaults_choice_id: self.defaults_choice_id.clone(),
             defaults_draft_kind: self.defaults_draft_kind,
             defaults_draft_on: self.defaults_draft_on,
+            update_status: crate::updater::status_line(),
+            update_note: String::new(),
+            update_title: crate::updater::prompt_title(),
+            update_now: crate::updater::now_label(),
         }
     }
 
@@ -1258,7 +1384,7 @@ impl Session {
                 let place = {
                     let current = json_text(&self.doc, "lookToPiePlace");
                     if current.is_empty() {
-                        "c".to_string()
+                        "full".to_string()
                     } else {
                         current
                     }
@@ -1366,15 +1492,6 @@ impl Session {
         if let Some(note) = self.editor_command(command)? {
             return Ok(note);
         }
-        if command.starts_with("headPose.") {
-            if let Some(note) =
-                crate::settings_head::apply(&mut self.doc, command, &mut self.head_point_index)
-            {
-                self.editor_dirty = true;
-                self.refresh_from_doc()?;
-                return Ok(note);
-            }
-        }
         let Some(outcome) = apply_board_command(&mut self.doc, command) else {
             return Ok(command.to_string());
         };
@@ -1388,6 +1505,12 @@ impl Session {
             BoardSideEffect::OpenLookTo(dest) => self.open_lookto(&dest),
             BoardSideEffect::OpenLookToPie => self.open_lookto_pie(),
             BoardSideEffect::OpenHeadEditor(_) => {
+                self.head_point_index = 0;
+                self.curve_scrub = false;
+                self.editor_dirty = true;
+            }
+            BoardSideEffect::BeginCurveScrub => {
+                self.curve_scrub = true;
                 self.editor_dirty = true;
             }
             BoardSideEffect::OpenEditor => self.pending_editor = true,
@@ -1402,6 +1525,16 @@ impl Session {
                 return Ok(note);
             }
             BoardSideEffect::None => {}
+        }
+        if command.starts_with("headPose.") {
+            self.head_point_index = self
+                .doc
+                .get("headPosePointIndex")
+                .and_then(Value::as_u64)
+                .unwrap_or(0) as usize;
+            if command == "headPose.map.done" || command == "headPose.map.delete" {
+                self.curve_scrub = false;
+            }
         }
         if outcome.changed {
             self.refresh_from_doc()?;
@@ -1606,10 +1739,26 @@ impl Session {
             return Ok(command.to_string());
         }
         if command == "settings.color.pickAtGaze" {
-            return Ok("Pick at gaze".to_string());
+            if self.color_draft().is_none() {
+                return Ok("Pick at gaze".to_string());
+            }
+            self.live.color_pick_at_gaze = !self.live.color_pick_at_gaze;
+            if self.live.color_pick_at_gaze {
+                self.live.color_eyedropper = false;
+            }
+            return Ok(if self.live.color_pick_at_gaze {
+                "Look at the square, slider, or swatch".to_string()
+            } else {
+                "Pick at gaze off".to_string()
+            });
         }
         if command == "settings.color.eyedropper" {
-            return Ok("Eyedropper".to_string());
+            if self.color_draft().is_none() {
+                return Ok("Eyedropper".to_string());
+            }
+            self.live.color_eyedropper = true;
+            self.live.color_pick_at_gaze = false;
+            return Ok("Eyedropper — dwell to sample a screen color".to_string());
         }
         if let Some(index) = command.strip_prefix("settings.color.palette.") {
             if let (Some(hex), Ok(index)) = (
@@ -1634,6 +1783,7 @@ impl Session {
         }
         match command {
             "settings.color.cancel" => {
+                self.clear_color_sample_flags();
                 self.editors.clear();
                 self.editor_dirty = true;
                 Ok("Cancel".to_string())
@@ -1648,6 +1798,7 @@ impl Session {
                     key
                 };
                 let hex = set_color(&mut self.doc, &key, &buffer)?;
+                self.clear_color_sample_flags();
                 self.editors.clear();
                 self.editor_dirty = true;
                 self.refresh_from_doc()?;
@@ -1896,28 +2047,14 @@ impl Session {
         let value = buffer
             .parse::<f64>()
             .map_err(|_| "Not a number".to_string())?;
-        let id = json_text(&self.doc, "headPoseEditId");
-        let Some(maps) = self
-            .doc
-            .get_mut("headPoseMaps")
-            .and_then(Value::as_array_mut)
-        else {
-            return Err("No maps".to_string());
-        };
-        let Some(map) = maps
-            .iter_mut()
-            .find(|map| map.get("id").and_then(Value::as_str) == Some(id.as_str()))
-        else {
-            return Err("No map".to_string());
-        };
-        if let Some(points) = map.get_mut("points").and_then(Value::as_array_mut) {
-            if let Some(pair) = points.get_mut(index).and_then(Value::as_array_mut) {
-                let slot = if axis == "out" { 1 } else { 0 };
-                if slot < pair.len() {
-                    pair[slot] = json!(value);
-                }
-            }
-        }
+        let next_index = gazer_core::set_head_curve_point(
+            &mut self.doc,
+            index,
+            if axis == "out" { None } else { Some(value) },
+            if axis == "out" { Some(value) } else { None },
+        )
+        .ok_or_else(|| "No point".to_string())?;
+        self.head_point_index = next_index;
         Ok(buffer.to_string())
     }
 
@@ -2169,6 +2306,7 @@ impl Session {
             self.editors.retain(|editor| {
                 !matches!(editor, LiveEditor::LookTo { .. } | LiveEditor::LookToPie)
             });
+            self.look_to_preview = false;
             self.editor_dirty = true;
             self.refresh_from_doc()?;
             return Ok("Done".to_string());
@@ -2187,16 +2325,14 @@ impl Session {
                 return Err("Open a look-to editor first".to_string());
             }
             self.doc["lookToPieSlot"] = json!(-1);
-            self.doc["lookToPiePlace"] = json!("c");
+            self.doc["lookToPiePlace"] = json!("full");
             self.open_lookto_pie();
             return Ok("Dial buttons".to_string());
         }
         if command == "lookTo.map.preview.toggle" {
-            let next = !self.bool("lookToPreview");
-            self.doc["lookToPreview"] = json!(next);
+            self.look_to_preview = !self.look_to_preview;
             self.editor_dirty = true;
-            self.refresh_from_doc()?;
-            return Ok(if next {
+            return Ok(if self.look_to_preview {
                 "Look-to preview on".to_string()
             } else {
                 "Look-to preview off".to_string()
@@ -2878,10 +3014,81 @@ impl Session {
     }
 
     fn refresh_from_doc(&mut self) -> Result<(), String> {
-        self.raw = serde_json::to_string_pretty(&self.doc).unwrap_or_else(|_| "{}".to_string());
+        self.raw = persist_settings_json(&self.doc);
         self.desktop = apply_desktop_settings(&DesktopSettings::default(), &self.raw);
         self.configure_speech();
         self.write_raw()
+    }
+
+    /// Qt `onSessionChanged` / `decorateHeadPosePage` `m_headPoseSeen`.
+    ///
+    /// First time Head is showing after it was hidden, discard the in-column
+    /// editor. Leaving Head also discards. Returns true when the host must restamp.
+    pub fn note_head_pose_session(&mut self, showing: bool) -> bool {
+        if showing {
+            if self.head_pose_seen {
+                return false;
+            }
+            self.head_pose_seen = true;
+            self.discard_head_pose_editor();
+            return true;
+        }
+        self.head_pose_seen = false;
+        let column = json_text(&self.doc, "headPoseColumn");
+        let open = !json_text(&self.doc, "headPoseEditId").is_empty()
+            || (!column.is_empty() && column != "axes");
+        if !open {
+            return false;
+        }
+        self.discard_head_pose_editor();
+        true
+    }
+
+    /// Qt `onSessionChanged`: Head discard, speech-link abandon, defaults popup drop.
+    pub fn note_settings_session(
+        &mut self,
+        showing_head: bool,
+        speech_link_open: bool,
+        defaults_choice_open: bool,
+    ) -> bool {
+        let mut dirty = self.note_head_pose_session(showing_head);
+        if self.link_open && !speech_link_open {
+            self.link_open = false;
+            self.link_click = false;
+            self.editors
+                .retain(|editor| !matches!(editor, LiveEditor::SpeechLink { .. }));
+            self.editor_dirty = true;
+            dirty = true;
+        }
+        let defaults_open = self
+            .editors
+            .iter()
+            .any(|editor| matches!(editor, LiveEditor::DefaultsChoice));
+        if defaults_open
+            && !defaults_choice_open
+            && self.defaults_draft_kind != crate::settings_defaults::DefaultsDraftKind::Bool
+        {
+            self.close_defaults_editor();
+            dirty = true;
+        }
+        dirty
+    }
+
+    fn discard_head_pose_editor(&mut self) {
+        self.curve_scrub = false;
+        self.head_point_index = 0;
+        if let Some(object) = self.doc.as_object_mut() {
+            object.remove("headPoseEditId");
+            object.insert("headPoseColumn".to_string(), json!("axes"));
+            object.remove("headPosePointIndex");
+            object.remove("headPoseCmdPage");
+        }
+        self.editor_dirty = true;
+    }
+
+    #[cfg(test)]
+    pub fn persisted_raw(&self) -> &str {
+        &self.raw
     }
 
     #[cfg(test)]
@@ -2905,6 +3112,10 @@ pub struct SettingsStamp {
     pub defaults_choice_id: String,
     pub defaults_draft_kind: crate::settings_defaults::DefaultsDraftKind,
     pub defaults_draft_on: bool,
+    pub update_status: String,
+    pub update_note: String,
+    pub update_title: String,
+    pub update_now: String,
 }
 
 impl SettingsStamp {
@@ -2919,6 +3130,22 @@ impl SettingsStamp {
             api_key: &self.api_key,
             vigem_caption: &self.vigem_caption,
             devices: &self.devices,
+            update_status: if self.update_status.is_empty() {
+                "Gazer"
+            } else {
+                &self.update_status
+            },
+            update_note: &self.update_note,
+            update_title: if self.update_title.is_empty() {
+                "Update available"
+            } else {
+                &self.update_title
+            },
+            update_now: if self.update_now.is_empty() {
+                "Close"
+            } else {
+                &self.update_now
+            },
         }
     }
 
@@ -3373,6 +3600,9 @@ mod tests {
             defaults_draft_mask: 0,
             theme_assign_primary: true,
             head_point_index: 0,
+            look_to_preview: false,
+            curve_scrub: false,
+            head_pose_seen: false,
             clipboard: String::new(),
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
@@ -3448,6 +3678,9 @@ mod tests {
             defaults_draft_mask: 0,
             theme_assign_primary: true,
             head_point_index: 0,
+            look_to_preview: false,
+            curve_scrub: false,
+            head_pose_seen: false,
             clipboard: String::new(),
             api_key: String::new(),
             devices: crate::audio_out::playback_devices(),
@@ -3924,5 +4157,32 @@ mod tests {
         let head = gazer_core::HeadConfig::from_json(&raw);
         assert!(head.enabled);
         assert_eq!(head.maps[0].command, "compose.speak");
+    }
+
+    #[test]
+    fn head_pose_session_discards_the_editor_on_first_show_and_leave() {
+        let mut session = Session::blank();
+        assert!(session.note_head_pose_session(true));
+        session.setting("headPose.axis.pitch.add").unwrap();
+        let id = session.settings_doc()["headPoseMaps"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            session.settings_doc()["headPoseEditId"].as_str(),
+            Some(id.as_str())
+        );
+        assert!(!session.persisted_raw().contains("headPoseEditId"));
+        assert!(!session.note_head_pose_session(true));
+        assert_eq!(
+            session.settings_doc()["headPoseEditId"].as_str(),
+            Some(id.as_str())
+        );
+        assert!(session.note_head_pose_session(false));
+        assert!(session.settings_doc().get("headPoseEditId").is_none());
+        assert_eq!(
+            session.settings_doc()["headPoseColumn"].as_str(),
+            Some("axes")
+        );
     }
 }

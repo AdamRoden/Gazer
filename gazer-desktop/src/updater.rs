@@ -40,6 +40,8 @@ struct State {
     error: String,
     snoozed: String,
     pending: PathBuf,
+    task_queried: bool,
+    task_found: bool,
 }
 
 impl Default for State {
@@ -52,6 +54,8 @@ impl Default for State {
             error: String::new(),
             snoozed: String::new(),
             pending: PathBuf::new(),
+            task_queried: false,
+            task_found: false,
         }
     }
 }
@@ -65,6 +69,8 @@ fn state() -> std::sync::MutexGuard<'static, State> {
         error: String::new(),
         snoozed: String::new(),
         pending: PathBuf::new(),
+        task_queried: false,
+        task_found: false,
     });
     STATE.lock().unwrap_or_else(|err| err.into_inner())
 }
@@ -153,6 +159,92 @@ pub fn update_later() -> Result<String, String> {
 pub fn snoozed() -> bool {
     let slot = state();
     !slot.snoozed.is_empty() && slot.snoozed == slot.version
+}
+
+/// Scheduled-task probe matching Qt `AppUpdater::taskExists`.
+/// Tests skip `schtasks` so Setup copy stays deterministic.
+pub fn task_exists() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    {
+        let slot = state();
+        if slot.task_queried {
+            return slot.task_found;
+        }
+    }
+    let found = query_apply_update_task();
+    let mut slot = state();
+    slot.task_queried = true;
+    slot.task_found = found;
+    found
+}
+
+fn query_apply_update_task() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let mut child = match std::process::Command::new("schtasks")
+            .args(["/Query", "/TN", r"Gazer\ApplyUpdate"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(_) => return false,
+        };
+        let started = std::time::Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if started.elapsed() < std::time::Duration::from_secs(8) => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                }
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Setup board note matching Qt `AppUpdater::setupNote`.
+///
+/// Call only when stamping `main_settings_setup` or `main_update`. The first
+/// call probes `schtasks` on this thread and caches the result.
+pub fn setup_note() -> String {
+    if !task_exists() {
+        "Silent updates start after this version is installed once.".to_string()
+    } else {
+        "Gazer checks for updates in the background.".to_string()
+    }
+}
+
+/// Update prompt title matching Qt `SettingsUi::decorateUpdate`.
+pub fn prompt_title() -> String {
+    match phase() {
+        Phase::Ready => "Restart Gazer to update".to_string(),
+        Phase::Failed => "Update failed".to_string(),
+        Phase::Downloading => "Downloading".to_string(),
+        _ => "Update available".to_string(),
+    }
+}
+
+/// Update-now chip label matching Qt `decorateUpdate`.
+pub fn now_label() -> String {
+    match phase() {
+        Phase::Ready => "Restart Gazer".to_string(),
+        Phase::Available => "Update now".to_string(),
+        _ => "Close".to_string(),
+    }
 }
 
 fn status_from(slot: &State) -> String {
@@ -521,8 +613,8 @@ mod windows_trust {
 #[cfg(test)]
 mod tests {
     use super::{
-        command_for_phase, msi_magic, newest_msi, parse_triplet, signature_intact, update_later,
-        Phase,
+        command_for_phase, msi_magic, newest_msi, now_label, parse_triplet, prompt_title,
+        setup_note, signature_intact, update_later, Phase,
     };
     use std::fs;
 
@@ -567,6 +659,16 @@ mod tests {
         assert_eq!(picked.url, "https://example/stable");
         assert!(newest_msi(json, "0.8.0").is_none());
         assert_eq!(parse_triplet("v0.7.16-beta"), Some((0, 7, 16)));
+    }
+
+    #[test]
+    fn setup_note_and_prompt_labels_match_idle_qt() {
+        assert_eq!(
+            setup_note(),
+            "Silent updates start after this version is installed once."
+        );
+        assert_eq!(prompt_title(), "Update available");
+        assert_eq!(now_label(), "Close");
     }
 
     #[test]
