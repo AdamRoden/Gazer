@@ -10,6 +10,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::audio_out::{play_pcm16, play_pcm16_stream, PcmPull};
+use crate::speech_history::MAX_CLIP_BYTES;
 use crate::tts::{
     eleven_http_body, eleven_url, generation_cancelled, prepare_speak, resolve_output_device,
     tagged_sends, Send, SpeechConfig,
@@ -21,7 +22,7 @@ const PCM_RATE: i32 = 24_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ElevenOut {
-    Played,
+    Played(Vec<u8>),
     Cancelled,
     Failed(FetchErr),
 }
@@ -123,7 +124,7 @@ impl PrefetchQueue {
         let mut pcm = Vec::new();
         loop {
             match self.pull()? {
-                PcmPull::Data(chunk) => pcm.extend_from_slice(&chunk),
+                PcmPull::Data(chunk) => take_clip_bytes(&mut pcm, &chunk),
                 PcmPull::Wait => thread::sleep(Duration::from_millis(8)),
                 PcmPull::Done => break,
             }
@@ -208,13 +209,17 @@ fn speak_eleven_once(
         }
         let baked = gazer_core::pcm_fx::apply(&pcm, PCM_RATE, speed, pitch);
         let shaped = scale_volume(&baked, config.volume);
-        return play_shaped(&shaped, gen, &config.output_device_id);
+        return play_shaped(&baked, &shaped, gen, &config.output_device_id);
     }
     let volume = config.volume;
     let device = resolve_output_device(&config.output_device_id);
+    let mut collected = Vec::new();
     let played = play_pcm16_stream(
         || match queue.pull() {
-            Ok(PcmPull::Data(chunk)) => Ok(PcmPull::Data(scale_volume(&chunk, volume))),
+            Ok(PcmPull::Data(chunk)) => {
+                take_clip_bytes(&mut collected, &chunk);
+                Ok(PcmPull::Data(scale_volume(&chunk, volume)))
+            }
             Ok(other) => Ok(other),
             Err(err) if err.is_cancelled() => Ok(PcmPull::Done),
             Err(err) => Err(err),
@@ -223,22 +228,30 @@ fn speak_eleven_once(
         &device,
         || generation_cancelled(gen),
     );
-    eleven_from_play(played, generation_cancelled(gen))
+    eleven_from_play(played, generation_cancelled(gen), collected)
 }
 
-fn eleven_from_play(played: Result<(), FetchErr>, cancelled: bool) -> ElevenOut {
+fn take_clip_bytes(dst: &mut Vec<u8>, chunk: &[u8]) {
+    let room = MAX_CLIP_BYTES.saturating_sub(dst.len());
+    if room == 0 {
+        return;
+    }
+    dst.extend_from_slice(&chunk[..chunk.len().min(room)]);
+}
+
+fn eleven_from_play(played: Result<(), FetchErr>, cancelled: bool, pcm: Vec<u8>) -> ElevenOut {
     if cancelled {
         return ElevenOut::Cancelled;
     }
     match played {
-        Ok(()) => ElevenOut::Played,
+        Ok(()) => ElevenOut::Played(pcm),
         Err(err) if err.is_cancelled() => ElevenOut::Cancelled,
         Err(err) => ElevenOut::Failed(err),
     }
 }
 
-fn play_shaped(pcm: &[u8], gen: u64, output_device_id: &str) -> ElevenOut {
-    if pcm.len() < 2 {
+fn play_shaped(clip: &[u8], shaped: &[u8], gen: u64, output_device_id: &str) -> ElevenOut {
+    if shaped.len() < 2 {
         return ElevenOut::Failed(FetchErr {
             status: 0,
             message: "empty ElevenLabs audio".to_string(),
@@ -246,8 +259,10 @@ fn play_shaped(pcm: &[u8], gen: u64, output_device_id: &str) -> ElevenOut {
         });
     }
     let device = resolve_output_device(output_device_id);
-    match play_pcm16(pcm, PCM_RATE as u32, &device, || generation_cancelled(gen)) {
-        Ok(()) => ElevenOut::Played,
+    match play_pcm16(shaped, PCM_RATE as u32, &device, || {
+        generation_cancelled(gen)
+    }) {
+        Ok(()) => ElevenOut::Played(clip.to_vec()),
         Err(_) if generation_cancelled(gen) => ElevenOut::Cancelled,
         Err(message) => ElevenOut::Failed(FetchErr::from(message)),
     }
@@ -399,7 +414,7 @@ mod tests {
             message: "ElevenLabs busy — try again".to_string(),
             retry_ms: 1_000,
         };
-        match eleven_from_play(Err(err), false) {
+        match eleven_from_play(Err(err), false, Vec::new()) {
             ElevenOut::Failed(err) => {
                 assert_eq!(err.status, 429);
                 assert_eq!(err.retry_ms, 1_000);
@@ -413,7 +428,11 @@ mod tests {
         });
         assert!(should_retry_429(&failed, false, false));
         assert!(!should_retry_429(&failed, true, false));
-        assert!(!should_retry_429(&ElevenOut::Played, false, false));
+        assert!(!should_retry_429(
+            &ElevenOut::Played(Vec::new()),
+            false,
+            false
+        ));
         let stripped = FetchErr::from("ElevenLabs busy — try again".to_string());
         assert_eq!(stripped.status, 0);
         assert!(!should_retry_429(
@@ -421,5 +440,15 @@ mod tests {
             false,
             false
         ));
+    }
+
+    #[test]
+    fn clip_bytes_cap_at_five_mb() {
+        let mut collected = vec![0u8; MAX_CLIP_BYTES - 2];
+        take_clip_bytes(&mut collected, &[1, 2, 3, 4]);
+        assert_eq!(collected.len(), MAX_CLIP_BYTES);
+        assert_eq!(&collected[MAX_CLIP_BYTES - 2..], &[1, 2]);
+        take_clip_bytes(&mut collected, &[9, 9]);
+        assert_eq!(collected.len(), MAX_CLIP_BYTES);
     }
 }

@@ -438,9 +438,34 @@ fn percent_encode(text: &str) -> String {
 }
 
 enum Command {
-    Speak { gen: u64, text: String },
-    Cancel { gen: u64 },
+    Speak {
+        gen: u64,
+        text: String,
+        record: bool,
+    },
+    Cancel {
+        gen: u64,
+    },
     Configure(SpeechConfig),
+}
+
+/// One composed utterance ready for `history.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryReady {
+    pub phrase: String,
+    pub backend: String,
+    pub model_id: String,
+    pub voice_id: String,
+    pub pcm: Vec<u8>,
+}
+
+static PENDING_HISTORY: Mutex<Vec<HistoryReady>> = Mutex::new(Vec::new());
+
+pub fn take_history_ready() -> Vec<HistoryReady> {
+    PENDING_HISTORY
+        .lock()
+        .map(|mut slot| std::mem::take(&mut *slot))
+        .unwrap_or_default()
 }
 
 struct Host {
@@ -522,6 +547,15 @@ impl ElevenLatch {
 static ELEVEN_LATCH: Mutex<ElevenLatch> = Mutex::new(ElevenLatch::new());
 
 pub fn speak(text: &str) {
+    enqueue_speak(text, true);
+}
+
+/// Preview, history replay, and canned XML Speak skip `history.json`.
+pub fn speak_without_history(text: &str) {
+    enqueue_speak(text, false);
+}
+
+fn enqueue_speak(text: &str, record: bool) {
     let text = text.trim();
     if text.is_empty() {
         return;
@@ -532,6 +566,7 @@ pub fn speak(text: &str) {
     let _ = host().tx.send(Command::Speak {
         gen,
         text: text.to_string(),
+        record,
     });
 }
 
@@ -543,28 +578,36 @@ pub fn cancel() {
 }
 
 /// Play an assigned soundboard clip. WAV uses the Speak output device.
-pub fn play_clip(path: &str) {
+/// Returns false when the file is missing or is not a RIFF WAVE.
+pub fn play_clip(path: &str) -> bool {
     let path = path.trim();
     if path.is_empty() {
-        return;
+        return false;
     }
     LAST_CLIP
         .lock()
         .map(|mut slot| *slot = path.to_string())
         .ok();
-    cancel();
     let Ok(bytes) = std::fs::read(path) else {
-        return;
+        return false;
     };
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" {
-        let gen = host().gen.fetch_add(1, Ordering::SeqCst) + 1;
-        SPEAKING.store(gen, Ordering::SeqCst);
-        let _ = std::thread::Builder::new()
-            .name("gazer-clip".to_string())
-            .spawn(move || {
-                let _ = play_wav(&bytes, gen);
-                let _ = SPEAKING.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
-            });
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" {
+        return false;
+    }
+    cancel();
+    let gen = host().gen.fetch_add(1, Ordering::SeqCst) + 1;
+    SPEAKING.store(gen, Ordering::SeqCst);
+    match std::thread::Builder::new()
+        .name("gazer-clip".to_string())
+        .spawn(move || {
+            let _ = play_wav(&bytes, gen);
+            let _ = SPEAKING.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
+        }) {
+        Ok(_) => true,
+        Err(_) => {
+            let _ = SPEAKING.compare_exchange(gen, 0, Ordering::SeqCst, Ordering::SeqCst);
+            false
+        }
     }
 }
 
@@ -636,11 +679,11 @@ fn worker(rx: Receiver<Command>) {
                     stop_playback();
                 }
             }
-            Command::Speak { gen, text } => {
+            Command::Speak { gen, text, record } => {
                 if gen != host().gen.load(Ordering::SeqCst) {
                     continue;
                 }
-                speak_now(&text, &config, gen);
+                speak_now(&text, &config, gen, record);
                 if gen == host().gen.load(Ordering::SeqCst) {
                     SPEAKING.store(0, Ordering::SeqCst);
                 }
@@ -649,7 +692,7 @@ fn worker(rx: Receiver<Command>) {
     }
 }
 
-fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64) {
+fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64, record: bool) {
     if !has_non_tag_speech_content(phrase) {
         return;
     }
@@ -670,8 +713,17 @@ fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64) {
         && !eleven_latched();
     if want_eleven {
         match crate::eleven_stream::speak_eleven(phrase, config, gen) {
-            crate::eleven_stream::ElevenOut::Played => {
+            crate::eleven_stream::ElevenOut::Played(pcm) => {
                 record_eleven_heard();
+                if record {
+                    offer_history(
+                        phrase,
+                        "eleven",
+                        &prepared.model_id,
+                        config.eleven_voice_id.trim(),
+                        &pcm,
+                    );
+                }
                 return;
             }
             crate::eleven_stream::ElevenOut::Cancelled => return,
@@ -684,6 +736,24 @@ fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64) {
     let mut local = config.clone();
     local.speed = prepared.speed;
     speak_local(&prepared.text, &local, gen);
+    if record && !generation_cancelled(gen) {
+        offer_history(phrase, "sapi", "", config.sapi_voice_token.trim(), &[]);
+    }
+}
+
+fn offer_history(phrase: &str, backend: &str, model_id: &str, voice_id: &str, pcm: &[u8]) {
+    if phrase.trim().is_empty() {
+        return;
+    }
+    if let Ok(mut slot) = PENDING_HISTORY.lock() {
+        slot.push(HistoryReady {
+            phrase: phrase.to_string(),
+            backend: backend.to_string(),
+            model_id: model_id.to_string(),
+            voice_id: voice_id.to_string(),
+            pcm: pcm.to_vec(),
+        });
+    }
 }
 
 /// Resolve a saved output id. Empty or unknown ids follow the default device.
@@ -1199,9 +1269,13 @@ mod tests {
     fn play_clip_records_the_requested_path() {
         let path = std::env::temp_dir().join("gazer-clip-test.wav");
         fs::write(&path, b"RIFF............WAVE").unwrap();
-        play_clip(path.to_str().unwrap());
+        assert!(play_clip(path.to_str().unwrap()));
         assert_eq!(last_clip(), path.to_str().unwrap());
         let _ = fs::remove_file(&path);
+        let mp3 = std::env::temp_dir().join("gazer-clip-test.mp3");
+        fs::write(&mp3, b"not a wave").unwrap();
+        assert!(!play_clip(mp3.to_str().unwrap()));
+        let _ = fs::remove_file(&mp3);
     }
 
     #[test]

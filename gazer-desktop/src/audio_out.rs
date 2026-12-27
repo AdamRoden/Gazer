@@ -131,6 +131,30 @@ pub fn wav_pcm(wav: &[u8]) -> Option<(u16, u32, u16, &[u8])> {
     Some((channels, rate, bits, data?))
 }
 
+/// Wrap packed 16-bit LE mono PCM in a RIFF WAVE header. Matches `PcmWav`.
+#[must_use]
+pub fn wrap_pcm16_mono(pcm: &[u8], sample_rate: u32) -> Vec<u8> {
+    let even = pcm.len() - (pcm.len() & 1);
+    let data_bytes = even as u32;
+    let rate = sample_rate.max(1);
+    let mut out = Vec::with_capacity(44 + even);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    out.extend_from_slice(b"WAVE");
+    out.extend_from_slice(b"fmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    out.extend_from_slice(&pcm[..even]);
+    out
+}
+
 /// Available render devices. Linux and tests use a short fallback list.
 #[must_use]
 pub fn playback_devices() -> Vec<PlaybackDevice> {
@@ -472,5 +496,8 @@ mod tests {
         assert_eq!(rate, 24_000);
         assert_eq!(bits, 16);
         assert_eq!(data, pcm);
+        let wrapped = wrap_pcm16_mono(&pcm, 24_000);
+        let (c2, r2, b2, d2) = wav_pcm(&wrapped).unwrap();
+        assert_eq!((c2, r2, b2, d2), (1, 24_000, 16, pcm.as_slice()));
     }
 }

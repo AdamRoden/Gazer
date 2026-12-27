@@ -104,6 +104,13 @@ pub fn eleven_secret() -> PathBuf {
     user_root().join("secrets").join("eleven.dpapi")
 }
 
+/// `%APPDATA%\Gazer\speech`, matching Qt `ElevenClient::speechDir`.
+pub fn speech_dir() -> PathBuf {
+    let dir = user_root().join("speech");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// `%LOCALAPPDATA%\Gazer\crashes`, matching Qt `AppDirs::crashDir`.
 pub fn crash_dir() -> PathBuf {
     crate::crash_dump::crash_dir()

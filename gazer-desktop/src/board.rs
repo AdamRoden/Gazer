@@ -369,6 +369,7 @@ impl BoardView {
     }
 
     fn refresh_compose(&mut self, phrase: &Phrase) {
+        self.drain_speech_side_effects();
         let predictions = if self.session.settings_doc().get("composePredictions")
             == Some(&serde_json::Value::Bool(false))
         {
@@ -395,6 +396,36 @@ impl BoardView {
             for page in self.session.editor_pages() {
                 self.stack.open_document(page);
             }
+        }
+    }
+
+    fn drain_speech_side_effects(&mut self) {
+        let mut recorded = false;
+        for ready in crate::tts::take_history_ready() {
+            self.session.compose_mut().record_utterance(
+                &ready.phrase,
+                &ready.backend,
+                &ready.model_id,
+                &ready.voice_id,
+                &ready.pcm,
+            );
+            recorded = true;
+        }
+        if recorded {
+            let compose = self.session.compose_mut();
+            if compose.open_sheet.as_deref() == Some(gazer_core::LIVE_HISTORY) {
+                compose.history_page = 0;
+                compose.sheet_dirty = true;
+            }
+        }
+        match crate::voices_catalog::take_result() {
+            Some(Ok(())) => self.session.compose_mut().sheet_dirty = true,
+            Some(Err(err)) => {
+                let compose = self.session.compose_mut();
+                compose.board_note = err;
+                compose.sheet_dirty = true;
+            }
+            None => {}
         }
     }
 
@@ -623,7 +654,6 @@ impl BoardView {
                 } else if phrase.text.trim().is_empty() {
                     notes.push("Nothing to speak".to_string());
                 } else {
-                    self.session.remember_spoken(&phrase.text);
                     actions::speak(&phrase.text);
                     notes.push("Speaking".to_string());
                 }
@@ -1516,8 +1546,7 @@ impl BoardView {
                         crate::tts::cancel();
                         notes.push("Stopped".to_string());
                     } else {
-                        self.session.remember_spoken(&phrase.text);
-                        actions::speak(&phrase.text);
+                        crate::tts::speak_without_history(&phrase.text);
                         notes.push("Speaking".to_string());
                     }
                     continue;

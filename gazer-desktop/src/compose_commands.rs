@@ -59,6 +59,7 @@ pub(crate) fn apply(session: &mut Session, name: &str) -> CommandOut {
             if session.compose().open_sheet.as_deref() != Some(gazer_core::LIVE_VOICES) {
                 session.compose_mut().mark_sheet(gazer_core::LIVE_VOICES);
             }
+            crate::voices_catalog::request_if_stale(session.settings_doc());
         }
         "speech.fav.toggle" => {
             let id = current_voice_id(session);
@@ -266,7 +267,7 @@ pub(crate) fn apply(session: &mut Session, name: &str) -> CommandOut {
             if other.starts_with("compose.previewVoice.")
                 || other.starts_with("speech.voicePreview.") =>
         {
-            crate::tts::speak("Hello");
+            crate::tts::speak_without_history("This is a preview.");
             return CommandOut::Note("Preview".to_string());
         }
         other

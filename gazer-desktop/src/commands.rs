@@ -129,7 +129,11 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         "openPageEditor" => CommandOut::OpenEditor,
         "openSettings" => CommandOut::OpenSettings,
         "rescue.reset" => CommandOut::Rescue,
-        "compose.speak" | "speech.preview" => CommandOut::SpeakOrStop,
+        "compose.speak" => CommandOut::SpeakOrStop,
+        "speech.preview" => {
+            crate::tts::speak_without_history("This is a preview.");
+            CommandOut::Note("Preview".to_string())
+        }
         "compose.stop" => CommandOut::StopSpeech,
         "compose.clear" => CommandOut::ClearPhrase,
         "compose.backspace" => CommandOut::Backspace,
@@ -260,6 +264,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         "compose.openVoices" => {
             session.compose_mut().voice_page = 0;
             session.compose_mut().mark_sheet(gazer_core::LIVE_VOICES);
+            crate::voices_catalog::request_if_stale(session.settings_doc());
             CommandOut::Note("Voices".to_string())
         }
         "compose.openStyles" => {
@@ -308,7 +313,7 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         }
         "history.clear" => {
             if session.compose().history_clear_arm {
-                session.compose_mut().history.clear();
+                session.compose_mut().clear_history();
                 session.compose_mut().history_clear_arm = false;
                 session.compose_mut().sheet_dirty = true;
                 CommandOut::Note("History cleared".to_string())
@@ -385,7 +390,7 @@ fn soundboard_press(session: &mut Session, command: &str) -> CommandOut {
             if path.is_empty() || !std::path::Path::new(&path).is_file() {
                 CommandOut::Note("Clip play failed".to_string())
             } else {
-                crate::tts::play_clip(&path);
+                let _ = crate::tts::play_clip(&path);
                 CommandOut::Note("Clip play".to_string())
             }
         }
@@ -469,7 +474,10 @@ fn history_item<'a>(
 
 fn history_play(session: &Session, command: &str) -> CommandOut {
     if let Some(item) = history_item(session, command) {
-        crate::tts::speak(&item.phrase);
+        let clip = session.compose().history_clip(&item.id);
+        if !crate::tts::play_clip(&clip.to_string_lossy()) {
+            crate::tts::speak_without_history(&item.phrase);
+        }
         CommandOut::Note(item.phrase.clone())
     } else if let Some(text) = command
         .rsplit('.')
@@ -477,7 +485,7 @@ fn history_play(session: &Session, command: &str) -> CommandOut {
         .and_then(|id| id.parse::<usize>().ok())
         .and_then(|index| session.spoken_line(index))
     {
-        crate::tts::speak(&text);
+        crate::tts::speak_without_history(&text);
         CommandOut::Note(text)
     } else {
         CommandOut::Note("No history".to_string())
@@ -498,7 +506,7 @@ fn history_restore(session: &mut Session, command: &str) -> CommandOut {
 
 fn history_delete(session: &mut Session, command: &str) -> CommandOut {
     let id = command.rsplit('.').next().unwrap_or("").to_string();
-    session.compose_mut().history.retain(|item| item.id != id);
+    session.compose_mut().delete_history(&id);
     session.compose_mut().sheet_dirty = true;
     CommandOut::Note("Deleted".to_string())
 }

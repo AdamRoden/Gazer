@@ -43,12 +43,14 @@ mod settings_defaults;
 mod settings_head;
 mod settings_lookto;
 mod speak;
+mod speech_history;
 mod theme;
 mod tray;
 mod tts;
 mod updater;
 mod vigem;
 mod vigem_installer;
+mod voices_catalog;
 mod volume;
 
 use eframe::egui;

@@ -605,44 +605,37 @@ pub(super) fn voice_catalog(settings: &serde_json::Value) -> Vec<VoiceChoice> {
             favorite: false,
         },
     ];
-    let cache = paths::user_root().join("speech").join("voices-cache.json");
-    if let Ok(raw) = fs::read_to_string(cache) {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if let Some(rows) = value.get("voices").and_then(|v| v.as_array()) {
-                for row in rows {
-                    let id = row
-                        .get("voice_id")
-                        .or_else(|| row.get("id"))
-                        .and_then(|v| v.as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    if id.is_empty() {
-                        continue;
-                    }
-                    out.push(VoiceChoice {
-                        name: row
-                            .get("name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or(&id)
-                            .to_string(),
-                        gender: row
-                            .get("labels")
-                            .and_then(|v| v.get("gender"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        language: row
-                            .get("labels")
-                            .and_then(|v| v.get("language"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        favorite: fav(&id),
-                        id,
-                    });
-                }
-            }
+    for row in crate::voices_catalog::cached_voices() {
+        let id = row
+            .get("voice_id")
+            .or_else(|| row.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty() {
+            continue;
         }
+        out.push(VoiceChoice {
+            name: row
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or(&id)
+                .to_string(),
+            gender: row
+                .get("labels")
+                .and_then(|v| v.get("gender"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            language: row
+                .get("labels")
+                .and_then(|v| v.get("language"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            favorite: fav(&id),
+            id,
+        });
     }
     out
 }

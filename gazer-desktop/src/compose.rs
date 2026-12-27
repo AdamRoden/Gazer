@@ -13,6 +13,7 @@ use gazer_core::{
 };
 
 use crate::paths;
+use crate::speech_history::SpeechHistory;
 
 #[path = "compose_sheets.rs"]
 mod sheets;
@@ -23,6 +24,10 @@ pub struct HistoryItem {
     pub id: String,
     pub phrase: String,
     pub when: String,
+    pub at_iso: String,
+    pub model_id: String,
+    pub voice_id: String,
+    pub backend: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +121,7 @@ pub struct ComposeState {
     pub form_actions_open: bool,
     pub history_clip_path: String,
     pub history_clip_name: String,
+    store: SpeechHistory,
     pub auto_type: crate::compose_autotype::AutoTypeState,
     pub borrow: crate::compose_borrow::BorrowState,
 }
@@ -188,6 +194,7 @@ impl Default for ComposeState {
             form_actions_open: false,
             history_clip_path: String::new(),
             history_clip_name: String::new(),
+            store: SpeechHistory::memory(),
             auto_type: crate::compose_autotype::AutoTypeState::default(),
             borrow: crate::compose_borrow::BorrowState::default(),
         }
@@ -202,6 +209,10 @@ impl ComposeState {
             state.board = Soundboard::from_json(&raw);
         } else {
             let _ = state.save();
+        }
+        state.store = SpeechHistory::open(paths::speech_dir());
+        if state.store.load().is_ok() {
+            state.sync_history();
         }
         state
     }
@@ -219,20 +230,44 @@ impl ComposeState {
     }
 
     pub fn remember_history(&mut self, phrase: &str) {
-        let phrase = phrase.trim();
-        if phrase.is_empty() {
-            return;
+        self.record_utterance(phrase, "sapi", "", "", &[]);
+    }
+
+    pub fn record_utterance(
+        &mut self,
+        phrase: &str,
+        backend: &str,
+        model_id: &str,
+        voice_id: &str,
+        pcm: &[u8],
+    ) {
+        let _ = self.store.record(phrase, backend, model_id, voice_id, pcm);
+        self.sync_history();
+    }
+
+    pub fn open_history_at(&mut self, root: PathBuf) {
+        self.store = SpeechHistory::open(root);
+        if self.store.load().is_ok() {
+            self.sync_history();
         }
-        self.history.retain(|item| item.phrase != phrase);
-        self.history.insert(
-            0,
-            HistoryItem {
-                id: self.history.len().to_string() + &now_stamp(),
-                phrase: phrase.to_string(),
-                when: "Just now".to_string(),
-            },
-        );
-        self.history.truncate(40);
+    }
+
+    pub fn delete_history(&mut self, id: &str) {
+        let _ = self.store.remove(id);
+        self.sync_history();
+    }
+
+    pub fn clear_history(&mut self) {
+        let _ = self.store.clear();
+        self.sync_history();
+    }
+
+    pub fn history_clip(&self, id: &str) -> PathBuf {
+        self.store.clip_path(id)
+    }
+
+    fn sync_history(&mut self) {
+        self.history = self.store.items().iter().map(history_from_store).collect();
     }
 
     pub fn mark_sheet(&mut self, id: &str) {
@@ -541,6 +576,18 @@ fn now_stamp() -> String {
         .unwrap_or_else(|_| "0".to_string())
 }
 
+fn history_from_store(item: &crate::speech_history::Item) -> HistoryItem {
+    HistoryItem {
+        id: item.id.clone(),
+        phrase: item.phrase.clone(),
+        when: crate::speech_history::format_when(&item.at_iso),
+        at_iso: item.at_iso.clone(),
+        model_id: item.model_id.clone(),
+        voice_id: item.voice_id.clone(),
+        backend: item.backend.clone(),
+    }
+}
+
 fn speech_model(settings: &serde_json::Value) -> &str {
     settings
         .get("speechModel")
@@ -610,6 +657,24 @@ mod tests {
             state.capture_display().as_deref(),
             Some(state.draft.name.as_str())
         );
+    }
+
+    #[test]
+    fn history_root_round_trips_json() {
+        let root = std::env::temp_dir().join(format!("gazer-compose-hist-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut state = ComposeState::default();
+        state.open_history_at(root.clone());
+        state.record_utterance("Hello there", "eleven", "eleven_v4", "abc", &[]);
+        assert_eq!(state.history[0].phrase, "Hello there");
+        assert!(crate::speech_history::valid_id(&state.history[0].id));
+        let mut again = ComposeState::default();
+        again.open_history_at(root.clone());
+        assert_eq!(again.history.len(), 1);
+        assert_eq!(again.history[0].phrase, "Hello there");
+        assert_eq!(again.history[0].backend, "eleven");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
