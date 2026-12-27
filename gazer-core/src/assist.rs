@@ -657,16 +657,18 @@ fn look_to_pie_contains(pie: &LookToPie, action: LtsMenuAction, end: usize) -> b
         .any(|item| *item == action)
 }
 
+pub const LOOK_TO_PIE_CATALOG: [LtsMenuAction; 7] = [
+    LtsMenuAction::Faster,
+    LtsMenuAction::Slower,
+    LtsMenuAction::Reset,
+    LtsMenuAction::Quit,
+    LtsMenuAction::CycleMode,
+    LtsMenuAction::Resume,
+    LtsMenuAction::Edit,
+];
+
 fn look_to_pie_first_unused(pie: &LookToPie, used: usize) -> LtsMenuAction {
-    const CATALOG: [LtsMenuAction; 7] = [
-        LtsMenuAction::Faster,
-        LtsMenuAction::Slower,
-        LtsMenuAction::Reset,
-        LtsMenuAction::Quit,
-        LtsMenuAction::CycleMode,
-        LtsMenuAction::Resume,
-        LtsMenuAction::Edit,
-    ];
+    const CATALOG: [LtsMenuAction; 7] = LOOK_TO_PIE_CATALOG;
     for action in CATALOG {
         if !look_to_pie_contains(pie, action, used) {
             return action;
@@ -849,6 +851,35 @@ impl LookToDest {
             Self::Scroll => "lookToScroll",
         }
     }
+
+    pub fn from_id(id: &str) -> Self {
+        match id {
+            "mouse" | "Mouse" => Self::Mouse,
+            "leftStick" | "left" => Self::LeftStick,
+            "rightStick" | "right" => Self::RightStick,
+            _ => Self::Scroll,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mouse => "Look to mouse",
+            Self::LeftStick => "Look to left stick",
+            Self::RightStick => "Look to right stick",
+            Self::Scroll => "Look to scroll",
+        }
+    }
+}
+
+/// Peak-output caption on the look-to map editor, matching Qt `lookToSpeedText`.
+#[must_use]
+pub fn look_to_speed_text(dest: LookToDest, n: f64) -> String {
+    let v = snap_look_to_speed(dest, n);
+    match dest {
+        LookToDest::Mouse => format!("{} px/s", v.round() as i32),
+        LookToDest::LeftStick | LookToDest::RightStick => format!("{v:.2}×"),
+        LookToDest::Scroll => format!("{v} n/s"),
+    }
 }
 
 fn look_to_speed_stops(dest: LookToDest) -> &'static [f64] {
@@ -953,6 +984,34 @@ impl LookToPartChrome {
     pub fn shown(self) -> bool {
         self.border || self.fill
     }
+}
+
+/// Outline width shared by the preview rings and the live orb.
+#[must_use]
+pub fn look_to_ring_stroke_px(radius: f64) -> f64 {
+    (radius * 0.06).clamp(2.4, 6.0)
+}
+
+/// Radius that covers every enabled analog ring.
+#[must_use]
+pub fn look_to_overlay_radius_px(settings: &LookToMapSettings) -> i32 {
+    let mut radius = 0;
+    if settings.chrome_inner.shown() {
+        radius = radius.max(settings.deadzone_px);
+    }
+    if settings.chrome_max.shown() {
+        radius = radius.max(settings.max_px);
+    }
+    if settings.outer_deadzone_enabled && settings.chrome_outer.shown() {
+        radius = radius.max(settings.outer_deadzone_px);
+    }
+    radius.max(40)
+}
+
+/// True when Inner, Max, or Outer chrome is on.
+#[must_use]
+pub fn look_to_shows_any_ring(settings: &LookToMapSettings) -> bool {
+    settings.chrome_inner.shown() || settings.chrome_max.shown() || settings.chrome_outer.shown()
 }
 
 /// Pixel radii for the analog gaze disk.
@@ -1159,13 +1218,22 @@ impl LookToScroll {
         self.pie_open
     }
 
-    /// True when the plus pie is open and gaze is on a band of it.
+    /// True when gaze is on the open plus pie, or on the hub disk while it can open.
     #[must_use]
     pub fn contains_gaze(&self, x: f64, y: f64) -> bool {
-        if !self.pie_open {
+        if !self.enabled || !self.has_origin {
             return false;
         }
-        hit_pie(x, y, self.origin_x, self.origin_y, &self.pie_layout).band != PieBand::None
+        if self.pie_open {
+            return hit_pie(x, y, self.origin_x, self.origin_y, &self.pie_layout).band
+                != PieBand::None;
+        }
+        if !self.cfg.hub_enabled {
+            return false;
+        }
+        let dx = x - self.origin_x;
+        let dy = y - self.origin_y;
+        (dx * dx + dy * dy).sqrt() <= self.hub_radius()
     }
 
     pub fn replacing(&self) -> bool {
@@ -2405,6 +2473,7 @@ pub enum LeftDragPhase {
     Idle,
     Aim,
     Choose,
+    Glide,
 }
 
 /// Dwell-move, left button down, then a choice fan.
@@ -2415,10 +2484,18 @@ pub struct LeftDrag {
     pub start_y: i32,
     pub end_x: i32,
     pub end_y: i32,
+    pub tip_x: f64,
+    pub tip_y: f64,
     pub fan: Option<DragFan>,
     pub hot: Option<usize>,
     dwell: DwellStateMachine,
     dwell_ms: i32,
+    glide_from_x: f64,
+    glide_from_y: f64,
+    glide_to_x: f64,
+    glide_to_y: f64,
+    glide_t: f64,
+    last_sample_ms: i64,
 }
 
 impl Default for LeftDrag {
@@ -2431,10 +2508,18 @@ impl Default for LeftDrag {
             start_y: 0,
             end_x: 0,
             end_y: 0,
+            tip_x: 0.0,
+            tip_y: 0.0,
             fan: None,
             hot: None,
             dwell,
             dwell_ms: 800,
+            glide_from_x: 0.0,
+            glide_from_y: 0.0,
+            glide_to_x: 0.0,
+            glide_to_y: 0.0,
+            glide_t: 0.0,
+            last_sample_ms: -1,
         }
     }
 }
@@ -2444,14 +2529,38 @@ impl Default for LeftDrag {
 pub enum LeftDragEvent {
     None,
     Pressed,
-    Released { x: i32, y: i32 },
-    Cancelled { x: i32, y: i32 },
+    /// Cursor warp with the left button held. Qt emits this once at Aim dwell
+    /// complete (`moveTo` into Choose) and during Glide, not on every Aim sample.
+    DragTo {
+        x: i32,
+        y: i32,
+    },
+    Released {
+        x: i32,
+        y: i32,
+    },
+    Cancelled {
+        x: i32,
+        y: i32,
+    },
     Reaim,
+    Glide {
+        x: i32,
+        y: i32,
+    },
 }
 
 impl LeftDrag {
     pub fn active(&self) -> bool {
         self.phase != LeftDragPhase::Idle
+    }
+
+    pub fn is_aiming(&self) -> bool {
+        self.phase == LeftDragPhase::Aim
+    }
+
+    pub fn is_gliding(&self) -> bool {
+        self.phase == LeftDragPhase::Glide
     }
 
     pub fn progress(&self) -> f64 {
@@ -2468,11 +2577,64 @@ impl LeftDrag {
         self.start_y = y;
         self.end_x = x;
         self.end_y = y;
+        self.tip_x = f64::from(x);
+        self.tip_y = f64::from(y);
         self.fan = None;
         self.hot = None;
+        self.glide_t = 0.0;
+        self.last_sample_ms = -1;
         self.dwell.leave();
         self.dwell
             .set_dwell_ms(self.dwell_ms.saturating_mul(DRAG_FINISH_DWELL_SCALE));
+    }
+
+    /// `leftDragTo` 200 ms smoothstep from the press to a fixed end.
+    pub fn begin_glide(&mut self, to_x: i32, to_y: i32) {
+        self.glide_from_x = f64::from(self.start_x);
+        self.glide_from_y = f64::from(self.start_y);
+        self.glide_to_x = f64::from(to_x);
+        self.glide_to_y = f64::from(to_y);
+        self.glide_t = 0.0;
+        self.tip_x = self.glide_from_x;
+        self.tip_y = self.glide_from_y;
+        self.end_x = to_x;
+        self.end_y = to_y;
+        self.fan = None;
+        self.hot = None;
+        self.last_sample_ms = -1;
+        self.phase = LeftDragPhase::Glide;
+        self.dwell.leave();
+    }
+
+    /// Advance the glide lerp. Ignored unless the phase is `Glide`.
+    pub fn tick(&mut self, now_ms: i64, paused: bool) -> LeftDragEvent {
+        if self.phase != LeftDragPhase::Glide {
+            return LeftDragEvent::None;
+        }
+        if paused {
+            self.last_sample_ms = -1;
+            return LeftDragEvent::None;
+        }
+        let dt_sec = if self.last_sample_ms < 0 {
+            0.016
+        } else {
+            ((now_ms - self.last_sample_ms) as f64 / 1000.0).clamp(0.004, 0.08)
+        };
+        self.last_sample_ms = now_ms;
+        self.glide_t = (self.glide_t + dt_sec * 1000.0 / f64::from(DRAG_TO_GLIDE_MS)).min(1.0);
+        let ease = self.glide_t * self.glide_t * (3.0 - 2.0 * self.glide_t);
+        self.tip_x = self.glide_from_x + (self.glide_to_x - self.glide_from_x) * ease;
+        self.tip_y = self.glide_from_y + (self.glide_to_y - self.glide_from_y) * ease;
+        let x = self.tip_x.round() as i32;
+        let y = self.tip_y.round() as i32;
+        if self.glide_t < 1.0 {
+            return LeftDragEvent::Glide { x, y };
+        }
+        self.end_x = x;
+        self.end_y = y;
+        self.phase = LeftDragPhase::Idle;
+        self.fan = None;
+        LeftDragEvent::Released { x, y }
     }
 
     pub fn cancel(&mut self) -> LeftDragEvent {
@@ -2500,6 +2662,9 @@ impl LeftDrag {
         if self.phase == LeftDragPhase::Idle {
             return LeftDragEvent::None;
         }
+        if self.phase == LeftDragPhase::Glide {
+            return LeftDragEvent::None;
+        }
         if !valid {
             self.dwell.leave();
             self.hot = None;
@@ -2509,14 +2674,20 @@ impl LeftDrag {
             LeftDragPhase::Aim => {
                 self.end_x = gaze_x.round() as i32;
                 self.end_y = gaze_y.round() as i32;
+                self.tip_x = gaze_x;
+                self.tip_y = gaze_y;
                 let snap = self.dwell.on_gaze_sample(now_ms, true, "end");
-                if snap.activated {
-                    self.phase = LeftDragPhase::Choose;
-                    self.fan = Some(layout_drag_fan(gaze_x, gaze_y, screen));
-                    self.dwell.leave();
-                    self.dwell.set_dwell_ms(self.dwell_ms);
+                if !snap.activated {
+                    return LeftDragEvent::None;
                 }
-                LeftDragEvent::None
+                self.phase = LeftDragPhase::Choose;
+                self.fan = Some(layout_drag_fan(gaze_x, gaze_y, screen));
+                self.dwell.leave();
+                self.dwell.set_dwell_ms(self.dwell_ms);
+                LeftDragEvent::DragTo {
+                    x: self.end_x,
+                    y: self.end_y,
+                }
             }
             LeftDragPhase::Choose => {
                 let Some(fan) = self.fan else {
@@ -2559,7 +2730,7 @@ impl LeftDrag {
                     None => LeftDragEvent::None,
                 }
             }
-            LeftDragPhase::Idle => LeftDragEvent::None,
+            LeftDragPhase::Idle | LeftDragPhase::Glide => LeftDragEvent::None,
         }
     }
 }
@@ -3721,6 +3892,39 @@ mod tests {
     }
 
     #[test]
+    fn look_to_hub_owns_gaze_and_rings_size_the_overlay() {
+        let mut map = LookToScroll::new(LookToDest::Scroll);
+        map.set_enabled(true);
+        map.set_origin(960.0, 540.0);
+        assert!(map.contains_gaze(960.0, 540.0));
+        assert!(map.contains_gaze(960.0, 540.0 + 20.0));
+        assert!(!map.contains_gaze(960.0, 540.0 + 200.0));
+        map.set_enabled(false);
+        assert!(!map.contains_gaze(960.0, 540.0));
+
+        let mut settings = LookToMapSettings::for_dest(LookToDest::Scroll);
+        settings.chrome_inner = LookToPartChrome {
+            border: true,
+            fill: false,
+        };
+        settings.chrome_max = LookToPartChrome {
+            border: true,
+            fill: true,
+        };
+        settings.chrome_outer = LookToPartChrome::default();
+        settings.outer_deadzone_enabled = false;
+        clamp_look_to_map_settings(LookToDest::Scroll, &mut settings);
+        assert!(look_to_shows_any_ring(&settings));
+        assert_eq!(look_to_overlay_radius_px(&settings), settings.max_px);
+        settings.outer_deadzone_enabled = true;
+        assert_eq!(
+            look_to_overlay_radius_px(&settings),
+            settings.outer_deadzone_px
+        );
+        assert!((look_to_ring_stroke_px(80.0) - 4.8).abs() < 0.01);
+    }
+
+    #[test]
     fn mag_pick_maps_zoom_window_back_to_screen() {
         let screen = PixelRect::new(0, 0, 1920, 1080);
         let spec = MagPresentation {
@@ -3925,6 +4129,60 @@ mod tests {
         let placed = mag.on_gaze(400, true, 100.0, 80.0, screen);
         assert_eq!(placed, MagPickEvent::Placed { x: 100, y: 80 });
         assert!(!mag.armed());
+    }
+
+    #[test]
+    fn left_drag_glide_smoothsteps_to_the_fixed_end() {
+        let mut drag = LeftDrag::default();
+        drag.begin(10, 20);
+        drag.begin_glide(110, 20);
+        assert!(drag.is_gliding());
+        let first = drag.tick(0, false);
+        match first {
+            LeftDragEvent::Glide { x, y } => {
+                assert!(x >= 10 && x < 110);
+                assert_eq!(y, 20);
+            }
+            other => panic!("expected glide, got {other:?}"),
+        }
+        let mut now = 16;
+        let mut last = first;
+        while now <= 400 {
+            last = drag.tick(now, false);
+            if matches!(last, LeftDragEvent::Released { .. }) {
+                break;
+            }
+            now += 16;
+        }
+        assert_eq!(last, LeftDragEvent::Released { x: 110, y: 20 });
+        assert!(!drag.active());
+        drag.begin(0, 0);
+        drag.begin_glide(80, 0);
+        assert_eq!(drag.tick(0, true), LeftDragEvent::None);
+        assert!(drag.is_gliding());
+    }
+
+    #[test]
+    fn left_drag_aim_warps_once_at_dwell_complete() {
+        let mut drag = LeftDrag::default();
+        drag.begin(10, 20);
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        assert_eq!(
+            drag.on_gaze(0, true, 80.0, 40.0, screen),
+            LeftDragEvent::None
+        );
+        assert!(drag.is_aiming());
+        assert_eq!(drag.end_x, 80);
+        assert_eq!(drag.end_y, 40);
+        assert_eq!(
+            drag.on_gaze(100, true, 80.0, 40.0, screen),
+            LeftDragEvent::None
+        );
+        assert_eq!(
+            drag.on_gaze(1700, true, 80.0, 40.0, screen),
+            LeftDragEvent::DragTo { x: 80, y: 40 }
+        );
+        assert_eq!(drag.phase, LeftDragPhase::Choose);
     }
 
     #[test]

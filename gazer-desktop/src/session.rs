@@ -615,6 +615,16 @@ impl Session {
             .unwrap_or_else(|| "scroll".to_string())
     }
 
+    #[must_use]
+    pub fn look_to_preview(&self) -> bool {
+        self.bool("lookToPreview")
+    }
+
+    #[must_use]
+    pub fn look_to_preview_dest(&self) -> gazer_core::assist::LookToDest {
+        gazer_core::assist::LookToDest::from_id(&self.look_editor_dest())
+    }
+
     fn theme_assign_lit(&self, key: &str) -> bool {
         let primary = self.theme_assign_primary
             && json_text(&self.doc, "themeAssign") != "secondary"
@@ -656,6 +666,10 @@ impl Session {
 
     pub fn combo_mouse(&self) -> bool {
         self.assist.combo_mouse
+    }
+
+    pub fn set_combo_mouse(&mut self, on: bool) {
+        self.assist.combo_mouse = on;
     }
 
     pub fn gaze_follow(&self) -> bool {
@@ -1229,8 +1243,11 @@ impl Session {
                 *shift,
             ),
             LiveEditor::LookTo { dest } => {
-                let (hub, deadzone, max, speed) = lookto_values(&self.doc, dest);
-                lookto_map_page(dest, hub, deadzone, max, speed)
+                let settings = crate::settings_lookto::load_map(
+                    &self.doc,
+                    crate::settings_lookto::dest_from_id(dest),
+                );
+                lookto_map_page(dest, &settings)
             }
             LiveEditor::LookToPie => {
                 let dest = self.lookto_dest();
@@ -1238,7 +1255,6 @@ impl Session {
                     &self.doc,
                     crate::settings_lookto::dest_from_id(&dest),
                 );
-                let mut page = lookto_pie_page(settings.pie.count as i32);
                 let place = {
                     let current = json_text(&self.doc, "lookToPiePlace");
                     if current.is_empty() {
@@ -1252,12 +1268,8 @@ impl Session {
                     .get("lookToPieSlot")
                     .and_then(Value::as_i64)
                     .unwrap_or(-1) as i32;
-                if let Some(cell) = page
-                    .grids
-                    .iter_mut()
-                    .flat_map(|grid| grid.cells.iter_mut())
-                    .find(|cell| cell.leaf.id == "pie_view")
-                {
+                let mut page = lookto_pie_page(&settings, &place, slot);
+                if let Some(cell) = find_cell_mut(&mut page, "pie_view") {
                     cell.leaf.caption =
                         crate::settings_lookto::preview_caption(&place, slot, &settings);
                 }
@@ -2977,15 +2989,52 @@ fn numpad_title(key: &str) -> String {
     }
 }
 
-fn lookto_values(doc: &Value, dest: &str) -> (i32, i32, i32, f64) {
-    let settings =
-        crate::settings_lookto::load_map(doc, crate::settings_lookto::dest_from_id(dest));
-    (
-        settings.hub_px,
-        settings.deadzone_px,
-        settings.max_px,
-        settings.max_speed,
-    )
+#[cfg(test)]
+fn find_cell<'a>(
+    page: &'a gazer_core::page::PageDocument,
+    id: &str,
+) -> Option<&'a gazer_core::page::PageCell> {
+    fn walk<'a>(
+        grid: &'a gazer_core::page::PageGrid,
+        id: &str,
+    ) -> Option<&'a gazer_core::page::PageCell> {
+        if let Some(cell) = grid.cells.iter().find(|cell| cell.leaf.id == id) {
+            return Some(cell);
+        }
+        for child in &grid.sub_grids {
+            if let Some(cell) = walk(child, id) {
+                return Some(cell);
+            }
+        }
+        None
+    }
+    page.grids.iter().find_map(|grid| walk(grid, id))
+}
+
+fn find_cell_mut<'a>(
+    page: &'a mut gazer_core::page::PageDocument,
+    id: &str,
+) -> Option<&'a mut gazer_core::page::PageCell> {
+    fn walk<'a>(
+        grid: &'a mut gazer_core::page::PageGrid,
+        id: &str,
+    ) -> Option<&'a mut gazer_core::page::PageCell> {
+        if let Some(index) = grid.cells.iter().position(|cell| cell.leaf.id == id) {
+            return Some(&mut grid.cells[index]);
+        }
+        for child in grid.sub_grids.iter_mut() {
+            if let Some(cell) = walk(child, id) {
+                return Some(cell);
+            }
+        }
+        None
+    }
+    for grid in page.grids.iter_mut() {
+        if let Some(cell) = walk(grid, id) {
+            return Some(cell);
+        }
+    }
+    None
 }
 
 fn mode_label(mode: gazer_core::assist::LtsScrollMode) -> &'static str {
@@ -3810,10 +3859,7 @@ mod tests {
         assert!(session.prop("lookTo.map.pie.slot.1"));
         assert!(session.prop("lookTo.map.pie.action.reset"));
         let page = session.editor_page().unwrap();
-        let caption = page.grids[0]
-            .cells
-            .iter()
-            .find(|cell| cell.leaf.id == "pie_view")
+        let caption = find_cell(&page, "pie_view")
             .map(|cell| cell.leaf.caption.clone())
             .unwrap_or_default();
         assert!(caption.starts_with("tl|1|"), "{caption}");

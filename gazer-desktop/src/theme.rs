@@ -184,6 +184,11 @@ impl Theme {
         ThemeSeeds::from_settings(doc).resolve()
     }
 
+    /// Cell fill for an armed / selected control. Matches Qt `defaultActive`.
+    pub fn default_active(&self) -> Rgba {
+        self.resolve_fill("background", self.bg_main, false, true)
+    }
+
     pub fn page_canvas(&self, page_bg: &str) -> Rgba {
         if page_bg.trim().is_empty() {
             return self.bg_main;

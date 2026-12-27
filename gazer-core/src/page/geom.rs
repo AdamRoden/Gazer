@@ -892,7 +892,7 @@ fn target_from_leaf(
         leaf.label.clone()
     } else if let Some(text) = typed {
         text
-    } else if leaf.icon.is_empty() {
+    } else if leaf.icon.is_empty() && leaf.is_interactive() {
         leaf.id.clone()
     } else {
         String::new()
@@ -1515,7 +1515,7 @@ fn span_length(sizes: &[f64], gap: f64, index: i32, span: i32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::load_page_file;
+    use crate::page::{load_page_file, load_page_xml};
     use std::path::PathBuf;
 
     fn screen() -> BoardScreen {
@@ -2148,6 +2148,17 @@ mod tests {
             dock.page_canvases,
             vec![("main".to_string(), "#aa000000".to_string())]
         );
+    }
+
+    #[test]
+    fn empty_label_cells_do_not_paint_their_id() {
+        let page = load_page_xml(
+            r#"<Page id="p"><Grid><Button id="sb_1_2" role="label"/><Button id="go" label="Go"/></Grid></Page>"#,
+        )
+        .unwrap();
+        let layout = layout_scene(&page, screen(), &page.show_layers, &|_| false, false);
+        assert_eq!(by_id(&layout.targets, "sb_1_2").label, "");
+        assert_eq!(by_id(&layout.targets, "go").label, "Go");
     }
 
     #[test]

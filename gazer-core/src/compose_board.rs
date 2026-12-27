@@ -622,6 +622,27 @@ mod tests {
             fallback.find_cell("phrase").unwrap().leaf.caption,
             "Using SAPI (network)"
         );
+        let empty = doc.find_cell("sb_1_2").expect("unassigned soundboard slot");
+        assert_eq!(empty.leaf.role, "label");
+        assert!(empty.leaf.label.is_empty());
+        assert!(empty.leaf.actions.is_empty());
+        let layout = crate::page::layout_scene(
+            &doc,
+            crate::page::BoardScreen::new(1920.0, 1080.0),
+            &doc.show_layers,
+            &|_| false,
+            false,
+        );
+        let painted = layout
+            .targets
+            .iter()
+            .find(|target| target.id == "sb_1_2")
+            .expect("empty slot is laid out");
+        assert!(
+            painted.label.is_empty(),
+            "unassigned slots must not paint their id"
+        );
+        assert!(!painted.interactive);
     }
 
     #[test]

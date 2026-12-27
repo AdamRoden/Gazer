@@ -7,8 +7,8 @@ use gazer_core::assist::{
     zoom_resolved_level, zoom_uses_mag_pick, AssistRect, AssistSample, ClickLoop, ComboEvent,
     ComboMouse, DwellSuspendState, GazeFollow, GazeFollowProfile, GazeReticle, LeftDrag,
     LeftDragEvent, LeftDragPhase, LookToDest, LookToMapSettings, LookToMaps, LookToOutput,
-    LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState, SplashPhase,
-    SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
+    LtsMenuAction, MagPick, MagPickEvent, MagPickPhase, PixelRect, RescueMode, RescueState,
+    SplashPhase, SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
 };
 use gazer_core::page::{GazeCover, MoveMode, PageAction, ZoomMode};
 
@@ -35,6 +35,8 @@ pub struct GazePause {
     pub over_lts: bool,
     pub over_combo: bool,
     pub over_front: bool,
+    pub splash: bool,
+    pub over_board: bool,
 }
 
 impl GazePause {
@@ -67,6 +69,8 @@ impl GazePause {
             over_lts,
             over_combo,
             over_front,
+            splash,
+            over_board,
         }
     }
 }
@@ -97,6 +101,14 @@ pub struct AssistRuntime {
     arm_zoom_level: i32,
     pick_flash_until_ms: i64,
     pick_flash_at: Option<(f64, f64)>,
+    pub look_preview: bool,
+    pub look_preview_dest: LookToDest,
+    lens_grab: Option<Vec<u8>>,
+    lens_grab_at: i64,
+    lens_grab_key: (i32, i32, i32, i32),
+    pick_grab: Option<Vec<u8>>,
+    pick_grab_at: i64,
+    pick_grab_key: (i32, i32, i32, i32),
     last_ms: i64,
     splash_started: bool,
     view_w: f64,
@@ -143,6 +155,14 @@ impl AssistRuntime {
             arm_zoom_level: 0,
             pick_flash_until_ms: 0,
             pick_flash_at: None,
+            look_preview: false,
+            look_preview_dest: LookToDest::Scroll,
+            lens_grab: None,
+            lens_grab_at: -1,
+            lens_grab_key: (0, 0, 0, 0),
+            pick_grab: None,
+            pick_grab_at: -1,
+            pick_grab_key: (0, 0, 0, 0),
             last_ms: -1,
             splash_started: false,
             view_w: 1.0,
@@ -361,6 +381,7 @@ impl AssistRuntime {
         }
         self.last_ms = now_ms;
         self.maybe_recapture_splash();
+        self.tick_left_drag_glide(now_ms, pause.dwell_off || self.splash.active());
 
         let pause_maps = pause.background && !pause.over_lts;
         let pause_combo = pause.dwell_off || (pause.background && !pause.over_combo);
@@ -415,23 +436,39 @@ impl AssistRuntime {
                 screen.w.round() as i32,
                 screen.h.round() as i32,
             );
+            let from_zoom = self.mag.phase == MagPickPhase::MagPoint;
             match self.mag.on_gaze(now_ms, valid, x, y, pixel_screen) {
                 MagPickEvent::RegionReady { x: rx, y: ry } => {
                     let _ = self.mag.begin_zoom(rx, ry, pixel_screen);
+                    self.grab_mag_pick_source();
                     self.mag.mark_select_deadline(now_ms);
                 }
                 MagPickEvent::Placed { x: px, y: py } => {
                     self.mag.clear_select_deadline();
-                    self.pick_flash_at = Some((f64::from(px), f64::from(py)));
-                    self.pick_flash_until_ms = now_ms + 60;
+                    if from_zoom {
+                        self.pick_flash_at = Some((f64::from(px), f64::from(py)));
+                        self.pick_flash_until_ms = now_ms + 60;
+                    } else {
+                        self.pick_flash_at = None;
+                        self.pick_flash_until_ms = 0;
+                    }
+                    self.clear_mag_pick_grab();
                     self.finish_place(px, py, screen);
                 }
                 MagPickEvent::None => {}
             }
         }
 
-        if self.drag.active() {
+        let pause_drag = pause.dwell_off
+            || pause.splash
+            || (!self.drag.is_gliding()
+                && (pause.inject || (self.drag.is_aiming() && pause.over_board)));
+        if self.drag.active() && !pause_drag {
             match self.drag.on_gaze(now_ms, valid, x, y, screen) {
+                LeftDragEvent::DragTo { x: dx, y: dy } => {
+                    let (px, py) = self.view_to_px(f64::from(dx), f64::from(dy));
+                    let _ = inject::move_to(px, py);
+                }
                 LeftDragEvent::Released { x: ex, y: ey } => {
                     let (px, py) = self.view_to_px(f64::from(ex), f64::from(ey));
                     let _ = inject::move_to(px, py);
@@ -442,7 +479,10 @@ impl AssistRuntime {
                     let _ = inject::move_to(px, py);
                     let _ = inject::button("left", false);
                 }
-                LeftDragEvent::Reaim | LeftDragEvent::Pressed | LeftDragEvent::None => {}
+                LeftDragEvent::Reaim
+                | LeftDragEvent::Pressed
+                | LeftDragEvent::None
+                | LeftDragEvent::Glide { .. } => {}
             }
         }
 
@@ -570,10 +610,25 @@ impl AssistRuntime {
         let Some((ex, ey)) = self.pending_drag_end.take() else {
             return;
         };
-        let (px, py) = self.view_to_px(f64::from(ex), f64::from(ey));
-        let _ = inject::move_to(px, py);
-        let _ = inject::button("left", false);
-        let _ = self.drag.cancel();
+        self.drag.begin_glide(ex, ey);
+    }
+
+    fn tick_left_drag_glide(&mut self, now_ms: i64, paused: bool) {
+        if !self.drag.is_gliding() {
+            return;
+        }
+        match self.drag.tick(now_ms, paused) {
+            LeftDragEvent::Glide { x, y } => {
+                let (px, py) = self.view_to_px(f64::from(x), f64::from(y));
+                let _ = inject::move_to(px, py);
+            }
+            LeftDragEvent::Released { x, y } => {
+                let (px, py) = self.view_to_px(f64::from(x), f64::from(y));
+                let _ = inject::move_to(px, py);
+                let _ = inject::button("left", false);
+            }
+            _ => {}
+        }
     }
 
     pub fn arm_left_drag(&mut self) {
@@ -583,6 +638,7 @@ impl AssistRuntime {
             self.pending_left_drag = false;
             self.pending_drag_end = None;
             self.mag.cancel();
+            self.clear_mag_pick_grab();
             return;
         }
         self.pending_left_drag = true;
@@ -639,6 +695,7 @@ impl AssistRuntime {
             self.pending_left_drag = false;
             self.pending_drag_end = None;
             self.mag.cancel();
+            self.clear_mag_pick_grab();
             return;
         }
         let gaze_start = action.drag_to || action.move_mode == MoveMode::Gaze;
@@ -699,6 +756,7 @@ impl AssistRuntime {
             self.mag.mark_select_deadline(self.last_ms.max(0));
         } else {
             self.mag.cancel();
+            self.clear_mag_pick_grab();
         }
     }
 
@@ -860,6 +918,7 @@ impl AssistRuntime {
             let _ = inject::button("left", false);
         }
         self.mag.cancel();
+        self.clear_mag_pick_grab();
     }
 
     pub fn apply_look_command(&mut self, name: &str) -> Option<String> {
@@ -1026,17 +1085,76 @@ pub fn startup_desktop() -> Option<SplashBitmap> {
     STARTUP_DESKTOP.get().cloned().flatten()
 }
 
-/// Capture a screen rectangle as RGBA8. Returns `None` when GDI fails.
-///
-/// The magnifier calls this every frame. Frost and the splash use
-/// [`startup_desktop`] so they do not photograph the host window.
-/// The host is excluded for the grab when capture mode is `all` or `pages`,
-/// so the live lens and mag-pick do not photograph themselves.
+/// Capture a screen rectangle as RGBA8. Overlay chrome is omitted via
+/// `WDA_EXCLUDEFROMCAPTURE`; the page host stays in the shot unless Setup → None.
 pub fn capture(x: i32, y: i32, width: i32, height: i32) -> Option<Vec<u8>> {
     if width <= 0 || height <= 0 {
         return None;
     }
     crate::overlay::with_capture_excluded(|| capture_impl(x, y, width, height))
+}
+
+const LENS_GRAB_MS: i64 = 100;
+
+impl AssistRuntime {
+    pub(crate) fn lens_pixels(
+        &mut self,
+        now_ms: i64,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Option<&[u8]> {
+        let key = (x, y, width, height);
+        let reuse = self.lens_grab.is_some()
+            && self.lens_grab_key == key
+            && self.lens_grab_at >= 0
+            && now_ms.saturating_sub(self.lens_grab_at) < LENS_GRAB_MS;
+        if !reuse {
+            self.lens_grab = capture(x, y, width, height);
+            self.lens_grab_at = now_ms;
+            self.lens_grab_key = key;
+        }
+        self.lens_grab.as_deref()
+    }
+
+    /// Qt `beginMagPick`: one static zoom of the source, grabbed before the
+    /// pick overlay paints. Overlay HWND WDA keeps pick chrome out of later shots.
+    pub(crate) fn mag_pick_pixels(
+        &mut self,
+        now_ms: i64,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+    ) -> Option<&[u8]> {
+        let key = (x, y, width, height);
+        if self.pick_grab_key != key || self.pick_grab.is_none() {
+            self.pick_grab_key = key;
+            self.pick_grab = capture(x, y, width, height);
+            self.pick_grab_at = now_ms;
+        }
+        self.pick_grab.as_deref()
+    }
+
+    fn grab_mag_pick_source(&mut self) {
+        let src = self.mag.source;
+        if src.width < 2 || src.height < 2 {
+            return;
+        }
+        let (left, top) = self.view_to_px(f64::from(src.left), f64::from(src.top));
+        let width = self.view_len_to_px(f64::from(src.width));
+        let height = self.view_len_to_px(f64::from(src.height));
+        self.pick_grab_key = (left, top, width, height);
+        self.pick_grab = capture(left, top, width, height);
+        self.pick_grab_at = self.last_ms;
+    }
+
+    pub(crate) fn clear_mag_pick_grab(&mut self) {
+        self.pick_grab = None;
+        self.pick_grab_at = -1;
+        self.pick_grab_key = (0, 0, 0, 0);
+    }
 }
 
 #[cfg(not(windows))]
@@ -1344,6 +1462,26 @@ mod tests {
     }
 
     #[test]
+    fn left_drag_pauses_aim_over_a_board() {
+        let mut runtime = AssistRuntime::new();
+        runtime.drag.begin(10, 20);
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        let pause = GazePause {
+            over_board: true,
+            ..GazePause::default()
+        };
+        runtime.tick(16, true, 80.0, 40.0, pause, screen, None, true, 800);
+        assert_eq!(runtime.drag.end_x, 10);
+        assert_eq!(runtime.drag.end_y, 20);
+        assert!(runtime.drag.is_aiming());
+        let live = GazePause::default();
+        runtime.tick(32, true, 80.0, 40.0, live, screen, None, true, 800);
+        assert_eq!(runtime.drag.end_x, 80);
+        assert_eq!(runtime.drag.end_y, 40);
+        assert!(runtime.drag.is_aiming());
+    }
+
+    #[test]
     fn open_pie_does_not_mask_over_board() {
         let cover = GazeCover {
             over_board: true,
@@ -1352,6 +1490,7 @@ mod tests {
         let pause =
             GazePause::classify(cover, false, false, false, true, false, false, false, true);
         assert!(pause.background);
+        assert!(pause.over_board);
         assert!(!pause.over_front);
         assert!(!pause.aim);
     }

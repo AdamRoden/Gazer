@@ -4,13 +4,14 @@
 
 use eframe::egui;
 use gazer_core::assist::{
-    point_on_ray, splash_nav_rect, AssistRect, ComboMouse, ComboSlice, DragChoice, LeftDrag,
-    LeftDragPhase, LookToDest, LookToMaps, LookToScroll, MagPickPhase, PieBand, PieLayout,
-    RescueState, SplashNav, SplashPhase, SplashState, TrackingLossState, SPLASH_CHIP_RADIUS,
-    SPLASH_GAZE_RADIUS, SPLASH_MINI_TOP_PAD, SPLASH_STEP_COUNT, SPLASH_WANTED_SCALE,
+    look_to_overlay_radius_px, look_to_ring_stroke_px, point_on_ray, splash_nav_rect, AssistRect,
+    ComboMouse, ComboSlice, DragChoice, LeftDrag, LeftDragPhase, LookToDest, LookToMaps,
+    LookToScroll, MagPickPhase, PieBand, PieLayout, RescueMode, RescueState, SplashNav,
+    SplashPhase, SplashState, TrackingLossState, SPLASH_CHIP_RADIUS, SPLASH_GAZE_RADIUS,
+    SPLASH_MINI_TOP_PAD, SPLASH_STEP_COUNT, SPLASH_WANTED_SCALE,
 };
 
-use crate::assist::{self, AssistRuntime, SplashBitmap};
+use crate::assist::{AssistRuntime, SplashBitmap};
 use crate::icons::Icons;
 use crate::session::Session;
 use crate::theme::{progress_on_fill, Rgba, Theme};
@@ -54,9 +55,36 @@ impl PieColors {
     }
 }
 
-fn push_hit(painted: &mut Vec<egui::Rect>, rect: egui::Rect, interactive: bool) {
+/// One assist overlay hole. `visual` pieces live on the overlay HWND.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OverlayMark {
+    pub rect: egui::Rect,
+    pub visual: bool,
+}
+
+fn push_hit(painted: &mut Vec<OverlayMark>, rect: egui::Rect, interactive: bool) {
     if interactive {
-        painted.push(rect);
+        painted.push(OverlayMark {
+            rect,
+            visual: false,
+        });
+    }
+}
+
+fn push_board(painted: &mut Vec<OverlayMark>, rect: egui::Rect) {
+    if rect.width() > 0.5 && rect.height() > 0.5 {
+        painted.push(OverlayMark {
+            rect,
+            visual: false,
+        });
+    }
+}
+
+/// Record assist chrome. The overlay HWND paints these; the host region
+/// ignores `visual` marks.
+fn push_visual(painted: &mut Vec<OverlayMark>, rect: egui::Rect) {
+    if rect.width() > 0.5 && rect.height() > 0.5 {
+        painted.push(OverlayMark { rect, visual: true });
     }
 }
 
@@ -102,6 +130,79 @@ impl PickPaint {
     }
 }
 
+/// True when the assist HWND must exist. An idle fullscreen DXGI overlay
+/// covers the monitor for DWM even with alpha 0, so other apps stop presenting
+/// until this window dirties a frame.
+#[must_use]
+pub fn chrome_visible(
+    runtime: &AssistRuntime,
+    show_magnifier: bool,
+    aim: Option<(f64, f64)>,
+    now_ms: i64,
+) -> bool {
+    if runtime.splash.active()
+        || (runtime.suspend.suspended() && !runtime.splash.active())
+        || runtime.tracking.banner_visible(now_ms)
+        || runtime.rescue.mode() != RescueMode::Hidden
+        || runtime.combo.wheel_visible()
+        || runtime.mag.phase == MagPickPhase::MagPoint
+        || runtime.mag.armed()
+        || runtime.drag.active()
+        || show_magnifier
+        || runtime.look_preview
+        || runtime.pick_flashing(now_ms)
+    {
+        return true;
+    }
+    if runtime.reticle.enabled() && runtime.reticle.position().or(aim).is_some() {
+        return true;
+    }
+    for dest in [
+        LookToDest::Scroll,
+        LookToDest::Mouse,
+        LookToDest::LeftStick,
+        LookToDest::RightStick,
+    ] {
+        let map = runtime.maps.map(dest);
+        if map.enabled() && map.has_origin() {
+            return true;
+        }
+    }
+    false
+}
+
+const TOOL_FIT_PAD: f32 = 32.0;
+
+/// Overlay HWND in layout (monitor) space. Marks are painter coords of the
+/// overlay viewport (`viewport.min` is that origin). Splash and dwell-suspend
+/// keep a desktop-sized plane; other chrome shrinks to the union plus pad.
+#[must_use]
+pub fn tool_bbox_from_marks(
+    marks: &[OverlayMark],
+    viewport: egui::Rect,
+    runtime: &AssistRuntime,
+) -> Option<egui::Rect> {
+    let (width, height) = crate::overlay::primary_points();
+    let monitor = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height));
+    if runtime.splash.active() || runtime.suspend.suspended() {
+        return Some(monitor);
+    }
+    let mut union: Option<egui::Rect> = None;
+    let shift = egui::vec2(-viewport.min.x, -viewport.min.y);
+    for mark in marks {
+        if mark.rect.width() < 0.5 || mark.rect.height() < 0.5 {
+            continue;
+        }
+        let layout = mark.rect.translate(shift);
+        union = Some(match union {
+            Some(current) => current.union(layout),
+            None => layout,
+        });
+    }
+    let fitted = union?.expand(TOOL_FIT_PAD).intersect(monitor);
+    (fitted.width() >= 1.0 && fitted.height() >= 1.0).then_some(fitted)
+}
+
 /// Draw every live assist overlay and record hit rects for the window region.
 #[allow(clippy::too_many_arguments)]
 pub fn paint(
@@ -112,7 +213,7 @@ pub fn paint(
     theme: &Theme,
     icons: &mut Icons,
     show_magnifier: bool,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
     now_ms: i64,
     aim: Option<(f64, f64)>,
     dwell_progress: f64,
@@ -141,6 +242,8 @@ pub fn paint(
         painter,
         viewport,
         &runtime.maps,
+        runtime.look_preview,
+        runtime.look_preview_dest,
         theme,
         icons,
         painted,
@@ -159,20 +262,32 @@ pub fn paint(
         );
     }
     if runtime.mag.phase == MagPickPhase::MagPoint {
-        paint_mag_pick(ui, painter, viewport, runtime, theme, aim, now_ms, &pick);
+        paint_mag_pick(
+            ui, painter, viewport, runtime, theme, aim, now_ms, &pick, painted,
+        );
     }
     if runtime.mag.phase != MagPickPhase::MagPoint {
-        paint_mouse_pick(painter, viewport, runtime, aim, now_ms, &pick);
+        paint_mouse_pick(painter, viewport, runtime, aim, now_ms, &pick, painted);
     }
     if runtime.drag.active() {
         paint_left_drag(ui, painter, viewport, &runtime.drag, theme, icons, painted);
     }
     if show_magnifier {
-        paint_magnifier(ui, painter, viewport, runtime, theme, aim, lens);
+        paint_magnifier(
+            ui, painter, viewport, runtime, theme, aim, lens, painted, now_ms,
+        );
     }
     if runtime.reticle.enabled() {
         if let Some((x, y)) = runtime.reticle.position().or(aim) {
-            paint_reticle(painter, viewport, x, y, runtime.reticle.opacity(), theme);
+            paint_reticle(
+                painter,
+                viewport,
+                x,
+                y,
+                runtime.reticle.opacity(),
+                theme,
+                painted,
+            );
         }
     }
     let _ = dwell_progress;
@@ -296,7 +411,7 @@ fn paint_splash(
     runtime: &mut AssistRuntime,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
     now_ms: i64,
     targets: &[BoardTarget],
 ) {
@@ -334,7 +449,7 @@ fn paint_splash(
             .round()
             .clamp(0.0, 255.0) as u8;
         painter.rect_filled(viewport, 0.0, with_alpha(theme.bg_main, tint_a));
-        painted.push(viewport);
+        push_board(painted, viewport);
     }
 
     let screen = splash_screen(viewport);
@@ -352,7 +467,7 @@ fn paint_splash(
             targets,
             scale,
         );
-        painted.push(mini.expand(8.0));
+        push_board(painted, mini.expand(8.0));
         if splash.spec().suspend == 1 {
             paint_splash_suspend(painter, mini, targets, scale, fade);
         }
@@ -397,7 +512,7 @@ fn paint_splash(
                         (((70.0 + 40.0 * pulse) as f64) * splash.fade_alpha()) as u8,
                     ),
                 );
-                painted.push(zone);
+                push_board(painted, zone);
             }
         }
     }
@@ -535,7 +650,7 @@ fn paint_splash_nav(
     splash: &SplashState,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
     fade: u8,
 ) {
     let screen = splash_screen(viewport);
@@ -610,7 +725,7 @@ fn paint_splash_nav(
             egui::FontId::proportional(14.0),
             with_alpha(theme.text, alpha),
         );
-        painted.push(rect);
+        push_board(painted, rect);
     }
     let _ = SPLASH_GAZE_RADIUS;
 }
@@ -725,13 +840,13 @@ fn paint_dwell_suspend(
     painter: &egui::Painter,
     viewport: egui::Rect,
     gaps: &[egui::Rect],
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
 ) {
     let border = 6.0;
     let amber = egui::Color32::from_rgba_unmultiplied(255, 170, 60, 55);
     for strip in dwell_suspend_strips(viewport, border, gaps) {
         painter.rect_filled(strip, 0.0, amber);
-        painted.push(strip);
+        push_board(painted, strip);
     }
     let hint = egui::Rect::from_center_size(
         egui::pos2(viewport.center().x, viewport.min.y + border + 16.0),
@@ -744,14 +859,14 @@ fn paint_dwell_suspend(
         egui::FontId::proportional(13.0),
         egui::Color32::from_rgba_unmultiplied(255, 200, 120, 120),
     );
-    painted.push(hint);
+    push_board(painted, hint);
 }
 
 fn paint_tracking_loss(
     painter: &egui::Painter,
     viewport: egui::Rect,
     tracking: &TrackingLossState,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
 ) {
     let rect = egui::Rect::from_center_size(
         egui::pos2(viewport.center().x, viewport.max.y - 64.0 - 42.0),
@@ -769,7 +884,7 @@ fn paint_tracking_loss(
         egui::FontId::proportional(18.0),
         egui::Color32::WHITE,
     );
-    painted.push(rect.expand(16.0));
+    push_board(painted, rect.expand(16.0));
 }
 
 fn paint_rescue(
@@ -778,7 +893,7 @@ fn paint_rescue(
     rescue: &RescueState,
     now_ms: i64,
     theme: &Theme,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
 ) {
     let screen = gazer_core::assist::AssistRect::new(
         0.0,
@@ -815,7 +930,7 @@ fn paint_rescue(
             egui::FontId::proportional(20.0),
             color32(theme.text),
         );
-        painted.push(rect.expand(12.0));
+        push_board(painted, rect.expand(12.0));
     }
 }
 
@@ -825,9 +940,11 @@ fn paint_look_maps(
     painter: &egui::Painter,
     viewport: egui::Rect,
     maps: &LookToMaps,
+    preview: bool,
+    preview_dest: LookToDest,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
     pies: PieColors,
 ) {
     for dest in [
@@ -837,10 +954,24 @@ fn paint_look_maps(
         LookToDest::RightStick,
     ] {
         let map = maps.map(dest);
-        if !map.enabled() || !map.has_origin() {
+        let preview_this = preview && dest == preview_dest;
+        if !map.enabled() && !preview_this {
             continue;
         }
-        paint_look_map(ui, painter, viewport, map, theme, icons, painted, pies);
+        if !map.has_origin() && !preview_this {
+            continue;
+        }
+        paint_look_map(
+            ui,
+            painter,
+            viewport,
+            map,
+            preview_this,
+            theme,
+            icons,
+            painted,
+            pies,
+        );
     }
 }
 
@@ -850,13 +981,18 @@ fn paint_look_map(
     painter: &egui::Painter,
     viewport: egui::Rect,
     map: &LookToScroll,
+    preview: bool,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
     pies: PieColors,
 ) {
-    let (ox, oy) = map.origin();
-    let origin = viewport.min + egui::vec2(ox as f32, oy as f32);
+    let origin = if map.has_origin() {
+        let (ox, oy) = map.origin();
+        viewport.min + egui::vec2(ox as f32, oy as f32)
+    } else {
+        viewport.center()
+    };
     if map.pie_open() {
         paint_pie(
             ui.ctx(),
@@ -895,13 +1031,46 @@ fn paint_look_map(
         );
         return;
     }
-    if !map.suspended() && map.config().chrome_inner.shown() {
-        paint_look_orb(painter, origin, map, theme);
+    if preview {
+        paint_look_rings(painter, origin, map, theme);
+        paint_look_gaze(painter, origin, map, theme);
+        if map.config().chrome_pause.shown() {
+            paint_look_activator(ui, painter, origin, map, theme, icons);
+        }
+    } else {
+        if !map.suspended() && map.config().chrome_inner.shown() {
+            paint_look_orb(painter, origin, map, theme);
+        }
+        if map.config().chrome_max.shown()
+            || (map.config().outer_deadzone_enabled && map.config().chrome_outer.shown())
+        {
+            paint_look_rings(painter, origin, map, theme);
+        }
+        if map.config().chrome_pause.shown() {
+            paint_look_activator(ui, painter, origin, map, theme, icons);
+        }
     }
-    if map.config().chrome_pause.shown() {
-        paint_look_activator(ui, painter, origin, map, theme, icons);
+    let radius = look_map_overlay_radius(map, preview);
+    push_visual(
+        painted,
+        egui::Rect::from_center_size(origin, egui::vec2(radius * 2.0, radius * 2.0)),
+    );
+}
+
+fn look_map_overlay_radius(map: &LookToScroll, preview: bool) -> f32 {
+    let cfg = map.config();
+    let hub = cfg.hub_px.max(16) as f32 + 18.0;
+    let show_rings = preview
+        || cfg.chrome_max.shown()
+        || (cfg.outer_deadzone_enabled && cfg.chrome_outer.shown());
+    if show_rings {
+        look_to_overlay_radius_px(cfg) as f32 + 24.0
+    } else if !map.suspended() && cfg.chrome_inner.shown() {
+        let falloff = (cfg.max_px - cfg.deadzone_px).max(40) as f32;
+        (cfg.deadzone_px as f32 + (falloff / 3.0).max(48.0)).max(hub) + 8.0
+    } else {
+        hub
     }
-    let _ = painted;
 }
 
 fn speed_label(map: &LookToScroll) -> String {
@@ -916,7 +1085,7 @@ fn paint_combo(
     combo: &ComboMouse,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
     pies: PieColors,
 ) {
     let (ox, oy) = combo.origin();
@@ -979,16 +1148,14 @@ fn paint_pie(
             );
         }
         if is_armed {
-            fill = with_alpha(theme.accent, 180);
+            fill = color32(theme.default_active());
         }
-        paint_wedge(
-            painter,
-            origin,
-            slice,
-            fill,
-            color32(theme.accent),
-            hover || is_armed,
-        );
+        let stroke = if is_armed {
+            color32(theme.accent_hover)
+        } else {
+            color32(theme.accent)
+        };
+        paint_wedge(painter, origin, slice, fill, stroke, hover || is_armed);
         if hover {
             paint_wedge_progress(
                 painter,
@@ -1006,7 +1173,12 @@ fn paint_pie(
             egui::Rect::from_center_size(egui::pos2(ix as f32, iy as f32), egui::vec2(side, side));
         let name = icon_for(slice.id);
         if !name.is_empty() {
-            icons.paint(ctx, painter, name, icon, Rgba::rgba(255, 255, 255, 235));
+            let fg = if is_armed {
+                theme.accent
+            } else {
+                Rgba::rgba(255, 255, 255, 235)
+            };
+            icons.paint(ctx, painter, name, icon, fg);
         }
     }
     paint_annulus(
@@ -1067,6 +1239,15 @@ fn paint_wedge(
     stroke: egui::Color32,
     thick: bool,
 ) {
+    paint_annulus_span(
+        painter,
+        origin,
+        wedge.inner as f32,
+        wedge.outer as f32,
+        wedge.start_cw,
+        wedge.span_deg,
+        fill,
+    );
     let steps = ((wedge.span_deg / 6.0).ceil() as usize).max(6);
     let mut outer = Vec::with_capacity(steps + 1);
     let mut inner = Vec::with_capacity(steps + 1);
@@ -1077,14 +1258,15 @@ fn paint_wedge(
         outer.push(egui::pos2(ox as f32, oy as f32));
         inner.push(egui::pos2(ix as f32, iy as f32));
     }
-    let mut path = outer;
-    inner.reverse();
-    path.extend(inner);
-    painter.add(egui::Shape::convex_polygon(
-        path,
-        fill,
-        egui::Stroke::new(if thick { 3.0 } else { 2.0 }, stroke),
-    ));
+    let pen = egui::Stroke::new(if thick { 3.0 } else { 2.0 }, stroke);
+    painter.add(egui::Shape::line(outer.clone(), pen));
+    painter.add(egui::Shape::line(inner.clone(), pen));
+    if let (Some(first_o), Some(first_i)) = (outer.first(), inner.first()) {
+        painter.line_segment([*first_o, *first_i], pen);
+    }
+    if let (Some(last_o), Some(last_i)) = (outer.last(), inner.last()) {
+        painter.line_segment([*last_o, *last_i], pen);
+    }
 }
 
 fn paint_progress_arc(
@@ -1119,10 +1301,16 @@ fn paint_reticle(
     y: f64,
     opacity: f64,
     theme: &Theme,
+    painted: &mut Vec<OverlayMark>,
 ) {
     let center = viewport.min + egui::vec2(x as f32, y as f32);
+    let radius = 75.0;
+    push_visual(
+        painted,
+        egui::Rect::from_center_size(center, egui::vec2(radius * 2.0, radius * 2.0)),
+    );
     let alpha = (opacity.clamp(0.05, 0.50) * 255.0).round() as u8;
-    painter.circle_filled(center, 75.0, with_alpha(theme.progress, alpha));
+    painter.circle_filled(center, radius, with_alpha(theme.progress, alpha));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1130,10 +1318,12 @@ fn paint_magnifier(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
-    runtime: &AssistRuntime,
+    runtime: &mut AssistRuntime,
     theme: &Theme,
     aim: Option<(f64, f64)>,
     lens: LensPaint,
+    painted: &mut Vec<OverlayMark>,
+    now_ms: i64,
 ) {
     let Some((x, y)) = runtime.reticle.position().or(aim) else {
         return;
@@ -1143,8 +1333,21 @@ fn paint_magnifier(
     let source = (lens_size / zoom).round().max(20.0) as i32;
     let (px, py) = runtime.view_to_px(x, y);
     let source_px = runtime.view_len_to_px(f64::from(source)).max(2);
-    if let Some(pixels) =
-        assist::capture(px - source_px / 2, py - source_px / 2, source_px, source_px)
+    let center = viewport.min + egui::vec2(x as f32, y as f32);
+    push_visual(
+        painted,
+        egui::Rect::from_center_size(center, egui::vec2(lens_size, lens_size)),
+    );
+    painter.circle_filled(center, lens_size * 0.5, egui::Color32::from_rgb(20, 24, 30));
+    if let Some(pixels) = runtime
+        .lens_pixels(
+            now_ms,
+            px - source_px / 2,
+            py - source_px / 2,
+            source_px,
+            source_px,
+        )
+        .map(|pixels| pixels.to_vec())
     {
         let image = egui::ColorImage::from_rgba_unmultiplied(
             [source_px as usize, source_px as usize],
@@ -1153,8 +1356,6 @@ fn paint_magnifier(
         let texture = ui
             .ctx()
             .load_texture("gazer-mag", image, egui::TextureOptions::LINEAR);
-        let center = viewport.min + egui::vec2(x as f32, y as f32);
-        painter.circle_filled(center, lens_size * 0.5, egui::Color32::from_rgb(20, 24, 30));
         paint_textured_ellipse(
             painter,
             texture.id(),
@@ -1162,26 +1363,26 @@ fn paint_magnifier(
             lens_size * 0.5 - 2.0,
             lens_size * 0.5 - 2.0,
         );
-        painter.circle_stroke(
-            center,
-            lens_size * 0.5 - 2.0,
-            egui::Stroke::new(3.0, color32(theme.accent)),
-        );
-        painter.line_segment(
-            [
-                center - egui::vec2(10.0, 0.0),
-                center + egui::vec2(10.0, 0.0),
-            ],
-            egui::Stroke::new(1.5, with_alpha(theme.accent, 180)),
-        );
-        painter.line_segment(
-            [
-                center - egui::vec2(0.0, 10.0),
-                center + egui::vec2(0.0, 10.0),
-            ],
-            egui::Stroke::new(1.5, with_alpha(theme.accent, 180)),
-        );
     }
+    painter.circle_stroke(
+        center,
+        lens_size * 0.5 - 2.0,
+        egui::Stroke::new(3.0, color32(theme.accent)),
+    );
+    painter.line_segment(
+        [
+            center - egui::vec2(10.0, 0.0),
+            center + egui::vec2(10.0, 0.0),
+        ],
+        egui::Stroke::new(1.5, with_alpha(theme.accent, 180)),
+    );
+    painter.line_segment(
+        [
+            center - egui::vec2(0.0, 10.0),
+            center + egui::vec2(0.0, 10.0),
+        ],
+        egui::Stroke::new(1.5, with_alpha(theme.accent, 180)),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1189,37 +1390,47 @@ fn paint_mag_pick(
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     viewport: egui::Rect,
-    runtime: &AssistRuntime,
+    runtime: &mut AssistRuntime,
     theme: &Theme,
     aim: Option<(f64, f64)>,
     now_ms: i64,
     pick: &PickPaint,
+    painted: &mut Vec<OverlayMark>,
 ) {
-    let mag = &runtime.mag;
-    let src = mag.source;
-    if src.width < 2 || src.height < 2 {
+    let dest = runtime.mag.display;
+    if dest.width < 2 || dest.height < 2 {
         return;
     }
-    let (left, top) = runtime.view_to_px(f64::from(src.left), f64::from(src.top));
-    let width = runtime.view_len_to_px(f64::from(src.width));
-    let height = runtime.view_len_to_px(f64::from(src.height));
-    if let Some(pixels) = assist::capture(left, top, width, height) {
-        let image =
-            egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &pixels);
-        let texture = ui
-            .ctx()
-            .load_texture("gazer-mag-pick", image, egui::TextureOptions::LINEAR);
-        let dest = mag.display;
-        let rect = egui::Rect::from_min_size(
-            viewport.min + egui::vec2(dest.left as f32, dest.top as f32),
-            egui::vec2(dest.width as f32, dest.height as f32),
+    let rect = egui::Rect::from_min_size(
+        viewport.min + egui::vec2(dest.left as f32, dest.top as f32),
+        egui::vec2(dest.width as f32, dest.height as f32),
+    );
+    push_visual(painted, rect);
+    let src = runtime.mag.source;
+    let texture = if src.width >= 2 && src.height >= 2 {
+        let (left, top) = runtime.view_to_px(f64::from(src.left), f64::from(src.top));
+        let width = runtime.view_len_to_px(f64::from(src.width));
+        let height = runtime.view_len_to_px(f64::from(src.height));
+        runtime
+            .mag_pick_pixels(now_ms, left, top, width, height)
+            .map(|pixels| {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [width as usize, height as usize],
+                    pixels,
+                );
+                ui.ctx()
+                    .load_texture("gazer-mag-pick", image, egui::TextureOptions::LINEAR)
+            })
+    } else {
+        None
+    };
+    if runtime.mag.round_window {
+        painter.circle_filled(
+            rect.center(),
+            rect.width().min(rect.height()) * 0.5,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
         );
-        if mag.round_window {
-            painter.circle_filled(
-                rect.center(),
-                rect.width().min(rect.height()) * 0.5,
-                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
-            );
+        if let Some(texture) = texture.as_ref() {
             paint_textured_ellipse(
                 painter,
                 texture.id(),
@@ -1227,48 +1438,50 @@ fn paint_mag_pick(
                 rect.width() * 0.5 - 1.5,
                 rect.height() * 0.5 - 1.5,
             );
-            painter.circle_stroke(
-                rect.center(),
-                rect.width().min(rect.height()) * 0.5 - 1.5,
-                egui::Stroke::new(3.0, color32(theme.progress)),
-            );
-        } else {
-            painter.rect_filled(
-                rect,
-                0.0,
-                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
-            );
+        }
+        painter.circle_stroke(
+            rect.center(),
+            rect.width().min(rect.height()) * 0.5 - 1.5,
+            egui::Stroke::new(3.0, color32(theme.progress)),
+        );
+    } else {
+        painter.rect_filled(
+            rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 180),
+        );
+        if let Some(texture) = texture.as_ref() {
             painter.image(
                 texture.id(),
                 rect,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
-            painter.rect_stroke(
-                rect,
-                0.0,
-                egui::Stroke::new(3.0, color32(theme.progress)),
-                egui::StrokeKind::Inside,
-            );
         }
-        painter.text(
-            egui::pos2(rect.center().x, rect.top() + 18.0),
-            egui::Align2::CENTER_CENTER,
-            "Dwell to pick point (static zoom)",
-            egui::FontId::proportional(14.0),
-            egui::Color32::WHITE,
+        painter.rect_stroke(
+            rect,
+            0.0,
+            egui::Stroke::new(3.0, color32(theme.progress)),
+            egui::StrokeKind::Inside,
         );
-        if let Some((gx, gy)) = aim {
-            let local = viewport.min + egui::vec2(gx as f32, gy as f32);
-            if rect.contains(local) {
-                paint_pick_style(
-                    painter,
-                    local,
-                    pick,
-                    mag.progress(),
-                    runtime.pick_flashing(now_ms),
-                );
-            }
+    }
+    painter.text(
+        egui::pos2(rect.center().x, rect.top() + 18.0),
+        egui::Align2::CENTER_CENTER,
+        "Dwell to pick point (static zoom)",
+        egui::FontId::proportional(14.0),
+        egui::Color32::WHITE,
+    );
+    if let Some((gx, gy)) = aim {
+        let local = viewport.min + egui::vec2(gx as f32, gy as f32);
+        if rect.contains(local) {
+            paint_pick_style(
+                painter,
+                local,
+                pick,
+                runtime.mag.progress(),
+                runtime.pick_flashing(now_ms),
+            );
         }
     }
 }
@@ -1280,6 +1493,7 @@ fn paint_mouse_pick(
     aim: Option<(f64, f64)>,
     now_ms: i64,
     pick: &PickPaint,
+    painted: &mut Vec<OverlayMark>,
 ) {
     let flashing = runtime.pick_flashing(now_ms);
     let at = if flashing {
@@ -1293,6 +1507,10 @@ fn paint_mouse_pick(
         return;
     };
     let center = viewport.min + egui::vec2(x as f32, y as f32);
+    push_visual(
+        painted,
+        egui::Rect::from_center_size(center, egui::vec2(64.0, 64.0)),
+    );
     let progress = if runtime.mag.armed() {
         runtime.mag.progress()
     } else {
@@ -1460,10 +1678,11 @@ fn paint_left_drag(
     drag: &LeftDrag,
     theme: &Theme,
     icons: &mut Icons,
-    painted: &mut Vec<egui::Rect>,
+    painted: &mut Vec<OverlayMark>,
 ) {
     let start = viewport.min + egui::vec2(drag.start_x as f32, drag.start_y as f32);
-    let end = viewport.min + egui::vec2(drag.end_x as f32, drag.end_y as f32);
+    let end = viewport.min + egui::vec2(drag.tip_x as f32, drag.tip_y as f32);
+    push_visual(painted, drag_line_bounds(start, end));
     paint_dotted_arrow(painter, start, end, color32(theme.accent));
     painter.circle_stroke(start, 9.0, egui::Stroke::new(2.0, egui::Color32::BLACK));
     painter.circle_filled(start, 9.0, color32(theme.accent));
@@ -1550,6 +1769,101 @@ fn paint_left_drag(
             );
         }
     }
+}
+
+fn drag_line_bounds(start: egui::Pos2, end: egui::Pos2) -> egui::Rect {
+    egui::Rect::from_two_pos(start, end).expand(28.0)
+}
+
+fn paint_look_rings(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    map: &LookToScroll,
+    theme: &Theme,
+) {
+    let cfg = map.config();
+    let inner = cfg.chrome_inner;
+    let max_part = cfg.chrome_max;
+    let outer_part = cfg.chrome_outer;
+    let dz = cfg.deadzone_px.max(1) as f32;
+    let max_r = (cfg.deadzone_px + 1).max(cfg.max_px) as f32;
+    let outer = (cfg.max_px + 1).max(cfg.outer_deadzone_px) as f32;
+    let gain = map.last_gain() as f32;
+    let a_ramp = (28.0 + 36.0 * gain).round().clamp(0.0, 255.0) as u8;
+    let accent = theme.progress;
+    let overlay_r = look_to_overlay_radius_px(cfg) as f32 + 24.0;
+    if cfg.outer_deadzone_enabled && outer_part.shown() && outer > max_r + 0.5 {
+        if outer_part.fill && overlay_r > outer + 0.5 {
+            paint_annulus(painter, origin, outer, overlay_r, with_alpha(accent, 22));
+        }
+        if outer_part.border {
+            painter.circle_stroke(
+                origin,
+                outer,
+                egui::Stroke::new(
+                    look_to_ring_stroke_px(f64::from(outer)) as f32,
+                    with_alpha(accent, 90),
+                ),
+            );
+        }
+    }
+    if max_part.shown() {
+        if max_part.fill {
+            if cfg.outer_deadzone_enabled && outer > max_r + 0.5 {
+                paint_annulus(painter, origin, max_r, outer, with_alpha(accent, 42));
+            }
+            paint_annulus(painter, origin, dz, max_r, with_alpha(accent, a_ramp));
+        }
+        if max_part.border {
+            painter.circle_stroke(
+                origin,
+                max_r,
+                egui::Stroke::new(
+                    look_to_ring_stroke_px(f64::from(max_r)) as f32,
+                    with_alpha(accent, 170),
+                ),
+            );
+        }
+    }
+    if inner.shown() {
+        if inner.fill {
+            painter.circle_filled(origin, dz, with_alpha(accent, 36));
+        }
+        if inner.border {
+            painter.circle_stroke(
+                origin,
+                dz,
+                egui::Stroke::new(
+                    look_to_ring_stroke_px(f64::from(dz)) as f32,
+                    with_alpha(accent, 200),
+                ),
+            );
+        }
+    }
+}
+
+fn paint_look_gaze(painter: &egui::Painter, origin: egui::Pos2, map: &LookToScroll, theme: &Theme) {
+    let (gx, gy) = map.last_offset();
+    let dist = (gx * gx + gy * gy).sqrt();
+    if dist < 1.0 {
+        return;
+    }
+    let tip = origin + egui::vec2(gx as f32, gy as f32);
+    let accent = theme.progress;
+    painter.line_segment(
+        [origin, tip],
+        egui::Stroke::new(1.6, with_alpha(accent, 140)),
+    );
+    let fill_a = (80.0 + 140.0 * map.last_gain()).round().clamp(0.0, 255.0) as u8;
+    painter.circle_filled(tip, 6.0, with_alpha(accent, fill_a));
+    painter.circle_stroke(
+        tip,
+        6.0,
+        egui::Stroke::new(
+            1.4,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 200),
+        ),
+    );
 }
 
 fn paint_look_orb(painter: &egui::Painter, origin: egui::Pos2, map: &LookToScroll, theme: &Theme) {
@@ -1711,24 +2025,15 @@ fn paint_wedge_progress(
     if span <= 0.2 {
         return;
     }
-    let steps = ((span / 6.0).ceil() as usize).max(4);
-    let mut outer = Vec::with_capacity(steps + 1);
-    let mut inner = Vec::with_capacity(steps + 1);
-    for index in 0..=steps {
-        let deg = wedge.start_cw + span * (index as f64 / steps as f64);
-        let (ox, oy) = point_on_ray(f64::from(origin.x), f64::from(origin.y), deg, wedge.outer);
-        let (ix, iy) = point_on_ray(f64::from(origin.x), f64::from(origin.y), deg, wedge.inner);
-        outer.push(egui::pos2(ox as f32, oy as f32));
-        inner.push(egui::pos2(ix as f32, iy as f32));
-    }
-    let mut path = outer;
-    inner.reverse();
-    path.extend(inner);
-    painter.add(egui::Shape::convex_polygon(
-        path,
+    paint_annulus_span(
+        painter,
+        origin,
+        wedge.inner as f32,
+        wedge.outer as f32,
+        wedge.start_cw,
+        span,
         with_alpha_color(color, 90),
-        egui::Stroke::NONE,
-    ));
+    );
 }
 
 fn paint_annulus(
@@ -1868,6 +2173,7 @@ fn with_alpha_color(color: egui::Color32, alpha: u8) -> egui::Color32 {
 #[cfg(test)]
 mod tests {
     use super::{dwell_suspend_strips, unpause_gap_rects};
+    use crate::assist::AssistRuntime;
     use eframe::egui;
     use gazer_core::assist::{splash_hit_nav, splash_nav_rect, AssistRect, SplashNav, SplashState};
     use gazer_core::page::{layout_scene, load_page_file, BoardScreen};
@@ -1947,7 +2253,34 @@ mod tests {
     }
 
     #[test]
-    fn visual_overlays_stay_out_of_the_window_hit_region() {
+    fn drag_line_bounds_cover_the_shaft_and_arrow() {
+        let start = egui::pos2(100.0, 100.0);
+        let end = egui::pos2(400.0, 220.0);
+        let bounds = super::drag_line_bounds(start, end);
+        assert!(bounds.contains(start));
+        assert!(bounds.contains(end));
+        assert!(bounds.width() >= 300.0);
+        assert!(bounds.height() >= 28.0 * 2.0);
+    }
+
+    #[test]
+    fn look_map_overlay_radius_grows_for_enabled_max_ring() {
+        let mut map = gazer_core::assist::LookToScroll::new(gazer_core::assist::LookToDest::Scroll);
+        map.set_enabled(true);
+        map.set_origin(200.0, 200.0);
+        let live = super::look_map_overlay_radius(&map, false);
+        assert!(
+            live >= map.config().max_px as f32,
+            "enabled Max chrome must join the HWND region, got {live}"
+        );
+        let preview = super::look_map_overlay_radius(&map, true);
+        assert!(preview >= live);
+        let hub = map.config().hub_px as f32;
+        assert!(live > hub);
+    }
+
+    #[test]
+    fn visual_overlays_join_the_window_region() {
         let mut painted = Vec::new();
         let reticle =
             egui::Rect::from_center_size(egui::pos2(400.0, 300.0), egui::vec2(150.0, 150.0));
@@ -1958,10 +2291,72 @@ mod tests {
         super::push_hit(&mut painted, pick, false);
         assert!(
             painted.is_empty(),
-            "reticle, magnifier lens, and pick marker must pass clicks through"
+            "non-interactive pies still skip the hit list"
+        );
+        super::push_visual(&mut painted, reticle);
+        super::push_visual(&mut painted, lens);
+        super::push_visual(&mut painted, pick);
+        assert_eq!(
+            painted
+                .iter()
+                .map(|mark| (mark.rect, mark.visual))
+                .collect::<Vec<_>>(),
+            vec![(reticle, true), (lens, true), (pick, true)]
         );
         let fan = egui::Rect::from_center_size(egui::pos2(520.0, 300.0), egui::vec2(80.0, 80.0));
         super::push_hit(&mut painted, fan, true);
-        assert_eq!(painted, vec![fan]);
+        assert_eq!(
+            painted
+                .iter()
+                .map(|mark| (mark.rect, mark.visual))
+                .collect::<Vec<_>>(),
+            vec![(reticle, true), (lens, true), (pick, true), (fan, false)]
+        );
+    }
+
+    #[test]
+    fn idle_assist_does_not_need_the_overlay_hwnd() {
+        let runtime = AssistRuntime::new();
+        assert!(!super::chrome_visible(&runtime, false, None, 0));
+        assert!(!super::chrome_visible(
+            &runtime,
+            false,
+            Some((100.0, 100.0)),
+            0
+        ));
+        assert!(super::chrome_visible(
+            &runtime,
+            true,
+            Some((100.0, 100.0)),
+            0
+        ));
+    }
+
+    #[test]
+    fn overlay_bbox_maps_painter_marks_into_layout_space() {
+        let runtime = AssistRuntime::new();
+        let viewport =
+            egui::Rect::from_min_size(egui::pos2(-40.0, -80.0), egui::vec2(1920.0, 1080.0));
+        let mark = super::OverlayMark {
+            rect: egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(100.0, 50.0)),
+            visual: true,
+        };
+        let bbox = super::tool_bbox_from_marks(&[mark], viewport, &runtime).unwrap();
+        assert!(bbox.min.x <= 50.0 - 32.0 + 0.01);
+        assert!(bbox.min.y <= 100.0 - 32.0 + 0.01);
+        assert!(bbox.max.x >= 150.0 + 32.0 - 0.01);
+        assert!(bbox.max.y >= 150.0 + 32.0 - 0.01);
+        assert!(super::tool_bbox_from_marks(&[], viewport, &runtime).is_none());
+    }
+
+    #[test]
+    fn splash_keeps_a_monitor_sized_overlay() {
+        let mut runtime = AssistRuntime::new();
+        runtime.play_splash();
+        let viewport = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0));
+        let bbox = super::tool_bbox_from_marks(&[], viewport, &runtime).unwrap();
+        let (width, height) = crate::overlay::primary_points();
+        assert!((bbox.width() - width).abs() < 0.5);
+        assert!((bbox.height() - height).abs() < 0.5);
     }
 }

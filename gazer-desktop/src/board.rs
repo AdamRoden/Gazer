@@ -1,9 +1,10 @@
 //! The dock from `resources/layouts/main.xml`, drawn on the window.
 //!
-//! The page is placed on the whole viewport, which is the fullscreen overlay.
-//! A click hits the painted rect. Tobii gaze, when a tracker is connected, hits
-//! the dwell box. Otherwise the pointer does. Speak-page keys edit that page's
-//! phrase. Mouse clicks, moves, and scrolls are sent. Gamepad steps wait for ViGEm.
+//! Boards layout in monitor space even when the host HWND is fitted to chrome
+//! (`overlay::layout_viewport`). A click hits the painted rect. Tobii gaze,
+//! when a tracker is connected, hits the dwell box. Otherwise the pointer does.
+//! Speak-page keys edit that page's phrase. Mouse clicks, moves, and scrolls
+//! are sent. Gamepad steps wait for ViGEm.
 
 use std::collections::HashMap;
 
@@ -114,6 +115,7 @@ pub struct BoardView {
     grow_end: i32,
     grow_scale: f32,
     pending_inbound: Vec<String>,
+    tool_bbox: Option<egui::Rect>,
 }
 
 impl BoardView {
@@ -193,6 +195,7 @@ impl BoardView {
             grow_end: -1,
             grow_scale: 1.0,
             pending_inbound: Vec::new(),
+            tool_bbox: None,
         }
     }
 
@@ -815,7 +818,7 @@ impl BoardView {
     }
 
     pub fn ui(&mut self, ui: &mut egui::Ui, phrase: &mut Phrase) {
-        let viewport = ui.ctx().content_rect();
+        let viewport = overlay::layout_viewport(ui.ctx().content_rect());
         let (response, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::click());
         let screen = board_screen(viewport);
         if let Some(error) = self.stack.error() {
@@ -1192,7 +1195,7 @@ impl BoardView {
             &theme,
             &mut self.head_preview,
         );
-        self.paint_assist(ui, &painter, viewport, snap.progress, &layout.targets);
+        self.paint_assist_overlay(ui, &painter, viewport, snap.progress, &layout.targets);
         if self.preview_open {
             paint_floating_preview(
                 ui.ctx(),
@@ -1895,6 +1898,9 @@ impl BoardView {
         {
             self.session.set_look_to_right(false);
         }
+        if !self.assist.combo.enabled() {
+            self.session.set_combo_mouse(false);
+        }
         self.session.set_click_loop(self.assist.click_loop_armed());
         self.apply_tracking_safety(now_ms);
     }
@@ -2013,7 +2019,7 @@ impl BoardView {
         false
     }
 
-    fn paint_assist(
+    fn paint_assist_overlay(
         &mut self,
         ui: &mut egui::Ui,
         painter: &egui::Painter,
@@ -2021,9 +2027,65 @@ impl BoardView {
         dwell_progress: f64,
         targets: &[BoardTarget],
     ) {
+        let show_mag = self.session.show_magnifier();
+        if !crate::overlays::chrome_visible(&self.assist, show_mag, self.last_aim, self.now_ms) {
+            self.tool_bbox = None;
+            overlay::release_tool_hwnd();
+            return;
+        }
+        let (origin_x, origin_y) = overlay::host_origin_points();
+        let (width, height) = overlay::primary_points();
+        let bbox = self.tool_bbox.unwrap_or_else(|| {
+            egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, height))
+        });
+        let builder = egui::ViewportBuilder::default()
+            .with_title(overlay::TOOL_WINDOW_TITLE)
+            .with_position([origin_x + bbox.min.x, origin_y + bbox.min.y])
+            .with_inner_size([bbox.width().max(1.0), bbox.height().max(1.0)])
+            .with_decorations(false)
+            .with_transparent(true)
+            .with_always_on_top()
+            .with_taskbar(false)
+            .with_mouse_passthrough(true);
+        ui.ctx().show_viewport_immediate(
+            egui::ViewportId::from_hash_of("gazer-overlay"),
+            builder,
+            |ui, class| {
+                let join_host = class == egui::ViewportClass::EmbeddedWindow;
+                if join_host {
+                    self.paint_assist(ui, painter, viewport, dwell_progress, targets, true);
+                    return;
+                }
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::NONE)
+                    .show(ui, |ui| {
+                        overlay::sync_tool_window();
+                        let painter = ui.painter().clone();
+                        let local = ui.max_rect();
+                        let viewport = egui::Rect::from_min_size(
+                            egui::pos2(local.min.x - bbox.min.x, local.min.y - bbox.min.y),
+                            egui::vec2(width, height),
+                        );
+                        self.paint_assist(ui, &painter, viewport, dwell_progress, targets, false);
+                    });
+            },
+        );
+    }
+
+    fn paint_assist(
+        &mut self,
+        ui: &mut egui::Ui,
+        painter: &egui::Painter,
+        viewport: egui::Rect,
+        dwell_progress: f64,
+        targets: &[BoardTarget],
+        join_host: bool,
+    ) {
         let theme = Theme::from_settings(self.session.settings_doc());
         let mut assist_painted = Vec::new();
         let pause_gaps = crate::overlays::unpause_gap_rects(viewport, targets);
+        self.assist.look_preview = self.session.look_to_preview();
+        self.assist.look_preview_dest = self.session.look_to_preview_dest();
         crate::overlays::paint(
             ui,
             painter,
@@ -2045,8 +2107,29 @@ impl BoardView {
             targets,
             &pause_gaps,
         );
-        self.painted
-            .extend(assist_painted.into_iter().map(PaintedRegion::rect));
+        if !join_host {
+            let regions: Vec<PaintedRegion> = assist_painted
+                .iter()
+                .map(|mark| {
+                    if mark.visual {
+                        PaintedRegion::visual(mark.rect)
+                    } else {
+                        PaintedRegion::rect(mark.rect)
+                    }
+                })
+                .collect();
+            overlay::apply_tool_region(&regions, ui.ctx().pixels_per_point());
+            self.tool_bbox =
+                crate::overlays::tool_bbox_from_marks(&assist_painted, viewport, &self.assist);
+            return;
+        }
+        self.painted.extend(assist_painted.into_iter().map(|mark| {
+            if mark.visual {
+                PaintedRegion::visual(mark.rect)
+            } else {
+                PaintedRegion::rect(mark.rect)
+            }
+        }));
     }
 
     fn run_assist_tool(&mut self, name: &str) -> String {
@@ -3632,19 +3715,39 @@ fn paint_frost_backdrop(
     if frost.size.x < 1.0 || frost.size.y < 1.0 || rect.width() < 1.0 || rect.height() < 1.0 {
         return;
     }
-    let uv = egui::Rect::from_min_max(
-        egui::pos2(
-            ((rect.left() - frost.origin.x) / frost.size.x).clamp(0.0, 1.0),
-            ((rect.top() - frost.origin.y) / frost.size.y).clamp(0.0, 1.0),
-        ),
-        egui::pos2(
-            ((rect.right() - frost.origin.x) / frost.size.x).clamp(0.0, 1.0),
-            ((rect.bottom() - frost.origin.y) / frost.size.y).clamp(0.0, 1.0),
-        ),
-    );
-    let clipped = painter.with_clip_rect(rect);
-    clipped.image(texture, rect, uv, egui::Color32::WHITE);
-    let _ = corners;
+    let points = rounded_rect_points(rect, corners);
+    if points.len() < 3 {
+        return;
+    }
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let uv_of = |pos: egui::Pos2| frost_uv(pos, frost.origin, frost.size);
+    let center = rect.center();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: uv_of(center),
+        color: egui::Color32::WHITE,
+    });
+    for point in &points {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: *point,
+            uv: uv_of(*point),
+            color: egui::Color32::WHITE,
+        });
+    }
+    let n = points.len() as u32;
+    for index in 1..=n {
+        let next = if index == n { 1 } else { index + 1 };
+        mesh.add_triangle(0, index, next);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// Map a chip point onto the frosted desktop texture.
+pub(crate) fn frost_uv(pos: egui::Pos2, origin: egui::Pos2, size: egui::Vec2) -> egui::Pos2 {
+    egui::pos2(
+        ((pos.x - origin.x) / size.x).clamp(0.0, 1.0),
+        ((pos.y - origin.y) / size.y).clamp(0.0, 1.0),
+    )
 }
 
 /// Cached or requested frost underlay identity.
@@ -6166,6 +6269,12 @@ mod tests {
             }
         ));
         assert!(!frost_should_refresh(live, live));
+        let origin = egui::pos2(0.0, 0.0);
+        let size = egui::vec2(1920.0, 1080.0);
+        let chip = egui::pos2(810.0, 880.0);
+        let uv = frost_uv(chip, origin, size);
+        assert!(uv.x > 0.4 && uv.x < 0.5);
+        assert!(uv.y > 0.8 && uv.y < 0.85);
         assert!(frost_should_refresh(
             live,
             FrostStamp {
@@ -6288,6 +6397,52 @@ mod tests {
         assert_eq!(icon_tint_for(&target, theme.text, &theme), theme.accent);
         target.icon_tint.clear();
         assert_eq!(icon_tint_for(&target, theme.text, &theme), theme.text);
+    }
+
+    #[test]
+    fn combo_cancel_clears_the_session_flag() {
+        let mut board = BoardView::load_dock();
+        board.session.toggle("comboMouse");
+        assert!(board.session.combo_mouse());
+        let profile =
+            gazer_core::assist::GazeFollowProfile::from_token(board.session.mag_follow_token());
+        board.assist.sync_flags(
+            false,
+            false,
+            false,
+            false,
+            board.session.combo_mouse(),
+            board.session.gaze_follow(),
+            board.session.show_reticle(),
+            board.session.mag_pick(),
+            board.session.click_loop(),
+            board.session.dwell_suspended(),
+            profile,
+            board.session.mag_pick_dwell_ms(),
+            board.session.mouse_move_dwell_ms(),
+        );
+        assert!(board.assist.combo.enabled());
+        board.assist.combo.set_enabled(false);
+        if !board.assist.combo.enabled() {
+            board.session.set_combo_mouse(false);
+        }
+        board.assist.sync_flags(
+            false,
+            false,
+            false,
+            false,
+            board.session.combo_mouse(),
+            board.session.gaze_follow(),
+            board.session.show_reticle(),
+            board.session.mag_pick(),
+            board.session.click_loop(),
+            board.session.dwell_suspended(),
+            profile,
+            board.session.mag_pick_dwell_ms(),
+            board.session.mouse_move_dwell_ms(),
+        );
+        assert!(!board.session.combo_mouse());
+        assert!(!board.assist.combo.enabled());
     }
 
     #[test]

@@ -269,6 +269,7 @@ impl SpeakApp {
             return;
         }
         self.host_monitor = monitor.index;
+        self.overlay.clear_fit();
         let (width, height) = overlay::primary_points();
         let (origin_x, origin_y) = overlay::host_origin_points();
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(
@@ -376,6 +377,11 @@ impl eframe::App for SpeakApp {
         }
         visible.extend(self.board.painted().iter().copied());
         self.overlay.apply(&visible, ui.ctx().pixels_per_point());
+        if self.tools_open {
+            self.overlay.fit_host_to_monitor(ui.ctx());
+        } else {
+            self.overlay.fit_host_window(ui.ctx(), &visible);
+        }
     }
 }
 

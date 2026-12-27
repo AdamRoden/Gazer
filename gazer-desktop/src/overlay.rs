@@ -1,4 +1,11 @@
-//! The screen-sized window, clipped to the tools panel and the dock chips.
+//! The screen-sized host, clipped to boards, plus a click-through overlay HWND.
+//!
+//! Qt paints boards on `PageHostWindow` (capturable) and assist chrome on
+//! separate `OverlaySurface` HWNDs (`WS_EX_TRANSPARENT` +
+//! `WDA_EXCLUDEFROMCAPTURE`). Rust matches that split: this host keeps keys and
+//! pages; [`TOOL_WINDOW_TITLE`] is the assist overlay (mag, pick, reticle, drag
+//! line, pies). The overlay is omitted from grabs; the host is not, unless Setup
+//! → None.
 //!
 //! The swapchain clears transparent. wgpu's Win32 HWND swapchain only supports
 //! an opaque alpha mode, so that clear covers the monitor in black. On Windows
@@ -6,20 +13,22 @@
 //! keeps premultiplied alpha. That visual shows the desktop when the HWND has
 //! no redirection bitmap and no system backdrop. eframe cannot ask winit for
 //! `WS_EX_NOREDIRECTIONBITMAP`, so [`install_transparent_window`] puts the bit
-//! back on every style write for this host. winit still turns on blur-behind and
-//! the auto backdrop; both are cleared once the host exists. Do not call
-//! `DwmExtendFrameIntoClientArea`. The window region leaves the desktop
-//! clickable. The HWND is found once. The region is replaced only when those
-//! shapes change. The host is a tool window that does not activate, stays
-//! topmost, and can be omitted from screen capture.
+//! back on every style write for Gazer windows. winit still turns on blur-behind
+//! and the auto backdrop; both are cleared once the window exists. Do not call
+//! `DwmExtendFrameIntoClientArea`. The host HWND is sized to the painted
+//! boards (`PageHostWindow::fitToChrome`) so the DirectComposition visual is
+//! not a fullscreen plane. The overlay HWND is created only while assist
+//! chrome is live, click-through, and clipped to that chrome.
 
 use eframe::egui;
 
 #[path = "overlay_capture.rs"]
 mod capture;
+#[cfg(test)]
+pub use capture::CaptureExclusionGuard;
 pub use capture::{
     input_focus_enabled, live_capture, set_input_focus, set_live_capture, with_capture_excluded,
-    CaptureExclusionGuard, CaptureMode,
+    CaptureMode,
 };
 
 #[path = "overlay_monitors.rs"]
@@ -32,14 +41,21 @@ pub use monitors::{
     select_monitor, selected_monitor, virtual_desktop, work_area_points, MonitorInfo, ScreenRect,
 };
 
-const WDA_NONE: u32 = 0;
-const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
+pub(super) const WDA_NONE: u32 = 0;
+pub(super) const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
+
+/// Title of the assist overlay HWND. `CreateWindowExW` stamps this the same
+/// way as the host so DirectComposition keeps alpha.
+pub const TOOL_WINDOW_TITLE: &str = "Gazer Overlay";
 
 /// One painted host piece. Corner radii are in egui points: nw, ne, se, sw.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaintedRegion {
     pub rect: egui::Rect,
     pub corners: [f32; 4],
+    /// Assist chrome painted on the overlay HWND. The host region ignores
+    /// these so boards stay capturable and clickable.
+    pub visual: bool,
 }
 
 impl PaintedRegion {
@@ -47,11 +63,24 @@ impl PaintedRegion {
         Self {
             rect,
             corners: [0.0; 4],
+            visual: false,
+        }
+    }
+
+    pub fn visual(rect: egui::Rect) -> Self {
+        Self {
+            rect,
+            corners: [0.0; 4],
+            visual: true,
         }
     }
 
     pub fn rounded(rect: egui::Rect, corners: [f32; 4]) -> Self {
-        Self { rect, corners }
+        Self {
+            rect,
+            corners,
+            visual: false,
+        }
     }
 }
 
@@ -82,6 +111,7 @@ pub struct Overlay {
     restack_at: std::time::Instant,
     chrome_applied: bool,
     capture: CaptureMode,
+    last_fit: Option<(egui::Pos2, egui::Vec2)>,
 }
 
 impl Overlay {
@@ -92,6 +122,7 @@ impl Overlay {
             restack_at: std::time::Instant::now(),
             chrome_applied: false,
             capture: CaptureMode::All,
+            last_fit: None,
         }
     }
 
@@ -122,11 +153,12 @@ impl Overlay {
             self.chrome_applied = true;
         }
         if self.restack_at.elapsed() >= std::time::Duration::from_millis(300) {
-            restack(hwnd);
+            restack_band();
             self.restack_at = std::time::Instant::now();
         }
         let pixels: Vec<PixelRegion> = regions
             .iter()
+            .filter(|region| !region.visual)
             .filter_map(|region| PixelRegion::from_points(*region, pixels_per_point))
             .collect();
         if pixels == self.last {
@@ -140,7 +172,110 @@ impl Overlay {
             self.chrome_applied = false;
         }
     }
+
+    /// Size the host to the painted boards, matching Qt `fitToChrome`.
+    pub fn fit_host_window(&mut self, ctx: &egui::Context, regions: &[PaintedRegion]) {
+        let Some(local) = fitted_host_rect(regions, HOST_FIT_PAD) else {
+            return;
+        };
+        let (wx, wy) = window_origin_points().unwrap_or_else(host_origin_points);
+        self.send_fit(
+            ctx,
+            egui::pos2(wx + local.min.x, wy + local.min.y),
+            local.size().max(egui::vec2(1.0, 1.0)),
+        );
+    }
+
+    /// Restore the host to the selected monitor. Used while the tools window is open.
+    pub fn fit_host_to_monitor(&mut self, ctx: &egui::Context) {
+        let (width, height) = primary_points();
+        let (x, y) = host_origin_points();
+        self.send_fit(ctx, egui::pos2(x, y), egui::vec2(width, height));
+    }
+
+    pub fn clear_fit(&mut self) {
+        self.last_fit = None;
+    }
+
+    fn send_fit(&mut self, ctx: &egui::Context, pos: egui::Pos2, size: egui::Vec2) {
+        if let Some((last_pos, last_size)) = self.last_fit {
+            if (last_pos - pos).length() < FIT_EPS && (last_size - size).length() < FIT_EPS {
+                return;
+            }
+        }
+        self.last_fit = Some((pos, size));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+    }
 }
+
+const HOST_FIT_PAD: f32 = 16.0;
+const FIT_EPS: f32 = 0.5;
+
+/// Union of host (non-visual) painted rects plus pad, in painter points.
+#[must_use]
+pub fn fitted_host_rect(regions: &[PaintedRegion], pad: f32) -> Option<egui::Rect> {
+    let mut union: Option<egui::Rect> = None;
+    for region in regions.iter().filter(|region| !region.visual) {
+        if region.rect.width() < 0.5 || region.rect.height() < 0.5 {
+            continue;
+        }
+        union = Some(match union {
+            Some(current) => current.union(region.rect),
+            None => region.rect,
+        });
+    }
+    Some(union?.expand(pad.max(0.0)))
+}
+
+/// Layout space for boards: the selected monitor, even when the host HWND is
+/// smaller. Without a live host, `content` is used unchanged (tests).
+#[must_use]
+pub fn layout_viewport(content: egui::Rect) -> egui::Rect {
+    let Some((wx, wy)) = window_origin_points() else {
+        return content;
+    };
+    let (mw, mh) = primary_points();
+    let (mx, my) = host_origin_points();
+    egui::Rect::from_min_size(
+        egui::pos2(content.min.x - (wx - mx), content.min.y - (wy - my)),
+        egui::vec2(mw, mh),
+    )
+}
+
+/// Clip the assist overlay HWND to its painted chrome.
+pub fn apply_tool_region(regions: &[PaintedRegion], pixels_per_point: f32) {
+    #[cfg(windows)]
+    {
+        let hwnd = tool_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        let pixels: Vec<PixelRegion> = regions
+            .iter()
+            .filter_map(|region| PixelRegion::from_points(*region, pixels_per_point))
+            .collect();
+        let id = hwnd as usize;
+        if let Ok(last) = TOOL_LAST.lock() {
+            if last.0 == id && last.1 == pixels {
+                return;
+            }
+        }
+        if set_region(hwnd, &pixels) {
+            if let Ok(mut last) = TOOL_LAST.lock() {
+                *last = (id, pixels);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (regions, pixels_per_point);
+    }
+}
+
+#[cfg(windows)]
+static TOOL_LAST: std::sync::Mutex<(usize, Vec<PixelRegion>)> =
+    std::sync::Mutex::new((0, Vec::new()));
 
 /// Adjacent corner pairs scale together when they overflow a side.
 pub(crate) fn fit_corner_radii(width: f32, height: f32, radii: [f32; 4]) -> [f32; 4] {
@@ -233,7 +368,7 @@ impl PixelRegion {
 }
 
 #[cfg(windows)]
-fn hwnd_alive(hwnd: usize) -> bool {
+pub(super) fn hwnd_alive(hwnd: usize) -> bool {
     unsafe { IsWindow(hwnd as *mut std::ffi::c_void) != 0 }
 }
 
@@ -385,11 +520,86 @@ fn restack(hwnd: *mut std::ffi::c_void) {
     }
 }
 
+/// Host then overlay, matching Qt `restackGazerBand` (overlays in front).
+#[cfg(windows)]
+fn restack_band() {
+    let host = host_hwnd();
+    let overlay = tool_hwnd();
+    if !host.is_null() {
+        restack(host);
+    }
+    if !overlay.is_null() {
+        restack(overlay);
+    }
+}
+
+#[cfg(not(windows))]
+fn restack_band() {}
+
+#[cfg(windows)]
+fn is_click_through(hwnd: *mut std::ffi::c_void) -> bool {
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TRANSPARENT != 0 }
+}
+
+#[cfg(windows)]
+fn apply_click_through(hwnd: *mut std::ffi::c_void) {
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TRANSPARENT: isize = 0x0000_0020;
+    const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
+    const WS_EX_NOACTIVATE: isize = 0x0800_0000;
+    const WS_EX_TOPMOST: isize = 0x0000_0008;
+    const WS_EX_APPWINDOW: isize = 0x0004_0000;
+    unsafe {
+        let mut ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        ex |= WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        ex &= !WS_EX_APPWINDOW;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        SetWindowPos(
+            hwnd,
+            (-1isize) as *mut std::ffi::c_void,
+            0,
+            0,
+            0,
+            0,
+            0x0001 | 0x0002 | 0x0010 | 0x0020,
+        );
+    }
+}
+
+#[cfg(windows)]
+static TOOL_CHROME_HWND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Apply OverlaySurface chrome once per HWND. Restack only when the overlay
+/// HWND is new; the host already restacks the band on its 300 ms timer.
+/// Re-apply `WS_EX_TRANSPARENT` if winit cleared it (fullscreen hit-test).
+pub fn sync_tool_window() {
+    #[cfg(windows)]
+    {
+        let hwnd = tool_hwnd();
+        if hwnd.is_null() {
+            TOOL_CHROME_HWND.store(0, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+        let id = hwnd as usize;
+        if TOOL_CHROME_HWND.load(std::sync::atomic::Ordering::SeqCst) != id {
+            apply_chrome(hwnd);
+            apply_click_through(hwnd);
+            TOOL_CHROME_HWND.store(id, std::sync::atomic::Ordering::SeqCst);
+            restack_band();
+        } else if !is_click_through(hwnd) {
+            apply_click_through(hwnd);
+        }
+        apply_capture(hwnd, live_capture().exclude_overlay());
+    }
+}
+
 #[cfg(not(windows))]
 fn restack(_hwnd: *mut std::ffi::c_void) {}
 
 #[cfg(windows)]
-fn apply_chrome(hwnd: *mut std::ffi::c_void) {
+pub(super) fn apply_chrome(hwnd: *mut std::ffi::c_void) {
     const GWL_EXSTYLE: i32 = -20;
     const WS_EX_TOPMOST: isize = 0x0000_0008;
     const WS_EX_TOOLWINDOW: isize = 0x0000_0080;
@@ -437,7 +647,7 @@ fn apply_capture(hwnd: *mut std::ffi::c_void, exclude: bool) {
 fn apply_capture(_hwnd: *mut std::ffi::c_void, _exclude: bool) {}
 
 #[cfg(windows)]
-fn apply_affinity(hwnd: *mut std::ffi::c_void, affinity: u32) {
+pub(super) fn apply_affinity(hwnd: *mut std::ffi::c_void, affinity: u32) {
     unsafe {
         SetWindowDisplayAffinity(hwnd, affinity);
     }
@@ -445,20 +655,6 @@ fn apply_affinity(hwnd: *mut std::ffi::c_void, affinity: u32) {
 
 #[cfg(not(windows))]
 fn apply_affinity(_hwnd: *mut std::ffi::c_void, _affinity: u32) {}
-
-#[cfg(windows)]
-fn window_affinity(hwnd: *mut std::ffi::c_void) -> u32 {
-    let mut affinity = WDA_NONE;
-    unsafe {
-        GetWindowDisplayAffinity(hwnd, &mut affinity);
-    }
-    affinity
-}
-
-#[cfg(not(windows))]
-fn window_affinity(_hwnd: *mut std::ffi::c_void) -> u32 {
-    WDA_NONE
-}
 
 #[cfg(windows)]
 static PASS_DEPTH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -543,18 +739,100 @@ fn flush_hit_test() {
     }
 }
 
+#[must_use]
+pub fn window_origin_points() -> Option<(f32, f32)> {
+    #[cfg(windows)]
+    {
+        let hwnd = find_hwnd();
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+            return None;
+        }
+        let dpi = selected_monitor().dpi;
+        Some((
+            points_from_pixels(rect.left, dpi),
+            points_from_pixels(rect.top, dpi),
+        ))
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
 #[cfg(windows)]
-fn find_hwnd() -> *mut std::ffi::c_void {
+fn host_hwnd() -> *mut std::ffi::c_void {
+    find_hwnd()
+}
+
+#[cfg(not(windows))]
+fn host_hwnd() -> *mut std::ffi::c_void {
+    std::ptr::null_mut()
+}
+
+#[cfg(windows)]
+pub(super) fn tool_hwnd() -> *mut std::ffi::c_void {
+    let stored = OVERLAY.load(std::sync::atomic::Ordering::SeqCst) as *mut std::ffi::c_void;
+    if !stored.is_null() && hwnd_alive(stored as usize) {
+        return stored;
+    }
+    let found = find_hwnd_titled(TOOL_WINDOW_TITLE);
+    OVERLAY.store(found as usize, std::sync::atomic::Ordering::SeqCst);
+    found
+}
+
+/// Drop the cached overlay HWND when assist chrome is gone so a recycled
+/// handle cannot be treated as the host, and so the next show restamps chrome.
+pub fn release_tool_hwnd() {
+    #[cfg(windows)]
+    {
+        OVERLAY.store(0, std::sync::atomic::Ordering::SeqCst);
+        TOOL_CHROME_HWND.store(0, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(mut last) = TOOL_LAST.lock() {
+            *last = (0, Vec::new());
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub(super) fn tool_hwnd() -> *mut std::ffi::c_void {
+    std::ptr::null_mut()
+}
+
+#[cfg(windows)]
+pub(super) fn find_hwnd() -> *mut std::ffi::c_void {
+    let stored = HOST.load(std::sync::atomic::Ordering::SeqCst) as *mut std::ffi::c_void;
+    if !stored.is_null() && hwnd_alive(stored as usize) {
+        return stored;
+    }
     struct Search {
         pid: u32,
+        skip: usize,
+        skip_title: Vec<u16>,
         hwnd: *mut std::ffi::c_void,
         area: i32,
     }
     unsafe extern "system" fn each(hwnd: *mut std::ffi::c_void, param: isize) -> i32 {
         let search = unsafe { &mut *(param as *mut Search) };
+        if search.skip != 0 && hwnd as usize == search.skip {
+            return 1;
+        }
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
         if pid != search.pid {
+            return 1;
+        }
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if n > 0 && &buf[..n as usize] == search.skip_title.as_slice() {
             return 1;
         }
         let mut rect = WinRect {
@@ -573,15 +851,55 @@ fn find_hwnd() -> *mut std::ffi::c_void {
     }
     let mut search = Search {
         pid: std::process::id(),
+        skip: OVERLAY.load(std::sync::atomic::Ordering::SeqCst),
+        skip_title: TOOL_WINDOW_TITLE.encode_utf16().collect(),
         hwnd: std::ptr::null_mut(),
         area: 0,
+    };
+    unsafe { EnumWindows(Some(each), &mut search as *mut Search as isize) };
+    if !search.hwnd.is_null() {
+        HOST.store(search.hwnd as usize, std::sync::atomic::Ordering::SeqCst);
+    }
+    search.hwnd
+}
+
+#[cfg(windows)]
+fn find_hwnd_titled(title: &str) -> *mut std::ffi::c_void {
+    struct Search {
+        pid: u32,
+        want: Vec<u16>,
+        hwnd: *mut std::ffi::c_void,
+    }
+    unsafe extern "system" fn each(hwnd: *mut std::ffi::c_void, param: isize) -> i32 {
+        let search = unsafe { &mut *(param as *mut Search) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != search.pid {
+            return 1;
+        }
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if n <= 0 {
+            return 1;
+        }
+        let got = &buf[..n as usize];
+        if got == search.want.as_slice() {
+            search.hwnd = hwnd;
+            return 0;
+        }
+        1
+    }
+    let mut search = Search {
+        pid: std::process::id(),
+        want: title.encode_utf16().collect(),
+        hwnd: std::ptr::null_mut(),
     };
     unsafe { EnumWindows(Some(each), &mut search as *mut Search as isize) };
     search.hwnd
 }
 
 #[cfg(not(windows))]
-fn find_hwnd() -> *mut std::ffi::c_void {
+pub(super) fn find_hwnd() -> *mut std::ffi::c_void {
     std::ptr::null_mut()
 }
 
@@ -620,12 +938,12 @@ extern "system" {
     ) -> i32;
     fn GetWindowThreadProcessId(hwnd: *mut std::ffi::c_void, pid: *mut u32) -> u32;
     fn GetWindowRect(hwnd: *mut std::ffi::c_void, rect: *mut WinRect) -> i32;
+    fn GetWindowTextW(hwnd: *mut std::ffi::c_void, text: *mut u16, max: i32) -> i32;
     fn SetWindowRgn(hwnd: *mut std::ffi::c_void, region: *mut std::ffi::c_void, redraw: i32)
         -> i32;
     fn GetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32) -> isize;
     fn SetWindowLongPtrW(hwnd: *mut std::ffi::c_void, index: i32, value: isize) -> isize;
     fn SetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: u32) -> i32;
-    fn GetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: *mut u32) -> i32;
     fn IsWindowVisible(hwnd: *mut std::ffi::c_void) -> i32;
     fn SendInput(count: u32, inputs: *const std::ffi::c_void, size: i32) -> u32;
 }
@@ -727,6 +1045,9 @@ thread_local! {
 static HOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(windows)]
+static OVERLAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(windows)]
 static ORIG_CREATE: std::sync::atomic::AtomicPtr<()> =
     std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
@@ -747,6 +1068,17 @@ fn creating_host() -> bool {
 fn is_host_hwnd(hwnd: *mut std::ffi::c_void) -> bool {
     let host = HOST.load(std::sync::atomic::Ordering::Relaxed);
     host != 0 && hwnd as usize == host
+}
+
+#[cfg(windows)]
+fn is_overlay_hwnd(hwnd: *mut std::ffi::c_void) -> bool {
+    let overlay = OVERLAY.load(std::sync::atomic::Ordering::Relaxed);
+    overlay != 0 && hwnd as usize == overlay
+}
+
+#[cfg(windows)]
+fn is_stamped_hwnd(hwnd: *mut std::ffi::c_void) -> bool {
+    is_host_hwnd(hwnd) || is_overlay_hwnd(hwnd)
 }
 
 #[cfg(windows)]
@@ -791,7 +1123,9 @@ unsafe extern "system" fn create_host(
     instance: *mut std::ffi::c_void,
     param: *mut std::ffi::c_void,
 ) -> *mut std::ffi::c_void {
-    let stamp = wide_eq(window_name, "Gazer");
+    let is_host = wide_eq(window_name, "Gazer");
+    let is_overlay = wide_eq(window_name, TOOL_WINDOW_TITLE);
+    let stamp = is_host || is_overlay;
     let ex_style = if stamp {
         keep_no_redirection(ex_style)
     } else {
@@ -834,7 +1168,12 @@ unsafe extern "system" fn create_host(
     if stamp {
         CREATING_HOST.with(|flag| flag.set(false));
         if !hwnd.is_null() {
-            HOST.store(hwnd as usize, std::sync::atomic::Ordering::SeqCst);
+            if is_host {
+                HOST.store(hwnd as usize, std::sync::atomic::Ordering::SeqCst);
+            }
+            if is_overlay {
+                OVERLAY.store(hwnd as usize, std::sync::atomic::Ordering::SeqCst);
+            }
             finish_transparent_host(hwnd);
         }
     }
@@ -870,7 +1209,7 @@ unsafe extern "system" fn set_long_host(
     index: i32,
     mut value: i32,
 ) -> i32 {
-    if index == -20 && (creating_host() || is_host_hwnd(hwnd)) {
+    if index == -20 && (creating_host() || is_stamped_hwnd(hwnd)) {
         value = keep_no_redirection(value as u32) as i32;
     }
     let orig: unsafe extern "system" fn(*mut std::ffi::c_void, i32, i32) -> i32 =
@@ -884,7 +1223,7 @@ unsafe extern "system" fn set_long_ptr_host(
     index: i32,
     mut value: isize,
 ) -> isize {
-    if index == -20 && (creating_host() || is_host_hwnd(hwnd)) {
+    if index == -20 && (creating_host() || is_stamped_hwnd(hwnd)) {
         value |= WS_EX_NOREDIRECTIONBITMAP as isize;
     }
     let orig: unsafe extern "system" fn(*mut std::ffi::c_void, i32, isize) -> isize =
@@ -1111,9 +1450,10 @@ struct ImageImportDescriptor {
 #[cfg(test)]
 mod tests {
     use super::{
-        cycle_monitor, fit_corner_radii, host_pixels, input_focus_enabled, move_space,
-        points_from_pixels, select_monitor, set_input_focus, set_test_monitors, virtual_desktop,
-        work_area_points, CaptureMode, MonitorInfo, PaintedRegion, PixelRegion, ScreenRect,
+        cycle_monitor, fit_corner_radii, fitted_host_rect, host_pixels, input_focus_enabled,
+        move_space, points_from_pixels, select_monitor, set_input_focus, set_test_monitors,
+        virtual_desktop, work_area_points, CaptureMode, MonitorInfo, PaintedRegion, PixelRegion,
+        ScreenRect,
     };
     use eframe::egui;
 
@@ -1242,10 +1582,29 @@ mod tests {
     }
 
     #[test]
-    fn grab_exclusion_skips_the_already_hidden_host() {
-        assert!(CaptureMode::All.hide_host_during_grab());
-        assert!(CaptureMode::Pages.hide_host_during_grab());
-        assert!(!CaptureMode::None.hide_host_during_grab());
+    fn fitted_host_rect_unions_boards_and_skips_visuals() {
+        let board = PaintedRegion::rect(egui::Rect::from_min_max(
+            egui::pos2(100.0, 200.0),
+            egui::pos2(400.0, 500.0),
+        ));
+        let visual = PaintedRegion::visual(egui::Rect::from_min_max(
+            egui::pos2(0.0, 0.0),
+            egui::pos2(1920.0, 1080.0),
+        ));
+        let fitted = fitted_host_rect(&[board, visual], 16.0).unwrap();
+        assert!((fitted.min.x - 84.0).abs() < 0.01);
+        assert!((fitted.min.y - 184.0).abs() < 0.01);
+        assert!((fitted.max.x - 416.0).abs() < 0.01);
+        assert!((fitted.max.y - 516.0).abs() < 0.01);
+        assert!(fitted_host_rect(&[], 16.0).is_none());
+        assert!(fitted_host_rect(&[visual], 16.0).is_none());
+    }
+
+    #[test]
+    fn grab_exclusion_follows_overlay_policy() {
+        assert!(!CaptureMode::All.exclude_overlay());
+        assert!(CaptureMode::Pages.exclude_overlay());
+        assert!(CaptureMode::None.exclude_overlay());
         let skipped = super::CaptureExclusionGuard::begin_for(CaptureMode::None);
         assert!(!skipped.applied());
         super::set_live_capture(CaptureMode::Pages);

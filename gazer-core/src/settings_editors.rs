@@ -1,5 +1,6 @@
 //! Live Settings editor boards: numpad, hex, array, Harper keys, speech key, look-to.
 
+use crate::assist::{look_to_speed_text, LookToDest, LookToMapSettings, LOOK_TO_PIE_CATALOG};
 use crate::page::{
     ActionType, PageAction, PageAnchor, PageCell, PageDim, PageDimPair, PageDocument, PageGrid,
     PageTrackSize,
@@ -390,10 +391,12 @@ pub fn harper_keys_page(title: &str, draft: &str, shift: bool) -> PageDocument {
     doc
 }
 
-/// Look-to map editor, 1080×900.
+/// Look-to map editor, 1080×900. Matches Qt `buildLookToEditor`.
 #[must_use]
-pub fn lookto_map_page(dest: &str, hub: i32, deadzone: i32, max: i32, speed: f64) -> PageDocument {
-    let title = lookto_title(dest);
+pub fn lookto_map_page(dest: &str, settings: &LookToMapSettings) -> PageDocument {
+    let dest_id = LookToDest::from_id(dest);
+    let title = dest_id.label();
+    let enable = dest_id.command();
     let mut doc = live_doc(LIVE_LOOKTO_MAP, title);
     let mut grid = init_grid(16, 2, 1080, 900, 6, 12);
     grid.row_tracks = vec![PageTrackSize::star(1.0), PageTrackSize::star(8.0)];
@@ -406,6 +409,7 @@ pub fn lookto_map_page(dest: &str, hub: i32, deadzone: i32, max: i32, speed: f64
     );
     title_cell.col_span = 14;
     title_cell.leaf.text_style = "title".to_string();
+    title_cell.leaf.style_id = "plain".to_string();
     grid.cells.push(title_cell);
     let mut done = command_cell("done", "Done", "lookTo.map.done", 14, 0);
     done.col_span = 2;
@@ -414,84 +418,230 @@ pub fn lookto_map_page(dest: &str, hub: i32, deadzone: i32, max: i32, speed: f64
 
     let mut body = nested("body", 1, 0, 1, 2, 16);
     body.col_span = 16;
-    let mut left = nested("left", 0, 0, 6, 1, 8);
-    left.cells.push(command_cell(
-        "en_t",
-        "Enable",
-        lookto_enable_command(dest),
-        0,
-        0,
-    ));
-    left.cells
-        .push(stepper_row("hubd", "Hub dwell", "700 ms", "centerDwell", 1));
-    left.cells.push(command_cell(
-        "dials_t",
-        "Edit layout",
-        "lookTo.map.pie.edit",
-        0,
-        2,
-    ));
-    left.cells
-        .push(label_cell("spd", &format!("Speed {speed:.0}"), "", 0, 3));
-    left.cells.push(command_cell(
-        "spd_dec",
-        "−",
-        "lookTo.map.nudge.speed.dec",
-        0,
-        4,
-    ));
-    left.cells.push(command_cell(
-        "spd_inc",
-        "+",
-        "lookTo.map.nudge.speed.inc",
-        0,
-        5,
-    ));
+
+    let mut map_rows = vec![
+        labeled_row(
+            "en",
+            0,
+            "Enable",
+            "Place origin, then look to drive this map.",
+            one_toggle("en_t", "On", enable, enable),
+        ),
+        labeled_row(
+            "prev",
+            1,
+            "Preview",
+            "Draw analog rings at the origin.",
+            one_toggle(
+                "prev_t",
+                "On",
+                "lookTo.map.preview.toggle",
+                "lookTo.map.preview",
+            ),
+        ),
+        labeled_row(
+            "hub",
+            2,
+            "Hub",
+            "Center pie of command buttons.",
+            one_toggle("hub_t", "On", "lookTo.map.hub.toggle", "lookTo.map.hub"),
+        ),
+        labeled_row(
+            "hubd",
+            3,
+            "Hub dwell",
+            "Dwell the hub to open the pie.",
+            stepper(
+                "hubd_s",
+                &format!("{} ms", settings.center_dwell_ms),
+                "lookTo.map.nudge.centerDwell.dec",
+                "lookTo.map.nudge.centerDwell.inc",
+                "lookTo.map.edit.centerDwell",
+            ),
+        ),
+        labeled_row(
+            "dials",
+            4,
+            "Dials",
+            &format!("{} buttons, clockwise from 12 o'clock.", settings.pie.count),
+            one_button(
+                "dials_t",
+                "Edit layout",
+                "lookTo.map.pie.edit",
+                "editSquare",
+            ),
+        ),
+    ];
+    let mut map_group = group_box("sec_map", "Map", 0, 0, map_rows.len() as i32, 1);
+    for (index, row) in map_rows.iter_mut().enumerate() {
+        row.row = index as i32 + 1;
+        row.col = 0;
+    }
+    map_group.sub_grids.append(&mut map_rows);
+
+    let mut out_rows = vec![
+        labeled_row(
+            "spd",
+            0,
+            "Speed",
+            "Peak at 100%.",
+            stepper(
+                "spd_s",
+                &look_to_speed_text(dest_id, settings.max_speed),
+                "lookTo.map.nudge.speed.dec",
+                "lookTo.map.nudge.speed.inc",
+                "lookTo.map.edit.speed",
+            ),
+        ),
+        labeled_row(
+            "dir",
+            1,
+            "Direction",
+            "Lock to one axis, or both.",
+            choice_row(
+                "mode",
+                &[("vertical", "V"), ("horizontal", "H"), ("both", "Both")],
+                "lookTo.map.mode.",
+            ),
+        ),
+        labeled_row(
+            "accel",
+            2,
+            "Accel / s",
+            "Grows while that axis is engaged.",
+            stepper(
+                "accel_s",
+                &format!("{:.1} /s", settings.accel_per_sec),
+                "lookTo.map.nudge.accel.dec",
+                "lookTo.map.nudge.accel.inc",
+                "lookTo.map.edit.accel",
+            ),
+        ),
+    ];
+    let mut out_group = group_box("sec_out", "Output", 1, 0, out_rows.len() as i32, 1);
+    for (index, row) in out_rows.iter_mut().enumerate() {
+        row.row = index as i32 + 1;
+        row.col = 0;
+    }
+    out_group.sub_grids.append(&mut out_rows);
+
+    let mut left = nested("left", 0, 0, 2, 1, 6);
+    left.row_tracks = vec![PageTrackSize::star(11.0), PageTrackSize::star(7.0)];
+    left.sub_grids.push(map_group);
+    left.sub_grids.push(out_group);
+
+    let mut ring_rows = vec![
+        labeled_row(
+            "hubr",
+            0,
+            "Hub",
+            "Center pie radius. Stays inside the deadzone.",
+            stepper(
+                "hub_s",
+                &format!("{} px", settings.hub_px),
+                "lookTo.map.nudge.hub.dec",
+                "lookTo.map.nudge.hub.inc",
+                "lookTo.map.edit.hub",
+            ),
+        ),
+        labeled_row(
+            "dz",
+            1,
+            "Deadzone",
+            "Inner circle. Output is 0.",
+            stepper(
+                "dz_s",
+                &format!("{} px", settings.deadzone_px),
+                "lookTo.map.nudge.deadzone.dec",
+                "lookTo.map.nudge.deadzone.inc",
+                "lookTo.map.edit.deadzone",
+            ),
+        ),
+        labeled_row(
+            "max",
+            2,
+            "Max",
+            "Output reaches 100% here and stays there outside it.",
+            stepper(
+                "max_s",
+                &format!("{} px", settings.max_px),
+                "lookTo.map.nudge.max.dec",
+                "lookTo.map.nudge.max.inc",
+                "lookTo.map.edit.max",
+            ),
+        ),
+        labeled_row(
+            "outer",
+            3,
+            "Outer deadzone",
+            "Past this edge, output drops to 0.",
+            one_toggle(
+                "outer_t",
+                "On",
+                "lookTo.map.outerDeadzone.toggle",
+                "lookTo.map.outerDeadzone",
+            ),
+        ),
+        labeled_row(
+            "outerr",
+            4,
+            "Outer radius",
+            "Outer deadzone radius.",
+            stepper(
+                "outer_s",
+                &format!("{} px", settings.outer_deadzone_px),
+                "lookTo.map.nudge.outer.dec",
+                "lookTo.map.nudge.outer.inc",
+                "lookTo.map.edit.outer",
+            ),
+        ),
+    ];
+    let mut ring_group = group_box("sec_rings", "Rings", 0, 0, ring_rows.len() as i32, 1);
+    for (index, row) in ring_rows.iter_mut().enumerate() {
+        row.row = index as i32 + 1;
+        row.col = 0;
+    }
+    ring_group.sub_grids.append(&mut ring_rows);
+
+    let mut style_rows = vec![
+        labeled_row(
+            "border",
+            0,
+            "Draw border",
+            "Outline pause, inner, max, and outer.",
+            part_toggles("border", true),
+        ),
+        labeled_row(
+            "fill",
+            1,
+            "Fill background",
+            "Fill pause, inner, max, and outer.",
+            part_toggles("fill", false),
+        ),
+    ];
+    let mut style_group = group_box("sec_style", "Style", 1, 0, style_rows.len() as i32, 1);
+    for (index, row) in style_rows.iter_mut().enumerate() {
+        row.row = index as i32 + 1;
+        row.col = 0;
+    }
+    style_group.sub_grids.append(&mut style_rows);
+
+    let mut right = nested("right", 0, 1, 2, 1, 6);
+    right.row_tracks = vec![PageTrackSize::star(11.0), PageTrackSize::star(5.0)];
+    right.sub_grids.push(ring_group);
+    right.sub_grids.push(style_group);
+
     body.sub_grids.push(left);
-    let mut right = nested("right", 0, 1, 6, 1, 8);
-    right
-        .cells
-        .push(label_cell("hubr", &format!("Hub {hub} px"), "", 0, 0));
-    right.cells.push(command_cell(
-        "hub_dec",
-        "−",
-        "lookTo.map.nudge.hub.dec",
-        0,
-        1,
-    ));
-    right.cells.push(command_cell(
-        "hub_inc",
-        "+",
-        "lookTo.map.nudge.hub.inc",
-        0,
-        2,
-    ));
-    right.cells.push(label_cell(
-        "dz",
-        &format!("Deadzone {deadzone} px"),
-        "",
-        0,
-        3,
-    ));
-    right
-        .cells
-        .push(label_cell("max", &format!("Max {max} px"), "", 0, 4));
-    right.cells.push(command_cell(
-        "dz_edit",
-        "Edit…",
-        "lookTo.map.edit.deadzone",
-        0,
-        5,
-    ));
     body.sub_grids.push(right);
     grid.sub_grids.push(body);
     doc.grids.push(grid);
     doc
 }
 
-/// Look-to pie / dial editor.
+/// Look-to pie / dial editor. Matches Qt `buildLookToPieEditor`.
 #[must_use]
-pub fn lookto_pie_page(count: i32) -> PageDocument {
+pub fn lookto_pie_page(settings: &LookToMapSettings, place: &str, slot: i32) -> PageDocument {
+    let count = settings.pie.count as i32;
     let mut doc = live_doc(LIVE_LOOKTO_PIE, "Dial buttons");
     let mut grid = init_grid(12, 2, 1080, 900, 6, 12);
     grid.row_tracks = vec![PageTrackSize::star(1.0), PageTrackSize::star(8.0)];
@@ -503,11 +653,34 @@ pub fn lookto_pie_page(count: i32) -> PageDocument {
         0,
     );
     title.col_span = 10;
+    title.leaf.text_style = "title".to_string();
+    title.leaf.style_id = "plain".to_string();
     grid.cells.push(title);
     let mut done = command_cell("done", "Done", "lookTo.map.pie.done", 10, 0);
     done.col_span = 2;
+    done.leaf.icon = "check".to_string();
     grid.cells.push(done);
-    let places = [
+
+    let mut left = nested("left", 0, 0, 3, 1, 8);
+    left.col_span = 7;
+    left.row_tracks = vec![
+        PageTrackSize::from_dim(PageDim::pixels(44.0)),
+        PageTrackSize::from_dim(PageDim::pixels(264.0)),
+        PageTrackSize::star(1.0),
+    ];
+    let mut where_cell = label_cell(
+        "where",
+        "On screen",
+        "Each edge and corner draws a different pie.",
+        0,
+        0,
+    );
+    where_cell.leaf.text_style = "section".to_string();
+    where_cell.leaf.style_id = "plain".to_string();
+    left.cells.push(where_cell);
+    let mut places = nested("places", 1, 0, 3, 3, 8);
+    places.style_id = "row".to_string();
+    let place_specs = [
         ("tl", "Top left"),
         ("t", "Top"),
         ("tr", "Top right"),
@@ -518,52 +691,231 @@ pub fn lookto_pie_page(count: i32) -> PageDocument {
         ("b", "Bottom"),
         ("br", "Bottom right"),
     ];
-    for (index, (id, label)) in places.iter().enumerate() {
-        grid.cells.push(command_cell(
+    for (index, (id, label)) in place_specs.iter().enumerate() {
+        let mut cell = command_cell(
             &format!("place_{id}"),
             label,
             &format!("lookTo.map.pie.place.{id}"),
             (index % 3) as i32,
-            1,
-        ));
+            (index / 3) as i32,
+        );
+        cell.leaf.active_state = format!("lookTo.map.pie.place.{id}");
+        cell.leaf.style_id = "button".to_string();
+        places.cells.push(cell);
     }
-    for n in 3..=7 {
-        grid.cells.push(command_cell(
-            &format!("count_{n}"),
-            &n.to_string(),
-            &format!("lookTo.map.pie.count.{n}"),
-            n - 3,
-            1,
-        ));
-    }
-    let mut preview = label_cell("pie_view", &format!("{count} buttons"), "", 0, 1);
+    left.sub_grids.push(places);
+    let mut preview_host = nested("preview_host", 2, 0, 1, 1, 0);
+    preview_host.style_id = "group".to_string();
+    preview_host.margin_px = 8;
+    let mut preview = label_cell("pie_view", "", "", 0, 0);
     preview.leaf.role = "piepreview".to_string();
-    grid.cells.push(preview);
+    preview.leaf.style_id = "plain".to_string();
+    preview.leaf.caption = format!("{count} buttons · {place}");
+    preview_host.cells.push(preview);
+    left.sub_grids.push(preview_host);
+
+    let counts = ["3", "4", "5", "6", "7"];
+    let mut count_group = group_box("sec_count", "Buttons", 0, 0, 1, 1);
+    let mut count_row = choice_row("count_r", &counts.map(|n| (n, n)), "lookTo.map.pie.count.");
+    count_row.row = 1;
+    count_group.sub_grids.push(count_row);
+
+    let picked = slot >= 0 && slot < count;
+    let assign_title = if picked {
+        format!("Assign  ·  {}", settings.pie.buttons[slot as usize].label())
+    } else {
+        "Assign".to_string()
+    };
+    let mut assign_group = group_box("sec_assign", &assign_title, 1, 0, 4, 1);
+    if picked {
+        const COLS: usize = 2;
+        for (row, chunk) in LOOK_TO_PIE_CATALOG.chunks(COLS).enumerate() {
+            let mut rowg = nested(
+                &format!("asgn_r{row}"),
+                row as i32 + 1,
+                0,
+                1,
+                chunk.len() as i32,
+                8,
+            );
+            rowg.style_id = "row".to_string();
+            for (col, action) in chunk.iter().enumerate() {
+                let mut btn = command_cell(
+                    &format!("asgn_{}", action.id()),
+                    action.label(),
+                    &format!("lookTo.map.pie.assign.{}", action.id()),
+                    col as i32,
+                    0,
+                );
+                btn.leaf.role = "choice".to_string();
+                btn.leaf.icon = action.icon(settings.axis_mode).to_string();
+                btn.leaf.active_state = format!("lookTo.map.pie.action.{}", action.id());
+                btn.leaf.text_style = "row".to_string();
+                btn.leaf.style_id = segment_style(col as i32, chunk.len() as i32).to_string();
+                rowg.cells.push(btn);
+            }
+            assign_group.sub_grids.push(rowg);
+        }
+    } else {
+        let mut hint = nested("asgn_hint", 1, 0, 1, 1, 0);
+        hint.style_id = "row".to_string();
+        let mut lab = label_cell("asgn_hint_l", "Dwell a slice on the pie.", "", 0, 0);
+        lab.leaf.style_id = "plain".to_string();
+        hint.cells.push(lab);
+        assign_group.sub_grids.push(hint);
+    }
+
+    let mut reset_row = nested("reset_row", 2, 0, 1, 1, 0);
+    reset_row.style_id = "row".to_string();
+    let mut reset = command_cell("reset", "Reset", "lookTo.map.pie.reset", 0, 0);
+    reset.leaf.icon = "cycle".to_string();
+    reset.leaf.text_style = "row".to_string();
+    reset.leaf.style_id = "button".to_string();
+    reset_row.cells.push(reset);
+
+    let mut right = nested("right", 0, 7, 3, 1, 8);
+    right.col_span = 5;
+    right.row_tracks = vec![
+        PageTrackSize::from_dim(PageDim::pixels(168.0)),
+        PageTrackSize::star(1.0),
+        PageTrackSize::from_dim(PageDim::pixels(96.0)),
+    ];
+    right.sub_grids.push(count_group);
+    right.sub_grids.push(assign_group);
+    right.sub_grids.push(reset_row);
+
+    let mut body = nested("body", 1, 0, 1, 12, 12);
+    body.col_span = 12;
+    body.sub_grids.push(left);
+    body.sub_grids.push(right);
+    grid.sub_grids.push(body);
     doc.grids.push(grid);
     doc
 }
 
-fn lookto_title(dest: &str) -> &'static str {
-    match dest {
-        "mouse" => "Look to mouse",
-        "leftStick" => "Look to left stick",
-        "rightStick" => "Look to right stick",
-        _ => "Look to scroll",
+fn group_box(id: &str, title: &str, row: i32, col: i32, rows: i32, columns: i32) -> PageGrid {
+    let mut grid = nested(id, row, col, rows.max(1) + 1, columns.max(1), 6);
+    grid.style_id = "group".to_string();
+    grid.margin_px = 6;
+    let mut tracks = vec![PageTrackSize::star(1.0)];
+    for _ in 0..rows.max(1) {
+        tracks.push(PageTrackSize::star(2.0));
     }
+    grid.row_tracks = tracks;
+    let mut header = label_cell(&format!("{id}_h"), title, "", 0, 0);
+    header.col_span = columns.max(1);
+    header.leaf.text_style = "section".to_string();
+    header.leaf.style_id = "plain".to_string();
+    grid.cells.push(header);
+    grid
 }
 
-fn lookto_enable_command(dest: &str) -> &'static str {
-    match dest {
-        "mouse" => "lookToMouse",
-        "leftStick" => "lookToLeftStick",
-        "rightStick" => "lookToRightStick",
-        _ => "lookToScroll",
-    }
+fn labeled_row(id: &str, row: i32, label: &str, caption: &str, mut control: PageGrid) -> PageGrid {
+    let mut grid = nested(id, row, 0, 1, 2, 6);
+    grid.style_id = "row".to_string();
+    let mut lab = label_cell(&format!("{id}_l"), label, caption, 0, 0);
+    lab.leaf.style_id = "plain".to_string();
+    grid.cells.push(lab);
+    control.row = 0;
+    control.col = 1;
+    grid.sub_grids.push(control);
+    grid
 }
 
-fn stepper_row(id: &str, label: &str, value: &str, field: &str, row: i32) -> PageCell {
-    let _ = (value, field);
-    label_cell(id, label, value, 0, row)
+fn one_toggle(id: &str, label: &str, command: &str, active: &str) -> PageGrid {
+    let mut grid = nested(id, 0, 0, 1, 1, 0);
+    grid.style_id = "row".to_string();
+    let mut cell = command_cell(&format!("{id}_t"), label, command, 0, 0);
+    cell.leaf.role = "toggle".to_string();
+    cell.leaf.active_state = active.to_string();
+    cell.leaf.style_id = "button".to_string();
+    grid.cells.push(cell);
+    grid
+}
+
+fn one_button(id: &str, label: &str, command: &str, icon: &str) -> PageGrid {
+    let mut grid = nested(id, 0, 0, 1, 1, 0);
+    grid.style_id = "row".to_string();
+    let mut cell = command_cell(&format!("{id}_t"), label, command, 0, 0);
+    cell.leaf.icon = icon.to_string();
+    cell.leaf.style_id = "button".to_string();
+    grid.cells.push(cell);
+    grid
+}
+
+fn stepper(id: &str, value: &str, dec: &str, inc: &str, edit: &str) -> PageGrid {
+    let mut grid = nested(id, 0, 0, 1, 9, 0);
+    grid.style_id = "row".to_string();
+    let mut dec_cell = command_cell(&format!("{id}_dec"), "−", dec, 0, 0);
+    dec_cell.col_span = 2;
+    dec_cell.leaf.style_id = "joinLeft".to_string();
+    let mut val = label_cell(&format!("{id}_val"), value, "", 2, 0);
+    val.col_span = 3;
+    val.leaf.role = "value".to_string();
+    val.leaf.style_id = "join".to_string();
+    let mut inc_cell = command_cell(&format!("{id}_inc"), "+", inc, 5, 0);
+    inc_cell.col_span = 2;
+    inc_cell.leaf.style_id = "join".to_string();
+    let mut edit_cell = command_cell(&format!("{id}_edit"), "Edit…", edit, 7, 0);
+    edit_cell.col_span = 2;
+    edit_cell.leaf.icon = "editSquare".to_string();
+    edit_cell.leaf.style_id = "joinRight".to_string();
+    grid.cells.extend([dec_cell, val, inc_cell, edit_cell]);
+    grid
+}
+
+fn choice_row(id: &str, items: &[(&str, &str)], prefix: &str) -> PageGrid {
+    let count = items.len() as i32;
+    let mut grid = nested(id, 0, 0, 1, count.max(1), 0);
+    grid.style_id = "row".to_string();
+    for (index, (token, label)) in items.iter().enumerate() {
+        let command = format!("{prefix}{token}");
+        let mut cell = command_cell(&format!("{id}_{token}"), label, &command, index as i32, 0);
+        cell.leaf.role = "choice".to_string();
+        cell.leaf.active_state = command;
+        cell.leaf.style_id = segment_style(index as i32, count).to_string();
+        grid.cells.push(cell);
+    }
+    grid
+}
+
+fn part_toggles(id: &str, border: bool) -> PageGrid {
+    let parts = [
+        ("pause", "Pause"),
+        ("inner", "Inner"),
+        ("max", "Max"),
+        ("outer", "Outer"),
+    ];
+    let kind = if border { "border" } else { "fill" };
+    let mut grid = nested(id, 0, 0, 1, parts.len() as i32, 0);
+    grid.style_id = "row".to_string();
+    for (index, (token, label)) in parts.iter().enumerate() {
+        let state = format!("lookTo.map.{kind}.{token}");
+        let mut cell = command_cell(
+            &format!("{id}_{token}"),
+            label,
+            &format!("{state}.toggle"),
+            index as i32,
+            0,
+        );
+        cell.leaf.role = "toggle".to_string();
+        cell.leaf.active_state = state;
+        cell.leaf.style_id = segment_style(index as i32, parts.len() as i32).to_string();
+        grid.cells.push(cell);
+    }
+    grid
+}
+
+fn segment_style(index: i32, count: i32) -> &'static str {
+    if count <= 1 {
+        "button"
+    } else if index == 0 {
+        "joinLeft"
+    } else if index == count - 1 {
+        "joinRight"
+    } else {
+        "join"
+    }
 }
 
 fn mask_key(buffer: &str) -> String {
@@ -737,10 +1089,56 @@ mod tests {
             .actions
             .iter()
             .any(|action| action.command == "settings.speech.linkCancel")));
-        let look = lookto_map_page("scroll", 40, 80, 380, 1.0);
+        let look = lookto_map_page("scroll", &LookToMapSettings::for_dest(LookToDest::Scroll));
         assert_eq!(look.grids[0].size.x.value, 1080.0);
         assert_eq!(look.grids[0].size.y.value, 900.0);
-        let pie = lookto_pie_page(5);
+        let look_ids = collect_ids(&look);
+        for id in [
+            "en_t_t",
+            "prev_t_t",
+            "hub_t_t",
+            "hubd_s_val",
+            "dials_t_t",
+            "spd_s_val",
+            "mode_both",
+            "accel_s_val",
+            "hub_s_val",
+            "dz_s_val",
+            "max_s_val",
+            "outer_t_t",
+            "outer_s_val",
+            "border_pause",
+            "fill_max",
+        ] {
+            assert!(look_ids.iter().any(|item| item == id), "missing {id}");
+        }
+        let settings = LookToMapSettings::for_dest(LookToDest::Scroll);
+        let pie = lookto_pie_page(&settings, "c", -1);
         assert_eq!(pie.id, LIVE_LOOKTO_PIE);
+        let pie_ids = collect_ids(&pie);
+        assert!(pie_ids.iter().any(|id| id == "place_tl"));
+        assert!(pie_ids.iter().any(|id| id == "count_r_5"));
+        assert!(pie_ids.iter().any(|id| id == "asgn_hint_l"));
+        assert!(pie_ids.iter().any(|id| id == "reset"));
+        let assigned = lookto_pie_page(&settings, "tl", 0);
+        let assigned_ids = collect_ids(&assigned);
+        assert!(assigned_ids.iter().any(|id| id == "asgn_faster"));
+        assert!(assigned_ids.iter().any(|id| id == "asgn_edit"));
+    }
+
+    fn collect_ids(doc: &PageDocument) -> Vec<String> {
+        fn walk(grid: &PageGrid, out: &mut Vec<String>) {
+            for cell in &grid.cells {
+                out.push(cell.leaf.id.clone());
+            }
+            for child in &grid.sub_grids {
+                walk(child, out);
+            }
+        }
+        let mut ids = Vec::new();
+        for grid in &doc.grids {
+            walk(grid, &mut ids);
+        }
+        ids
     }
 }

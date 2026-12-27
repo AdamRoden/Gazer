@@ -20,11 +20,10 @@ impl CaptureMode {
         matches!(self, Self::None)
     }
 
-    /// Live magnifier, mag-pick, and frost grabs hide the host unless it is
-    /// already omitted (`none`). `all` and `pages` both need the temporary hide
-    /// so `BitBlt` of the desktop DC does not photograph Gazer's own chrome.
-    pub fn hide_host_during_grab(self) -> bool {
-        matches!(self, Self::All | Self::Pages)
+    /// Assist overlay HWNDs are omitted in Pages and None, matching Qt
+    /// `excludeFromScreenCapture(mode, overlay=true)`.
+    pub fn exclude_overlay(self) -> bool {
+        matches!(self, Self::Pages | Self::None)
     }
 }
 
@@ -74,12 +73,11 @@ pub fn live_capture() -> CaptureMode {
         .unwrap_or(CaptureMode::All)
 }
 
-/// Temporarily apply `WDA_EXCLUDEFROMCAPTURE` to the host while a desktop grab
-/// runs. Drop restores the previous affinity. A no-op when capture is already
-/// `none`, or when the host HWND is missing.
+/// Force `WDA_EXCLUDEFROMCAPTURE` on the assist overlay HWND for one grab, then
+/// restore the standing overlay policy. Matches Qt `MagnifierOverlay::refreshCapture`.
 pub struct CaptureExclusionGuard {
     hwnd: usize,
-    previous: u32,
+    restore: u32,
     applied: bool,
 }
 
@@ -91,31 +89,40 @@ impl CaptureExclusionGuard {
 
     #[must_use]
     pub fn begin_for(mode: CaptureMode) -> Self {
-        if !mode.hide_host_during_grab() {
+        #[cfg(windows)]
+        {
+            let hwnd = super::tool_hwnd();
+            if hwnd.is_null() {
+                return Self {
+                    hwnd: 0,
+                    restore: 0,
+                    applied: false,
+                };
+            }
+            let restore = if mode.exclude_overlay() {
+                super::WDA_EXCLUDEFROMCAPTURE
+            } else {
+                super::WDA_NONE
+            };
+            super::apply_affinity(hwnd, super::WDA_EXCLUDEFROMCAPTURE);
             return Self {
-                hwnd: 0,
-                previous: 0,
-                applied: false,
+                hwnd: hwnd as usize,
+                restore,
+                applied: true,
             };
         }
-        let hwnd = super::find_hwnd();
-        if hwnd.is_null() {
-            return Self {
+        #[cfg(not(windows))]
+        {
+            let _ = mode;
+            Self {
                 hwnd: 0,
-                previous: 0,
+                restore: 0,
                 applied: false,
-            };
-        }
-        let previous = super::window_affinity(hwnd);
-        super::apply_affinity(hwnd, super::WDA_EXCLUDEFROMCAPTURE);
-        Self {
-            hwnd: hwnd as usize,
-            previous,
-            applied: true,
+            }
         }
     }
 
-    /// True when this guard changed the host affinity.
+    /// True when this guard changed overlay affinity.
     #[cfg(test)]
     #[must_use]
     pub fn applied(&self) -> bool {
@@ -128,15 +135,18 @@ impl Drop for CaptureExclusionGuard {
         if !self.applied {
             return;
         }
-        let hwnd = self.hwnd as *mut std::ffi::c_void;
-        if super::hwnd_alive(self.hwnd) {
-            super::apply_affinity(hwnd, self.previous);
+        #[cfg(windows)]
+        {
+            let hwnd = self.hwnd as *mut std::ffi::c_void;
+            if super::hwnd_alive(self.hwnd) {
+                super::apply_affinity(hwnd, self.restore);
+            }
         }
         self.applied = false;
     }
 }
 
-/// Run `body` with the host excluded from capture when the live mode needs it.
+/// Run `body` with the assist overlay HWND omitted from the shot.
 pub fn with_capture_excluded<T>(body: impl FnOnce() -> T) -> T {
     let _guard = CaptureExclusionGuard::begin();
     body()
