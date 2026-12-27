@@ -75,6 +75,106 @@ pub fn apply(doc: &mut Value, command: &str, point_index: &mut usize) -> Option<
     None
 }
 
+/// Active-state lighting for the head chart and the map being edited.
+/// Borrows `headPoseMaps`. The head editor also lights the bare token `command`.
+pub fn lit(doc: &Value, key: &str) -> Option<bool> {
+    if let Some(id) = key.strip_prefix("headPose.chart.axis.") {
+        return Some(chart_axis_lit(doc, id));
+    }
+    if let Some(id) = key.strip_prefix("headPose.chart.map.") {
+        return Some(chart_map_lit(doc, id));
+    }
+    if let Some(raw) = key.strip_prefix("headPose.map.command.") {
+        let want = percent_decode(raw);
+        return Some(edit_field(doc, "dest") == "command" && edit_field(doc, "command") == want);
+    }
+    if let Some(source) = key.strip_prefix("headPose.map.source.") {
+        return Some(edit_field(doc, "source") == source);
+    }
+    if let Some(dest) = key.strip_prefix("headPose.map.dest.") {
+        return Some(edit_field(doc, "dest") == dest);
+    }
+    if key == "headPose.map.enabled" {
+        return Some(edit_enabled(doc));
+    }
+    if key == "command" {
+        return Some(edit_field(doc, "dest") == "command");
+    }
+    None
+}
+
+fn chart_axis_lit(doc: &Value, id: &str) -> bool {
+    let current = json_str(doc, "headPoseChartAxis");
+    let axis = if current.is_empty() { "yaw" } else { current };
+    if axis != id {
+        return false;
+    }
+    !maps(doc)
+        .iter()
+        .any(|map| map.get("source").and_then(Value::as_str) == Some(axis))
+}
+
+fn chart_map_lit(doc: &Value, id: &str) -> bool {
+    let selected = json_str(doc, "headPoseChartMap");
+    if !selected.is_empty() {
+        return selected == id;
+    }
+    let current = json_str(doc, "headPoseChartAxis");
+    let axis = if current.is_empty() { "yaw" } else { current };
+    maps(doc).iter().any(|map| {
+        map.get("source").and_then(Value::as_str) == Some(axis)
+            && map.get("id").and_then(Value::as_str) == Some(id)
+    })
+}
+
+fn maps(doc: &Value) -> &[Value] {
+    doc.get("headPoseMaps")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+fn edit_map(doc: &Value) -> Option<&Value> {
+    let id = json_str(doc, "headPoseEditId");
+    if id.is_empty() {
+        None
+    } else {
+        find_map(doc, id)
+    }
+}
+
+fn edit_field(doc: &Value, key: &str) -> String {
+    edit_map(doc)
+        .and_then(|map| map.get(key).and_then(Value::as_str))
+        .unwrap_or("")
+        .to_string()
+}
+
+fn edit_enabled(doc: &Value) -> bool {
+    edit_map(doc)
+        .and_then(|map| map.get("enabled").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let hex = &text[index + 1..index + 3];
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn point_count(doc: &Value) -> usize {
     let id = json_str(doc, "headPoseEditId");
     find_map(doc, id)

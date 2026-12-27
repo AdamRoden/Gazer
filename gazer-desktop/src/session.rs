@@ -572,199 +572,57 @@ impl Session {
                     || (json_text(&self.doc, "themeTintFamily").is_empty()
                         && want.eq_ignore_ascii_case("none"))
             }
-            name if name.starts_with("headPose.chart.axis.") => {
-                self.head_chart_axis_lit(name.trim_start_matches("headPose.chart.axis."))
-            }
-            name if name.starts_with("headPose.chart.map.") => {
-                self.head_chart_map_lit(name.trim_start_matches("headPose.chart.map."))
-            }
-            name if name.starts_with("headPose.map.command.") => {
-                let want = percent_decode(name.trim_start_matches("headPose.map.command."));
-                self.head_edit_field("dest") == "command" && self.head_edit_field("command") == want
-            }
-            name if name.starts_with("headPose.map.source.") => {
-                self.head_edit_field("source") == name.trim_start_matches("headPose.map.source.")
-            }
-            name if name.starts_with("headPose.map.dest.") => {
-                self.head_edit_field("dest") == name.trim_start_matches("headPose.map.dest.")
-            }
-            "headPose.map.enabled" => self.head_edit_enabled(),
-            "command" => self.head_edit_field("dest") == "command",
-            name if name.starts_with("lookTo.map.") => self.look_to_map_lit(name),
-            name if name.starts_with("settings.defaults.draft.") => {
-                let rest = name.trim_start_matches("settings.defaults.draft.");
-                crate::settings_defaults::draft_active(
-                    rest,
-                    &self.defaults_choice_id,
-                    self.defaults_draft_kind,
-                    self.defaults_draft_on,
-                    &self.defaults_draft_token,
-                    self.defaults_draft_mask,
-                )
-            }
-            name if name.starts_with("settings.defaults.filter.") => {
-                let want = name.trim_start_matches("settings.defaults.filter.");
-                let filter = json_text(&self.doc, "defaultsFilter");
-                if filter.is_empty() {
-                    want == "All"
-                } else {
-                    filter == want
-                }
-            }
-            "settings.defaults.filterMenu" => self.bool("defaultsFilterMenu"),
-            name if name.starts_with("settings.defaults.pick.") => {
-                let id = name.trim_start_matches("settings.defaults.pick.");
-                picked_from_doc(&self.doc).iter().any(|item| item == id)
+            name if let Some(on) = crate::settings_head::lit(&self.doc, name) => on,
+            name if name.starts_with("lookTo.map.") => crate::settings_lookto::map_lit(
+                &self.doc,
+                &self.look_editor_dest(),
+                self.bool("lookToPreview"),
+                name,
+            ),
+            name if let Some(on) = crate::settings_defaults::lit(
+                &self.doc,
+                crate::settings_defaults::DraftView {
+                    choice_id: &self.defaults_choice_id,
+                    kind: self.defaults_draft_kind,
+                    on: self.defaults_draft_on,
+                    token: &self.defaults_draft_token,
+                    mask: self.defaults_draft_mask,
+                },
+                name,
+            ) =>
+            {
+                on
             }
             "settings.theme.assign.primary" => {
-                self.theme_assign_primary
-                    && json_text(&self.doc, "themeAssign") != "secondary"
-                    && json_text(&self.doc, "themeAssignTarget") != "secondary"
+                self.theme_assign_lit("settings.theme.assign.primary")
             }
             "settings.theme.assign.secondary" => {
-                !self.theme_assign_primary
-                    || json_text(&self.doc, "themeAssign") == "secondary"
-                    || json_text(&self.doc, "themeAssignTarget") == "secondary"
+                self.theme_assign_lit("settings.theme.assign.secondary")
             }
             other if self.live.loop_keys.iter().any(|key| key == other) => true,
             other => setting_prop(&self.doc, other).unwrap_or(false),
         }
     }
 
-    fn head_chart_axis_lit(&self, id: &str) -> bool {
-        let axis = {
-            let current = json_text(&self.doc, "headPoseChartAxis");
-            if current.is_empty() {
-                "yaw".to_string()
-            } else {
-                current
-            }
-        };
-        if axis != id {
-            return false;
-        }
-        !self
-            .head_maps()
-            .iter()
-            .any(|map| map.get("source").and_then(Value::as_str) == Some(axis.as_str()))
-    }
-
-    fn head_chart_map_lit(&self, id: &str) -> bool {
-        let selected = json_text(&self.doc, "headPoseChartMap");
-        if !selected.is_empty() {
-            return selected == id;
-        }
-        let axis = {
-            let current = json_text(&self.doc, "headPoseChartAxis");
-            if current.is_empty() {
-                "yaw".to_string()
-            } else {
-                current
-            }
-        };
-        self.head_maps().iter().any(|map| {
-            map.get("source").and_then(Value::as_str) == Some(axis.as_str())
-                && map.get("id").and_then(Value::as_str) == Some(id)
-        })
-    }
-
-    fn head_maps(&self) -> Vec<Value> {
-        self.doc
-            .get("headPoseMaps")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    }
-
-    fn head_edit_map(&self) -> Option<Value> {
-        let id = json_text(&self.doc, "headPoseEditId");
-        if id.is_empty() {
-            return None;
-        }
-        self.head_maps()
-            .into_iter()
-            .find(|map| map.get("id").and_then(Value::as_str) == Some(id.as_str()))
-    }
-
-    fn head_edit_field(&self, key: &str) -> String {
-        self.head_edit_map()
-            .and_then(|map| map.get(key).and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_default()
-    }
-
-    fn head_edit_enabled(&self) -> bool {
-        self.head_edit_map()
-            .and_then(|map| map.get("enabled").and_then(Value::as_bool))
-            .unwrap_or(false)
-    }
-
-    fn look_to_map_lit(&self, key: &str) -> bool {
-        let dest = self
-            .editors
+    fn look_editor_dest(&self) -> String {
+        self.editors
             .iter()
             .rev()
             .find_map(|editor| match editor {
-                LiveEditor::LookTo { dest } => Some(dest.as_str()),
+                LiveEditor::LookTo { dest } => Some(dest.clone()),
                 _ => None,
             })
-            .unwrap_or("scroll");
-        let dest = match dest {
-            "mouse" | "Mouse" => gazer_core::assist::LookToDest::Mouse,
-            "leftStick" | "left" => gazer_core::assist::LookToDest::LeftStick,
-            "rightStick" | "right" => gazer_core::assist::LookToDest::RightStick,
-            _ => gazer_core::assist::LookToDest::Scroll,
-        };
-        let draft = self.look_to_map_settings(dest);
-        match key {
-            "lookTo.map.preview" => self.bool("lookToPreview"),
-            "lookTo.map.hub" => draft.hub_enabled,
-            "lookTo.map.outerDeadzone" => draft.outer_deadzone_enabled,
-            "lookTo.map.mode.vertical" => {
-                draft.axis_mode == gazer_core::assist::LtsScrollMode::Vertical
-            }
-            "lookTo.map.mode.horizontal" => {
-                draft.axis_mode == gazer_core::assist::LtsScrollMode::Horizontal
-            }
-            "lookTo.map.mode.both" => draft.axis_mode == gazer_core::assist::LtsScrollMode::Both,
-            other if other.starts_with("lookTo.map.pie.count.") => other
-                .rsplit('.')
-                .next()
-                .and_then(|n| n.parse::<usize>().ok())
-                .is_some_and(|n| draft.pie.count == n),
-            other if other.starts_with("lookTo.map.pie.place.") => {
-                json_text(&self.doc, "lookToPiePlace")
-                    == other.trim_start_matches("lookTo.map.pie.place.")
-                    || (json_text(&self.doc, "lookToPiePlace").is_empty() && other.ends_with(".c"))
-            }
-            other if other.starts_with("lookTo.map.pie.slot.") => other
-                .rsplit('.')
-                .next()
-                .and_then(|n| n.parse::<i64>().ok())
-                .is_some_and(|n| {
-                    self.doc
-                        .get("lookToPieSlot")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(-1)
-                        == n
-                }),
-            other if other.starts_with("lookTo.map.pie.action.") => {
-                let want = other.trim_start_matches("lookTo.map.pie.action.");
-                let slot = self
-                    .doc
-                    .get("lookToPieSlot")
-                    .and_then(Value::as_i64)
-                    .unwrap_or(-1);
-                slot >= 0
-                    && (slot as usize) < draft.pie.count
-                    && draft.pie.buttons[slot as usize].id() == want
-            }
-            other if other.starts_with("lookTo.map.border.") => {
-                look_part_chrome(&draft, other.trim_start_matches("lookTo.map.border.")).border
-            }
-            other if other.starts_with("lookTo.map.fill.") => {
-                look_part_chrome(&draft, other.trim_start_matches("lookTo.map.fill.")).fill
-            }
-            _ => false,
+            .unwrap_or_else(|| "scroll".to_string())
+    }
+
+    fn theme_assign_lit(&self, key: &str) -> bool {
+        let primary = self.theme_assign_primary
+            && json_text(&self.doc, "themeAssign") != "secondary"
+            && json_text(&self.doc, "themeAssignTarget") != "secondary";
+        if key.ends_with(".primary") {
+            primary
+        } else {
+            !primary
         }
     }
 
@@ -3066,15 +2924,7 @@ impl SettingsStamp {
 }
 
 fn picked_from_doc(doc: &Value) -> Vec<String> {
-    doc.get("defaultsPicked")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::settings_defaults::picked_ids(doc)
 }
 
 fn json_text(doc: &Value, key: &str) -> String {
@@ -3116,22 +2966,6 @@ fn percent_decode(text: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-fn look_part_chrome(
-    draft: &gazer_core::assist::LookToMapSettings,
-    part: &str,
-) -> gazer_core::assist::LookToPartChrome {
-    match part {
-        "pause" => draft.chrome_pause,
-        "inner" => draft.chrome_inner,
-        "max" => draft.chrome_max,
-        "outer" => draft.chrome_outer,
-        _ => gazer_core::assist::LookToPartChrome {
-            border: false,
-            fill: false,
-        },
-    }
 }
 
 fn numpad_title(key: &str) -> String {

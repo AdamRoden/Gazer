@@ -15,149 +15,22 @@
 
 use eframe::egui;
 
-/// What a screenshot of the desktop includes. Matches Qt `ScreenCaptureMode`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CaptureMode {
-    All,
-    Pages,
-    None,
-}
+#[path = "overlay_capture.rs"]
+mod capture;
+pub use capture::{
+    input_focus_enabled, live_capture, set_input_focus, set_live_capture, with_capture_excluded,
+    CaptureExclusionGuard, CaptureMode,
+};
 
-impl CaptureMode {
-    pub fn from_setting(value: &str) -> Self {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "none" | "2" => Self::None,
-            "pages" | "1" => Self::Pages,
-            _ => Self::All,
-        }
-    }
-
-    /// The page host is excluded only when capture is `none`.
-    pub fn exclude_host(self) -> bool {
-        matches!(self, Self::None)
-    }
-
-    /// Live magnifier, mag-pick, and frost grabs hide the host unless it is
-    /// already omitted (`none`). `all` and `pages` both need the temporary hide
-    /// so `BitBlt` of the desktop DC does not photograph Gazer's own chrome.
-    pub fn hide_host_during_grab(self) -> bool {
-        matches!(self, Self::All | Self::Pages)
-    }
-}
-
-static CAPTURE_MODE: std::sync::Mutex<CaptureMode> = std::sync::Mutex::new(CaptureMode::All);
-static INPUT_FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Let the host accept keyboard focus, matching Qt `setInputFocusEnabled`.
-pub fn set_input_focus(on: bool) {
-    let previous = INPUT_FOCUS.swap(on, std::sync::atomic::Ordering::SeqCst);
-    if previous == on {
-        return;
-    }
-    apply_input_focus_chrome();
-}
-
-/// True while the host is allowed to activate for text input.
-#[must_use]
-pub fn input_focus_enabled() -> bool {
-    INPUT_FOCUS.load(std::sync::atomic::Ordering::SeqCst)
-}
-
-fn apply_input_focus_chrome() {
-    let _ = input_focus_enabled();
-    #[cfg(windows)]
-    {
-        let hwnd = find_hwnd();
-        if hwnd.is_null() {
-            return;
-        }
-        apply_chrome(hwnd);
-    }
-}
-
-/// Remember the live capture setting so grab helpers can read it.
-pub fn set_live_capture(mode: CaptureMode) {
-    if let Ok(mut slot) = CAPTURE_MODE.lock() {
-        *slot = mode;
-    }
-}
-
-/// Capture setting last applied to the host.
-#[must_use]
-pub fn live_capture() -> CaptureMode {
-    CAPTURE_MODE
-        .lock()
-        .map(|slot| *slot)
-        .unwrap_or(CaptureMode::All)
-}
-
-/// Temporarily apply `WDA_EXCLUDEFROMCAPTURE` to the host while a desktop grab
-/// runs. Drop restores the previous affinity. A no-op when capture is already
-/// `none`, or when the host HWND is missing.
-pub struct CaptureExclusionGuard {
-    hwnd: usize,
-    previous: u32,
-    applied: bool,
-}
-
-impl CaptureExclusionGuard {
-    #[must_use]
-    pub fn begin() -> Self {
-        Self::begin_for(live_capture())
-    }
-
-    #[must_use]
-    pub fn begin_for(mode: CaptureMode) -> Self {
-        if !mode.hide_host_during_grab() {
-            return Self {
-                hwnd: 0,
-                previous: 0,
-                applied: false,
-            };
-        }
-        let hwnd = find_hwnd();
-        if hwnd.is_null() {
-            return Self {
-                hwnd: 0,
-                previous: 0,
-                applied: false,
-            };
-        }
-        let previous = window_affinity(hwnd);
-        apply_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        Self {
-            hwnd: hwnd as usize,
-            previous,
-            applied: true,
-        }
-    }
-
-    /// True when this guard changed the host affinity.
-    #[cfg(test)]
-    #[must_use]
-    pub fn applied(&self) -> bool {
-        self.applied
-    }
-}
-
-impl Drop for CaptureExclusionGuard {
-    fn drop(&mut self) {
-        if !self.applied {
-            return;
-        }
-        let hwnd = self.hwnd as *mut std::ffi::c_void;
-        if hwnd_alive(self.hwnd) {
-            apply_affinity(hwnd, self.previous);
-        }
-        self.applied = false;
-    }
-}
-
-/// Run `body` with the host excluded from capture when the live mode needs it.
-pub fn with_capture_excluded<T>(body: impl FnOnce() -> T) -> T {
-    let _guard = CaptureExclusionGuard::begin();
-    body()
-}
+#[path = "overlay_monitors.rs"]
+mod monitors;
+pub(crate) use monitors::points_from_pixels;
+#[cfg(test)]
+pub use monitors::set_test_monitors;
+pub use monitors::{
+    cycle_monitor, host_origin_points, host_pixels, list_monitors, move_space, primary_points,
+    select_monitor, selected_monitor, virtual_desktop, work_area_points, MonitorInfo, ScreenRect,
+};
 
 const WDA_NONE: u32 = 0;
 const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
@@ -267,339 +140,6 @@ impl Overlay {
             self.chrome_applied = false;
         }
     }
-}
-
-/// One attached display. Rects are virtual-desktop pixels.
-#[derive(Clone, Debug, PartialEq)]
-pub struct MonitorInfo {
-    pub index: usize,
-    pub device: String,
-    pub rect: ScreenRect,
-    pub work: ScreenRect,
-    pub dpi: u32,
-    pub scale: f64,
-    pub primary: bool,
-}
-
-/// Axis-aligned pixel rect. `right` / `bottom` are exclusive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ScreenRect {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl ScreenRect {
-    #[must_use]
-    pub fn width(self) -> i32 {
-        (self.right - self.left).max(0)
-    }
-
-    #[must_use]
-    pub fn height(self) -> i32 {
-        (self.bottom - self.top).max(0)
-    }
-
-    #[must_use]
-    pub fn union(self, other: Self) -> Self {
-        Self {
-            left: self.left.min(other.left),
-            top: self.top.min(other.top),
-            right: self.right.max(other.right),
-            bottom: self.bottom.max(other.bottom),
-        }
-    }
-}
-
-static SELECTED_MONITOR: std::sync::Mutex<Option<usize>> = std::sync::Mutex::new(None);
-
-#[cfg(test)]
-static TEST_MONITORS: std::sync::Mutex<Option<Vec<MonitorInfo>>> = std::sync::Mutex::new(None);
-
-/// Enumerate attached monitors. Tests may inject a fake list.
-#[must_use]
-pub fn list_monitors() -> Vec<MonitorInfo> {
-    #[cfg(test)]
-    if let Ok(slot) = TEST_MONITORS.lock() {
-        if let Some(list) = slot.as_ref() {
-            return list.clone();
-        }
-    }
-    let live = enumerate_monitors();
-    if live.is_empty() {
-        vec![fallback_monitor()]
-    } else {
-        live
-    }
-}
-
-/// Virtual desktop union of every monitor, or the Win32 virtual-screen metrics.
-#[must_use]
-pub fn virtual_desktop() -> ScreenRect {
-    let monitors = list_monitors();
-    if let Some(first) = monitors.first() {
-        let mut desk = first.rect;
-        for monitor in monitors.iter().skip(1) {
-            desk = desk.union(monitor.rect);
-        }
-        if desk.width() > 0 && desk.height() > 0 {
-            return desk;
-        }
-    }
-    virtual_desktop_metrics()
-}
-
-/// Selected overlay monitor. Defaults to the primary display.
-#[must_use]
-pub fn selected_monitor() -> MonitorInfo {
-    let monitors = list_monitors();
-    let want = SELECTED_MONITOR.lock().ok().and_then(|slot| *slot);
-    if let Some(index) = want {
-        if let Some(monitor) = monitors.iter().find(|monitor| monitor.index == index) {
-            return monitor.clone();
-        }
-    }
-    monitors
-        .iter()
-        .find(|monitor| monitor.primary)
-        .cloned()
-        .unwrap_or_else(fallback_monitor)
-}
-
-/// Place the overlay host on monitor `index`. Unknown indexes keep the current one.
-pub fn select_monitor(index: usize) -> bool {
-    let monitors = list_monitors();
-    if monitors.iter().any(|monitor| monitor.index == index) {
-        if let Ok(mut slot) = SELECTED_MONITOR.lock() {
-            *slot = Some(index);
-        }
-        true
-    } else {
-        false
-    }
-}
-
-/// Cycle to the next monitor. Returns the new index.
-pub fn cycle_monitor(dir: i32) -> usize {
-    let monitors = list_monitors();
-    if monitors.is_empty() {
-        return 0;
-    }
-    let current = selected_monitor().index;
-    let pos = monitors
-        .iter()
-        .position(|monitor| monitor.index == current)
-        .unwrap_or(0);
-    let len = monitors.len() as i32;
-    let next = (pos as i32 + dir).rem_euclid(len) as usize;
-    let index = monitors[next].index;
-    let _ = select_monitor(index);
-    index
-}
-
-/// Host origin and size in virtual-desktop pixels.
-#[must_use]
-pub fn host_pixels() -> (i32, i32, i32, i32) {
-    let monitor = selected_monitor();
-    (
-        monitor.rect.left,
-        monitor.rect.top,
-        monitor.rect.width().max(1),
-        monitor.rect.height().max(1),
-    )
-}
-
-/// `MoveSpace` using the virtual desktop and the selected monitor size.
-#[must_use]
-pub fn move_space() -> gazer_core::page::MoveSpace {
-    let desk = virtual_desktop();
-    let monitor = selected_monitor();
-    gazer_core::page::MoveSpace {
-        desk_x: desk.left,
-        desk_y: desk.top,
-        desk_w: desk.width().max(1),
-        desk_h: desk.height().max(1),
-        screen_w: monitor.rect.width().max(1),
-        screen_h: monitor.rect.height().max(1),
-    }
-}
-
-/// Selected monitor size in egui points.
-pub fn primary_points() -> (f32, f32) {
-    let monitor = selected_monitor();
-    (
-        points_from_pixels(monitor.rect.width().max(1), monitor.dpi),
-        points_from_pixels(monitor.rect.height().max(1), monitor.dpi),
-    )
-}
-
-/// Host position in egui points (virtual-desktop origin).
-pub fn host_origin_points() -> (f32, f32) {
-    let monitor = selected_monitor();
-    (
-        points_from_pixels(monitor.rect.left, monitor.dpi),
-        points_from_pixels(monitor.rect.top, monitor.dpi),
-    )
-}
-
-/// Selected monitor work area in host-local egui points.
-pub fn work_area_points() -> gazer_core::page::BoardRect {
-    let monitor = selected_monitor();
-    let left = (monitor.work.left - monitor.rect.left).max(0);
-    let top = (monitor.work.top - monitor.rect.top).max(0);
-    let right = (monitor.work.right - monitor.rect.left).min(monitor.rect.width());
-    let bottom = (monitor.work.bottom - monitor.rect.top).min(monitor.rect.height());
-    gazer_core::page::BoardRect {
-        x: f64::from(points_from_pixels(left, monitor.dpi)),
-        y: f64::from(points_from_pixels(top, monitor.dpi)),
-        w: f64::from(points_from_pixels((right - left).max(1), monitor.dpi)),
-        h: f64::from(points_from_pixels((bottom - top).max(1), monitor.dpi)),
-    }
-}
-
-fn fallback_monitor() -> MonitorInfo {
-    MonitorInfo {
-        index: 0,
-        device: "DISPLAY1".to_string(),
-        rect: ScreenRect {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1080,
-        },
-        work: ScreenRect {
-            left: 0,
-            top: 0,
-            right: 1920,
-            bottom: 1040,
-        },
-        dpi: 96,
-        scale: 1.0,
-        primary: true,
-    }
-}
-
-#[cfg(windows)]
-fn enumerate_monitors() -> Vec<MonitorInfo> {
-    use windows::Win32::Foundation::{BOOL, LPARAM, RECT};
-    use windows::Win32::Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
-    };
-    use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-    use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
-
-    struct Acc {
-        monitors: Vec<MonitorInfo>,
-    }
-    unsafe extern "system" fn each(
-        monitor: HMONITOR,
-        _hdc: HDC,
-        _clip: *mut RECT,
-        data: LPARAM,
-    ) -> BOOL {
-        let acc = unsafe { &mut *(data.0 as *mut Acc) };
-        let mut info = MONITORINFOEXW::default();
-        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
-        let ok = unsafe { GetMonitorInfoW(monitor, &mut info.monitorInfo as *mut MONITORINFO) };
-        if ok.0 == 0 {
-            return BOOL(1);
-        }
-        let mut dpi_x = 96u32;
-        let mut dpi_y = 96u32;
-        let _ = unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) };
-        if dpi_x == 0 {
-            dpi_x = 96;
-        }
-        let name_len = info
-            .szDevice
-            .iter()
-            .position(|unit| *unit == 0)
-            .unwrap_or(info.szDevice.len());
-        let device = String::from_utf16_lossy(&info.szDevice[..name_len]);
-        let rect = ScreenRect {
-            left: info.monitorInfo.rcMonitor.left,
-            top: info.monitorInfo.rcMonitor.top,
-            right: info.monitorInfo.rcMonitor.right,
-            bottom: info.monitorInfo.rcMonitor.bottom,
-        };
-        let work = ScreenRect {
-            left: info.monitorInfo.rcWork.left,
-            top: info.monitorInfo.rcWork.top,
-            right: info.monitorInfo.rcWork.right,
-            bottom: info.monitorInfo.rcWork.bottom,
-        };
-        acc.monitors.push(MonitorInfo {
-            index: acc.monitors.len(),
-            device,
-            rect,
-            work,
-            dpi: dpi_x,
-            scale: f64::from(dpi_x) / 96.0,
-            primary: info.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0,
-        });
-        BOOL(1)
-    }
-
-    let mut acc = Acc {
-        monitors: Vec::new(),
-    };
-    unsafe {
-        let _ = EnumDisplayMonitors(
-            HDC::default(),
-            None,
-            Some(each),
-            LPARAM(&mut acc as *mut Acc as isize),
-        );
-    }
-    acc.monitors
-}
-
-#[cfg(not(windows))]
-fn enumerate_monitors() -> Vec<MonitorInfo> {
-    vec![fallback_monitor()]
-}
-
-#[cfg(windows)]
-fn virtual_desktop_metrics() -> ScreenRect {
-    use windows::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN,
-    };
-    let left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
-    let top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
-    let width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1);
-    let height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1);
-    ScreenRect {
-        left,
-        top,
-        right: left + width,
-        bottom: top + height,
-    }
-}
-
-#[cfg(not(windows))]
-fn virtual_desktop_metrics() -> ScreenRect {
-    ScreenRect {
-        left: 0,
-        top: 0,
-        right: 1920,
-        bottom: 1080,
-    }
-}
-
-#[cfg(test)]
-pub fn set_test_monitors(monitors: Option<Vec<MonitorInfo>>) {
-    if let Ok(mut slot) = TEST_MONITORS.lock() {
-        *slot = monitors;
-    }
-    if let Ok(mut slot) = SELECTED_MONITOR.lock() {
-        *slot = None;
-    }
-}
-
-fn points_from_pixels(pixels: i32, dpi: u32) -> f32 {
-    pixels as f32 * 96.0 / (dpi.max(96) as f32)
 }
 
 /// Adjacent corner pairs scale together when they overflow a side.
@@ -1187,10 +727,12 @@ thread_local! {
 static HOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(windows)]
-static ORIG_CREATE: std::sync::atomic::AtomicPtr<()> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static ORIG_CREATE: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 #[cfg(windows)]
-static ORIG_SET_LONG: std::sync::atomic::AtomicPtr<()> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
+static ORIG_SET_LONG: std::sync::atomic::AtomicPtr<()> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 #[cfg(windows)]
 static ORIG_SET_LONG_PTR: std::sync::atomic::AtomicPtr<()> =
@@ -1271,9 +813,8 @@ unsafe extern "system" fn create_host(
         *mut std::ffi::c_void,
         *mut std::ffi::c_void,
         *mut std::ffi::c_void,
-    ) -> *mut std::ffi::c_void = unsafe {
-        std::mem::transmute(ORIG_CREATE.load(std::sync::atomic::Ordering::SeqCst))
-    };
+    ) -> *mut std::ffi::c_void =
+        unsafe { std::mem::transmute(ORIG_CREATE.load(std::sync::atomic::Ordering::SeqCst)) };
     let hwnd = unsafe {
         orig(
             ex_style,
@@ -1346,9 +887,8 @@ unsafe extern "system" fn set_long_ptr_host(
     if index == -20 && (creating_host() || is_host_hwnd(hwnd)) {
         value |= WS_EX_NOREDIRECTIONBITMAP as isize;
     }
-    let orig: unsafe extern "system" fn(*mut std::ffi::c_void, i32, isize) -> isize = unsafe {
-        std::mem::transmute(ORIG_SET_LONG_PTR.load(std::sync::atomic::Ordering::SeqCst))
-    };
+    let orig: unsafe extern "system" fn(*mut std::ffi::c_void, i32, isize) -> isize =
+        unsafe { std::mem::transmute(ORIG_SET_LONG_PTR.load(std::sync::atomic::Ordering::SeqCst)) };
     unsafe { orig(hwnd, index, value) }
 }
 
@@ -1423,7 +963,9 @@ unsafe fn patch_descriptor(base: *const u8, desc: *const ImageImportDescriptor) 
             };
             let original = unsafe { *iat } as *mut ();
             match slot {
-                ImportSlot::Create => ORIG_CREATE.store(original, std::sync::atomic::Ordering::SeqCst),
+                ImportSlot::Create => {
+                    ORIG_CREATE.store(original, std::sync::atomic::Ordering::SeqCst)
+                }
                 ImportSlot::SetLong => {
                     ORIG_SET_LONG.store(original, std::sync::atomic::Ordering::SeqCst)
                 }
@@ -1461,14 +1003,7 @@ fn import_symbol(name: *const u8) -> Option<ImportSlot> {
 #[cfg(windows)]
 fn write_iat(slot: *mut u64, value: u64) {
     let mut old = 0u32;
-    let ok = unsafe {
-        VirtualProtect(
-            slot.cast(),
-            std::mem::size_of::<u64>(),
-            0x04,
-            &mut old,
-        )
-    };
+    let ok = unsafe { VirtualProtect(slot.cast(), std::mem::size_of::<u64>(), 0x04, &mut old) };
     if ok == 0 {
         return;
     }

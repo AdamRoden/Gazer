@@ -37,6 +37,9 @@ use gazer_core::page::{
     StartHold, HOVER_DELAY_MS,
 };
 
+#[path = "board_gaze.rs"]
+mod frame;
+
 enum ActionRun {
     Continue,
     Wait,
@@ -88,7 +91,6 @@ pub struct BoardView {
     frost_size: (u32, u32),
     frost_radius: f64,
     frost_page: String,
-    frost_at_ms: i64,
     left_drag_wait: bool,
     startup_layers_applied: bool,
     assist: AssistRuntime,
@@ -115,6 +117,10 @@ pub struct BoardView {
 }
 
 impl BoardView {
+    fn profile_has(&self, name: &str) -> bool {
+        !self.profile.outputs_for(name).is_empty()
+    }
+
     pub fn load_dock() -> Self {
         let session = Session::load();
         let tracker = Tracker::start();
@@ -164,7 +170,6 @@ impl BoardView {
             frost_size: (0, 0),
             frost_radius: 0.0,
             frost_page: String::new(),
-            frost_at_ms: 0,
             left_drag_wait: false,
             startup_layers_applied: false,
             assist: AssistRuntime::new(),
@@ -393,144 +398,6 @@ impl BoardView {
         }
     }
 
-    fn feed_volume_gaze(
-        &mut self,
-        layout: &BoardLayout,
-        sample: Option<(f64, f64, bool)>,
-        now_ms: i64,
-    ) {
-        let release = |board: &mut Self| {
-            board.volume_arm.clear();
-            board.volume_drag = crate::volume::Drag::new();
-            board.volume_paint = None;
-        };
-        let Some((x, y, true)) = sample else {
-            release(self);
-            return;
-        };
-        if self.session.dwell_suspended() {
-            release(self);
-            return;
-        }
-        let Some(hit) = crate::volume::gaze_at(&layout.targets, x, y, now_ms, &mut self.volume_arm)
-        else {
-            release(self);
-            return;
-        };
-        if !hit.ready {
-            self.volume_drag = crate::volume::Drag::new();
-            self.volume_paint = Some((hit.key, hit.arm as f32));
-            return;
-        }
-        let shown = self.session.volume_percent();
-        let span = (hit.track1 - hit.track0).max(1.0);
-        let thumb = hit.track0 + span * (f64::from(shown) / 100.0);
-        let pos = crate::volume::move_thumb(
-            &mut self.volume_drag,
-            hit.gaze_px,
-            thumb,
-            hit.track0,
-            hit.track1,
-            now_ms,
-        );
-        let next = crate::volume::clamp_percent(((pos - hit.track0) / span * 100.0).round() as i32);
-        if next != shown {
-            let _ = self.session.volume_mut().set_percent(next);
-        }
-        self.volume_paint = Some((hit.key, 0.0));
-    }
-
-    fn pick_open_color(&mut self, layout: &BoardLayout, sample: Option<(f64, f64, bool)>) {
-        if self.session.color_draft().is_none() {
-            return;
-        }
-        let Some((x, y, true)) = sample else {
-            return;
-        };
-        for target in &layout.targets {
-            if !target.rect.contains(x, y) {
-                continue;
-            }
-            if target.role.eq_ignore_ascii_case("colorfield") || target.id.ends_with("colorfield") {
-                self.session.pick_color_field(target.rect, x, y);
-                return;
-            }
-            if target.id.ends_with("track_h") || target.id.ends_with("track_a") {
-                let t = ((x - target.rect.x) / target.rect.w.max(1.0)).clamp(0.0, 1.0);
-                let channel = if target.id.ends_with("track_h") {
-                    "h"
-                } else {
-                    "a"
-                };
-                self.session.pick_color_slider(channel, t);
-                return;
-            }
-        }
-    }
-
-    fn profile_has(&self, name: &str) -> bool {
-        !self.profile.outputs_for(name).is_empty()
-    }
-
-    fn tick_phrase_word_grow(&mut self, layout: &BoardLayout, phrase: &Phrase, now_ms: i64) {
-        let dt = if self.word_look_ms > 0 {
-            (now_ms - self.word_look_ms).clamp(0, 80) as f64
-        } else {
-            0.0
-        };
-        self.word_look_ms = now_ms;
-        self.grow_start = -1;
-        self.grow_end = -1;
-        self.grow_scale = 1.0;
-        let Some(target) = layout.targets.iter().find(|target| phrase_display(target)) else {
-            self.word_look = crate::phrase_grow::PhraseWordLook::default();
-            return;
-        };
-        let Some((x, y)) = self.last_aim else {
-            self.word_look = crate::phrase_grow::PhraseWordLook::default();
-            return;
-        };
-        let measured = crate::phrase::uniform_advances(&phrase.text, 10.0);
-        let advances = if self.phrase_advances.len() == phrase.text.encode_utf16().count() {
-            self.phrase_advances.as_slice()
-        } else {
-            measured.as_slice()
-        };
-        let line_height = self.phrase_line_height.max(1.0);
-        let frame = phrase_frame_for_hit(target, phrase, advances, line_height);
-        let local_x = (x - target.rect.x) as f32 - frame.text.x;
-        let local_y = (y - target.rect.y) as f32 - frame.text.y;
-        let lines = gazer_core::layout_phrase_in_frame(&phrase.text, advances, &frame, line_height);
-        let words = gazer_core::word_spans(&lines, &gazer_core::word_tokens(&phrase.text));
-        let word = gazer_core::word_index_at(&words, local_x, local_y);
-        let step = crate::phrase_grow::step_phrase_word(
-            self.word_look,
-            word,
-            dt,
-            crate::phrase_grow::PHRASE_WORD_SCAN_MS,
-            crate::phrase_grow::PHRASE_WORD_DWELL_MS,
-        );
-        self.word_look = step.look;
-        if step.fired {
-            if let Some(span) = words.get(word as usize) {
-                self.grow_start = span.start;
-                self.grow_end = span.end;
-                self.grow_scale = 1.5;
-            }
-            return;
-        }
-        if word >= 0 {
-            if let Some(span) = words.get(word as usize) {
-                let scale = crate::phrase_grow::grow_scale_for(self.word_look) as f32;
-                if scale > 1.0 {
-                    self.grow_start = span.start;
-                    self.grow_end = span.end;
-                    self.grow_scale = scale;
-                }
-            }
-        }
-    }
-
     fn place_phrase_caret(&mut self, hit: &BoardTarget, phrase: &mut Phrase) {
         let Some((x, y)) = self.last_aim else {
             return;
@@ -667,7 +534,6 @@ impl BoardView {
             self.frost_size = (0, 0);
             self.frost_radius = 0.0;
             self.frost_page.clear();
-            self.frost_at_ms = 0;
             return;
         }
         let width = viewport.width().round().max(1.0) as u32;
@@ -675,29 +541,25 @@ impl BoardView {
         let page = self.stack.frost_key();
         if !frost_should_refresh(
             FrostStamp {
-                has_tex: self.frost_tex.is_some(),
                 size: self.frost_size,
                 radius: self.frost_radius,
                 page: &self.frost_page,
-                at_ms: self.frost_at_ms,
             },
             FrostStamp {
-                has_tex: true,
                 size: (width, height),
                 radius,
                 page: &page,
-                at_ms: self.now_ms,
             },
         ) {
-            ctx.request_repaint_after(std::time::Duration::from_millis(FROST_REFRESH_MS as u64));
             return;
         }
+        // Record the identity before the blur so a missing grab is not retried
+        // on every frame. The startup photo does not change.
+        self.frost_size = (width, height);
+        self.frost_radius = radius;
+        self.frost_page = page;
         let Some(grab) = crate::assist::startup_desktop() else {
             self.frost_tex = None;
-            self.frost_size = (width, height);
-            self.frost_radius = radius;
-            self.frost_page = page;
-            self.frost_at_ms = self.now_ms;
             return;
         };
         let blurred = crate::assist::downscale_blur(&grab, radius);
@@ -706,11 +568,6 @@ impl BoardView {
             &blurred.rgba,
         );
         self.frost_tex = Some(ctx.load_texture("gazer-frost", image, egui::TextureOptions::LINEAR));
-        self.frost_size = (width, height);
-        self.frost_radius = radius;
-        self.frost_page = page;
-        self.frost_at_ms = self.now_ms;
-        ctx.request_repaint_after(std::time::Duration::from_millis(FROST_REFRESH_MS as u64));
     }
 
     fn run_command(
@@ -3731,30 +3588,22 @@ fn paint_frost_backdrop(
     let _ = corners;
 }
 
-/// How often a visible frost underlay recaptures the desktop.
-pub(crate) const FROST_REFRESH_MS: i64 = 300;
-
 /// Cached or requested frost underlay identity.
+///
+/// The photo is the desktop taken before the window exists. Rebuild only when
+/// the viewport, blur radius, or open pages change. A timer would blur that
+/// same photo again on the UI thread and stall dwell.
 #[derive(Clone, Copy)]
 pub(crate) struct FrostStamp<'a> {
-    pub has_tex: bool,
     pub size: (u32, u32),
     pub radius: f64,
     pub page: &'a str,
-    pub at_ms: i64,
 }
 
-/// True when the frosted underlay must grab the desktop again.
+/// True when the frosted underlay must be built again.
 #[must_use]
 pub(crate) fn frost_should_refresh(prev: FrostStamp<'_>, next: FrostStamp<'_>) -> bool {
-    if !prev.has_tex {
-        return true;
-    }
-    if prev.size != next.size || (prev.radius - next.radius).abs() >= 0.01 || prev.page != next.page
-    {
-        return true;
-    }
-    next.at_ms.saturating_sub(prev.at_ms) >= FROST_REFRESH_MS
+    prev.size != next.size || (prev.radius - next.radius).abs() >= 0.01 || prev.page != next.page
 }
 
 fn move_space() -> MoveSpace {
@@ -6238,69 +6087,48 @@ mod tests {
     }
 
     #[test]
-    fn frost_refresh_invalidates_on_change_and_cadence() {
+    fn frost_refresh_follows_size_radius_and_page() {
         let empty = FrostStamp {
-            has_tex: false,
             size: (0, 0),
             radius: 0.0,
             page: "",
-            at_ms: 0,
         };
         let live = FrostStamp {
-            has_tex: true,
             size: (100, 80),
             radius: 15.0,
             page: "1",
-            at_ms: 1_000,
         };
         assert!(frost_should_refresh(
             empty,
             FrostStamp {
-                has_tex: true,
                 size: (100, 80),
                 radius: 15.0,
                 page: "1",
-                at_ms: 0,
             }
         ));
-        assert!(!frost_should_refresh(
-            live,
-            FrostStamp {
-                has_tex: true,
-                size: (100, 80),
-                radius: 15.0,
-                page: "1",
-                at_ms: 1_200,
-            }
-        ));
+        assert!(!frost_should_refresh(live, live));
         assert!(frost_should_refresh(
             live,
             FrostStamp {
-                has_tex: true,
-                size: (100, 80),
-                radius: 15.0,
-                page: "1",
-                at_ms: 1_300,
-            }
-        ));
-        assert!(frost_should_refresh(
-            live,
-            FrostStamp {
-                has_tex: true,
                 size: (120, 80),
                 radius: 15.0,
                 page: "1",
-                at_ms: 1_050,
             }
         ));
         assert!(frost_should_refresh(
             live,
             FrostStamp {
-                has_tex: true,
+                size: (100, 80),
+                radius: 8.0,
+                page: "1",
+            }
+        ));
+        assert!(frost_should_refresh(
+            live,
+            FrostStamp {
                 size: (100, 80),
                 radius: 15.0,
                 page: "1|compose",
-                at_ms: 1_050,
             }
         ));
     }

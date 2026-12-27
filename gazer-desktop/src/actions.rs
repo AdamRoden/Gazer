@@ -8,13 +8,6 @@ use gazer_core::page::{BoardEffect, ClickKind, ModEdge, ModifierState, TypedText
 use crate::inject;
 use crate::phrase::{apply_live_key, LiveKey, PhraseState};
 
-/// Apply a `volume.*` command to the Speak output endpoint.
-pub fn volume_command(session: &mut crate::session::Session, name: &str) -> String {
-    session
-        .apply_volume_command(name)
-        .unwrap_or_else(|| "Volume".to_string())
-}
-
 const MOVE_STEPS: [i32; 6] = [1, 5, 10, 20, 50, 100];
 const SCROLL_STEPS: [i32; 4] = [1, 3, 6, 10];
 

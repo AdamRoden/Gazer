@@ -373,6 +373,64 @@ pub fn mouse_pick_flag(token: &str) -> i32 {
     }
 }
 
+/// Ids in `defaultsPicked`.
+pub fn picked_ids(doc: &Value) -> Vec<String> {
+    doc.get("defaultsPicked")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Draft state the defaults board lights while a choice editor is open.
+pub struct DraftView<'a> {
+    pub choice_id: &'a str,
+    pub kind: DefaultsDraftKind,
+    pub on: bool,
+    pub token: &'a str,
+    pub mask: i32,
+}
+
+/// Active-state lighting for defaults filters, picks, and the open draft.
+pub fn lit(doc: &Value, draft: DraftView<'_>, key: &str) -> Option<bool> {
+    if let Some(rest) = key.strip_prefix("settings.defaults.draft.") {
+        return Some(draft_active(
+            rest,
+            draft.choice_id,
+            draft.kind,
+            draft.on,
+            draft.token,
+            draft.mask,
+        ));
+    }
+    if let Some(want) = key.strip_prefix("settings.defaults.filter.") {
+        let filter = doc
+            .get("defaultsFilter")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        return Some(if filter.is_empty() {
+            want == "All"
+        } else {
+            filter == want
+        });
+    }
+    if key == "settings.defaults.filterMenu" {
+        return Some(
+            doc.get("defaultsFilterMenu")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        );
+    }
+    if let Some(id) = key.strip_prefix("settings.defaults.pick.") {
+        return Some(picked_ids(doc).iter().any(|item| item == id));
+    }
+    None
+}
+
 pub fn draft_active(
     rest: &str,
     choice_id: &str,

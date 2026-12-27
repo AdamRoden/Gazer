@@ -301,6 +301,69 @@ pub fn reset_pie(doc: &mut Value, dest: &str) {
     store_map(doc, dest, &settings);
 }
 
+/// Active-state lighting for the open look-to map editor.
+pub fn map_lit(doc: &Value, dest_id: &str, preview: bool, key: &str) -> bool {
+    let draft = load_map(doc, dest_from_id(dest_id));
+    match key {
+        "lookTo.map.preview" => preview,
+        "lookTo.map.hub" => draft.hub_enabled,
+        "lookTo.map.outerDeadzone" => draft.outer_deadzone_enabled,
+        "lookTo.map.mode.vertical" => draft.axis_mode == LtsScrollMode::Vertical,
+        "lookTo.map.mode.horizontal" => draft.axis_mode == LtsScrollMode::Horizontal,
+        "lookTo.map.mode.both" => draft.axis_mode == LtsScrollMode::Both,
+        other if other.starts_with("lookTo.map.pie.count.") => other
+            .rsplit('.')
+            .next()
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| draft.pie.count == n),
+        other if other.starts_with("lookTo.map.pie.place.") => {
+            let place = json_str(doc, "lookToPiePlace");
+            place == other.trim_start_matches("lookTo.map.pie.place.")
+                || (place.is_empty() && other.ends_with(".c"))
+        }
+        other if other.starts_with("lookTo.map.pie.slot.") => other
+            .rsplit('.')
+            .next()
+            .and_then(|n| n.parse::<i64>().ok())
+            .is_some_and(|n| json_i64(doc, "lookToPieSlot").unwrap_or(-1) == n),
+        other if other.starts_with("lookTo.map.pie.action.") => {
+            let want = other.trim_start_matches("lookTo.map.pie.action.");
+            let slot = json_i64(doc, "lookToPieSlot").unwrap_or(-1);
+            slot >= 0
+                && (slot as usize) < draft.pie.count
+                && draft.pie.buttons[slot as usize].id() == want
+        }
+        other if other.starts_with("lookTo.map.border.") => {
+            part_chrome(&draft, other.trim_start_matches("lookTo.map.border.")).border
+        }
+        other if other.starts_with("lookTo.map.fill.") => {
+            part_chrome(&draft, other.trim_start_matches("lookTo.map.fill.")).fill
+        }
+        _ => false,
+    }
+}
+
+fn part_chrome(draft: &LookToMapSettings, part: &str) -> LookToPartChrome {
+    match part {
+        "pause" => draft.chrome_pause,
+        "inner" => draft.chrome_inner,
+        "max" => draft.chrome_max,
+        "outer" => draft.chrome_outer,
+        _ => LookToPartChrome {
+            border: false,
+            fill: false,
+        },
+    }
+}
+
+fn json_str<'a>(doc: &'a Value, key: &str) -> &'a str {
+    doc.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn json_i64(doc: &Value, key: &str) -> Option<i64> {
+    doc.get(key).and_then(Value::as_i64)
+}
+
 pub fn preview_caption(place: &str, selected: i32, settings: &LookToMapSettings) -> String {
     let icons = settings.pie.buttons[..settings.pie.count]
         .iter()

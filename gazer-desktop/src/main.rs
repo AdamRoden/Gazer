@@ -12,6 +12,7 @@ mod commands;
 mod compose;
 mod compose_autotype;
 mod compose_borrow;
+mod compose_commands;
 mod crash_dump;
 mod dll;
 mod editor;
