@@ -34,8 +34,8 @@ pub use compose_sheets::{
     LIVE_HISTORY, LIVE_ITEM_EDIT, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES,
 };
 pub use head_pose::{
-    curve_caption, eval_curve, eval_maps, parse_curve_caption, HeadConfig, HeadOutput, HeadPoseMap,
-    HeadState, Pose,
+    curve_caption, eval_curve, eval_maps, mapped_axes_ready, parse_curve_caption, HeadConfig,
+    HeadOutput, HeadPoseMap, HeadState, Pose,
 };
 pub use phrase_caret::{caret_at_ratio, move_caret, utf16_len, CaretMove};
 pub use phrase_layout::{

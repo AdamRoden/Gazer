@@ -10,7 +10,7 @@ use gazer_core::assist::{
     LtsMenuAction, MagPick, MagPickEvent, PixelRect, RescueMode, RescueState, SplashPhase,
     SplashState, TrackingLossState, SPLASH_BLUR_RADIUS,
 };
-use gazer_core::page::{MoveMode, PageAction, ZoomMode};
+use gazer_core::page::{GazeCover, MoveMode, PageAction, ZoomMode};
 
 use crate::inject;
 use crate::vigem;
@@ -21,6 +21,54 @@ pub struct SplashBitmap {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+}
+
+/// Pause flags matching `GazeRouter` for one assist sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GazePause {
+    pub background: bool,
+    pub head: bool,
+    pub follow: bool,
+    pub aim: bool,
+    pub inject: bool,
+    pub dwell_off: bool,
+    pub over_lts: bool,
+    pub over_combo: bool,
+    pub over_front: bool,
+}
+
+impl GazePause {
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn classify(
+        cover: GazeCover,
+        dwell_off: bool,
+        splash: bool,
+        free_aim: bool,
+        look_to: bool,
+        inject: bool,
+        over_lts: bool,
+        over_combo: bool,
+        wheel_visible: bool,
+    ) -> Self {
+        let over_front = splash || over_lts || over_combo;
+        let over_board = cover.over_board;
+        let background = over_board || cover.over_master || free_aim || dwell_off || splash;
+        let head = over_board || cover.over_master || dwell_off || splash || inject || look_to;
+        let follow = dwell_off || splash || inject || free_aim || wheel_visible || look_to;
+        let aim = dwell_off || splash || (cover.over_master && !over_front);
+        Self {
+            background,
+            head,
+            follow,
+            aim,
+            inject,
+            dwell_off,
+            over_lts,
+            over_combo,
+            over_front,
+        }
+    }
 }
 
 /// Live assist tools driven each board frame.
@@ -247,6 +295,40 @@ impl AssistRuntime {
             || self.maps.any_pie_open()
     }
 
+    /// True when this sample hits an assist overlay, matching `overFrontOverlay`.
+    #[must_use]
+    pub fn overlay_owns_sample(&self, valid: bool, x: f64, y: f64) -> bool {
+        self.placing()
+            || self.splash.active()
+            || self.rescue.mode() != RescueMode::Hidden
+            || self.maps.contains_gaze(valid, x, y)
+            || self.combo.contains_gaze(valid, x, y)
+    }
+
+    /// Named `GazeRouter` flags for this sample. Overlay hits use the live pie.
+    #[must_use]
+    pub fn classify_pause(
+        &self,
+        cover: GazeCover,
+        dwell_off: bool,
+        inject: bool,
+        valid: bool,
+        x: f64,
+        y: f64,
+    ) -> GazePause {
+        GazePause::classify(
+            cover,
+            dwell_off,
+            self.splash.active(),
+            self.placing(),
+            self.maps.any_enabled(),
+            inject,
+            self.maps.contains_gaze(valid, x, y),
+            self.combo.contains_gaze(valid, x, y),
+            self.combo.wheel_visible(),
+        )
+    }
+
     /// Drive tools for one frame. Coordinates are viewport points.
     #[allow(clippy::too_many_arguments)]
     pub fn tick(
@@ -255,7 +337,7 @@ impl AssistRuntime {
         valid: bool,
         x: f64,
         y: f64,
-        pause_input: bool,
+        pause: GazePause,
         screen: AssistRect,
         pointer: Option<(f64, f64)>,
         tracker_running: bool,
@@ -280,12 +362,15 @@ impl AssistRuntime {
         self.last_ms = now_ms;
         self.maybe_recapture_splash();
 
+        let pause_maps = pause.background && !pause.over_lts;
+        let pause_combo = pause.dwell_off || (pause.background && !pause.over_combo);
+        let pause_follow = pause.follow;
         let sample = AssistSample {
             now_ms,
             valid,
             x,
             y,
-            pause_input,
+            pause_input: pause_maps,
         };
 
         if self.splash.active() {
@@ -316,14 +401,14 @@ impl AssistRuntime {
             || self.pending_left_drag
             || self.pending_click.is_some()
             || self.pending_move;
-        if wants_place && valid && !pause_input && !self.mag.armed() && !self.drag.active() {
+        if wants_place && valid && !pause.aim && !self.mag.armed() && !self.drag.active() {
             let mag = self.arm_uses_mag() && !self.combo_placing && self.look_placing.is_none();
             let zoom = zoom_resolved_level(self.arm_zoom_mode, self.arm_zoom_level, self.pick_zoom);
             self.mag.arm_with_zoom(mag, zoom);
             self.mag.dwell_ms = dwell_ms.max(1);
         }
 
-        if self.mag.armed() {
+        if self.mag.armed() && !pause.aim {
             let pixel_screen = PixelRect::new(
                 screen.x.round() as i32,
                 screen.y.round() as i32,
@@ -362,7 +447,7 @@ impl AssistRuntime {
         }
 
         if self.combo.wheel_visible() {
-            match self.combo.on_gaze(now_ms, valid, x, y, pause_input, screen) {
+            match self.combo.on_gaze(now_ms, valid, x, y, pause_combo, screen) {
                 ComboEvent::Place => {
                     self.combo_placing = true;
                 }
@@ -431,7 +516,7 @@ impl AssistRuntime {
             }
         }
 
-        if let Some((fx, fy)) = self.follow.on_gaze(valid, x, y, pause_input) {
+        if let Some((fx, fy)) = self.follow.on_gaze(valid, x, y, pause_follow) {
             if !self.combo.wheel_visible() {
                 let (px, py) = self.view_to_px(fx, fy);
                 let _ = inject::move_to(px, py);
@@ -1090,8 +1175,28 @@ mod tests {
         assert!(runtime.mag.armed());
         assert_eq!(runtime.mag.phase, MagPickPhase::Direct);
         let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
-        runtime.tick(0, true, 400.0, 300.0, false, screen, None, true, 200);
-        runtime.tick(16, true, 520.0, 340.0, false, screen, None, true, 200);
+        runtime.tick(
+            0,
+            true,
+            400.0,
+            300.0,
+            GazePause::default(),
+            screen,
+            None,
+            true,
+            200,
+        );
+        runtime.tick(
+            16,
+            true,
+            520.0,
+            340.0,
+            GazePause::default(),
+            screen,
+            None,
+            true,
+            200,
+        );
         assert!(runtime.placing());
         assert!(!runtime.take_place_finished());
         assert!(runtime.pending_move);
@@ -1134,9 +1239,29 @@ mod tests {
         runtime.arm_gaze_move();
         assert!(runtime.mag.armed());
         let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
-        runtime.tick(0, true, 400.0, 300.0, false, screen, None, true, 50);
+        runtime.tick(
+            0,
+            true,
+            400.0,
+            300.0,
+            GazePause::default(),
+            screen,
+            None,
+            true,
+            50,
+        );
         assert!(runtime.pending_move);
-        runtime.tick(150, true, 400.0, 300.0, false, screen, None, true, 50);
+        runtime.tick(
+            150,
+            true,
+            400.0,
+            300.0,
+            GazePause::default(),
+            screen,
+            None,
+            true,
+            50,
+        );
         assert!(!runtime.pending_move);
         assert!(!runtime.mag.armed());
     }
@@ -1162,11 +1287,86 @@ mod tests {
         runtime.arm_gaze_move();
         runtime.combo.set_enabled(true);
         let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
-        runtime.tick(0, true, 10.0, 10.0, false, screen, None, true, 200);
+        runtime.tick(
+            0,
+            true,
+            10.0,
+            10.0,
+            GazePause::default(),
+            screen,
+            None,
+            true,
+            200,
+        );
         runtime.tracking.note_stopped();
-        runtime.tick(16, false, 10.0, 10.0, false, screen, None, false, 200);
+        runtime.tick(
+            16,
+            false,
+            10.0,
+            10.0,
+            GazePause::default(),
+            screen,
+            None,
+            false,
+            200,
+        );
         assert!(runtime.tracking.hold());
         assert!(!runtime.pending_move);
         assert!(!runtime.mag.armed());
+    }
+
+    #[test]
+    fn combo_place_arms_direct_dwell_while_background_is_paused() {
+        let mut runtime = armed_runtime();
+        runtime.combo_placing = true;
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        let pause = GazePause {
+            background: true,
+            ..GazePause::default()
+        };
+        runtime.tick(0, true, 400.0, 300.0, pause, screen, None, true, 200);
+        assert!(runtime.mag.armed());
+        assert_eq!(runtime.mag.phase, MagPickPhase::Direct);
+    }
+
+    #[test]
+    fn mag_does_not_arm_when_aim_is_paused() {
+        let mut runtime = armed_runtime();
+        runtime.combo_placing = true;
+        let screen = AssistRect::new(0.0, 0.0, 1920.0, 1080.0);
+        let pause = GazePause {
+            background: true,
+            aim: true,
+            ..GazePause::default()
+        };
+        runtime.tick(0, true, 400.0, 300.0, pause, screen, None, true, 200);
+        assert!(!runtime.mag.armed());
+    }
+
+    #[test]
+    fn open_pie_does_not_mask_over_board() {
+        let cover = GazeCover {
+            over_board: true,
+            over_master: false,
+        };
+        let pause =
+            GazePause::classify(cover, false, false, false, true, false, false, false, true);
+        assert!(pause.background);
+        assert!(!pause.over_front);
+        assert!(!pause.aim);
+    }
+
+    #[test]
+    fn gaze_on_pie_keeps_maps_live() {
+        let cover = GazeCover {
+            over_board: true,
+            over_master: false,
+        };
+        let pause =
+            GazePause::classify(cover, false, false, false, true, false, true, false, false);
+        assert!(pause.background);
+        assert!(pause.over_lts);
+        assert!(pause.over_front);
+        assert!(!(pause.background && !pause.over_lts));
     }
 }

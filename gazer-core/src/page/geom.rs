@@ -408,6 +408,39 @@ pub fn hit_gaze_scene<'a>(
     hit_gaze_scene_engaged(surfaces, targets, x, y, None)
 }
 
+/// Gaze over Gazer chrome: a cell, a covering grid, or the master page surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GazeCover {
+    pub over_board: bool,
+    pub over_master: bool,
+}
+
+/// Classify a gaze sample the way `PageSession::classifyGaze` does for pause.
+#[must_use]
+pub fn gaze_covers_board(
+    surfaces: &[BoardSurface],
+    targets: &[BoardTarget],
+    x: f64,
+    y: f64,
+    master_id: &str,
+) -> GazeCover {
+    let hit = hit_gaze_scene(surfaces, targets, x, y);
+    let over_master = hit.is_some_and(|target| target.page_id == master_id)
+        || surfaces.iter().any(|surface| {
+            surface.page_id == master_id && !surface.rect.is_empty() && surface.rect.contains(x, y)
+        });
+    let over_board = hit.is_some()
+        || over_master
+        || covering_surface(surfaces, x, y).is_some()
+        || surfaces
+            .iter()
+            .any(|surface| !surface.rect.is_empty() && surface.rect.contains(x, y));
+    GazeCover {
+        over_board,
+        over_master,
+    }
+}
+
 /// Gaze hit. While scanning, a zone uses `dwell`. Once `engaged_id` matches that
 /// zone (`id` or `page_id:id`), the hit is the convex hull of `dwell ∪ visual`,
 /// covering the chip, the dwell box, and the gap between them. Cells keep `dwell`.
@@ -1923,6 +1956,12 @@ mod tests {
         assert!(hit_board_scene(&surfaces, &targets, 150.0, 150.0).is_none());
         assert!(hit_gaze_scene(&surfaces, &targets, 150.0, 150.0).is_none());
         assert!(hit_board_scene(&surfaces, &targets, 10.0, 10.0).is_none());
+        let cover = gaze_covers_board(&surfaces, &targets, 150.0, 150.0, "front");
+        assert!(cover.over_board);
+        assert!(cover.over_master);
+        let miss = gaze_covers_board(&surfaces, &targets, 10.0, 10.0, "front");
+        assert!(!miss.over_board);
+        assert!(!miss.over_master);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use eframe::egui;
 use gazer_core::mapping::{load_mapping_file, MappingProfile};
 
 use crate::actions::{self, Mods, Phrase, Pointer};
-use crate::assist::AssistRuntime;
+use crate::assist::{AssistRuntime, GazePause};
 use crate::commands::{self, CommandOut};
 use crate::fonts;
 use crate::gaze::{self, Tracker};
@@ -28,13 +28,13 @@ use crate::theme::{contrast_on, mix, mix_tone, progress_on_fill, Rgba, Theme};
 use gazer_core::page::{
     activation_flash_envelope, anchor_delta, auto_close_envelope, character_symbol,
     choose_rapid_steps, dispatch_decision, drawer_finished, drawer_scale, effects_of,
-    hides_until_progress, hit_board_scene, hit_gaze_scene_engaged, hover_shown, key_gravity_pick,
-    layout_scene, map_drawer_rect, progress_fill_slice, radial_ring_geom, resolve_move_coords,
-    resolved_corners, resolved_edges, uses_rapid_dwell, ActionLoopBank, ActionSequence, ActionType,
-    ActionWait, AutoClosePhase, BoardEffect, BoardLayout, BoardRect, BoardScreen, BoardSurface,
-    BoardTarget, DispatchDecision, DrawerPhase, DwellPhaseBank, DwellStateMachine, FillDir,
-    KeyGravityCell, KeyGravityQuery, MoveMode, MoveSpace, PageAction, PageDocument, ProgressStyle,
-    StartHold, HOVER_DELAY_MS,
+    gaze_covers_board, hides_until_progress, hit_board_scene, hit_gaze_scene_engaged, hover_shown,
+    key_gravity_pick, layout_scene, map_drawer_rect, progress_fill_slice, radial_ring_geom,
+    resolve_move_coords, resolved_corners, resolved_edges, uses_rapid_dwell, ActionLoopBank,
+    ActionSequence, ActionType, ActionWait, AutoClosePhase, BoardEffect, BoardLayout, BoardRect,
+    BoardScreen, BoardSurface, BoardTarget, DispatchDecision, DrawerPhase, DwellPhaseBank,
+    DwellStateMachine, FillDir, KeyGravityCell, KeyGravityQuery, MoveMode, MoveSpace, PageAction,
+    PageDocument, ProgressStyle, StartHold, HOVER_DELAY_MS,
 };
 
 #[path = "board_gaze.rs"]
@@ -913,33 +913,50 @@ impl BoardView {
                 );
             }
         }
-        if !self.assist.tracking.hold() {
-            let head_commands = self.head.tick(&self.tracker, now);
-            for name in head_commands {
-                let _ = self.run_command(&name, "main", phrase, &mut Vec::new());
-            }
-        }
         crate::guard::beat();
         self.drain_inbound(phrase);
-        if crate::session_watch::inject_paused() {
+        let inject_paused = crate::session_watch::inject_paused();
+        if inject_paused {
             self.release_held_outputs();
-            self.head.release_output();
         }
         if self.tracker.using_eyes() {
             self.had_live_eyes = true;
         }
-        let sample = gaze_sample(
-            &self.tracker,
-            &response,
-            viewport,
-            self.head.gaze_offset(),
-            self.had_live_eyes,
+        let raw = gaze_sample(&self.tracker, &response, viewport, self.had_live_eyes);
+        let cover = if let Some((x, y, true)) = raw {
+            gaze_covers_board(
+                &layout.surfaces,
+                &layout.targets,
+                x,
+                y,
+                self.stack.root_id(),
+            )
+        } else {
+            Default::default()
+        };
+        let (gx, gy, gvalid) = raw.unwrap_or((0.0, 0.0, false));
+        let pause = self.assist.classify_pause(
+            cover,
+            self.session.dwell_suspended(),
+            inject_paused,
+            gvalid,
+            gx,
+            gy,
         );
-        self.last_aim = sample.and_then(|(x, y, valid)| valid.then_some((x, y)));
+        if self.assist.tracking.hold() {
+            self.head.hold_through_loss();
+        } else {
+            let head_commands = self.head.tick(&self.tracker, now, pause.head);
+            for name in head_commands {
+                let _ = self.run_command(&name, "main", phrase, &mut Vec::new());
+            }
+        }
+        let sample = offset_sample(raw, self.head.gaze_offset(), !pause.head);
+        self.last_aim = raw.and_then(|(x, y, valid)| valid.then_some((x, y)));
         self.tick_phrase_word_grow(&layout, phrase, now_ms);
-        self.pick_open_color(&layout, sample);
-        self.feed_volume_gaze(&layout, sample, now_ms);
-        self.drive_assist(viewport, sample, now_ms);
+        self.pick_open_color(&layout, raw);
+        self.feed_volume_gaze(&layout, raw, now_ms);
+        self.drive_assist(viewport, sample, now_ms, pause);
         if self.sync_splash_board() {
             let session = &self.session;
             layout = if let Some(shown) = &self.dismiss_shown {
@@ -960,7 +977,8 @@ impl BoardView {
             };
             apply_drawer_motion(&mut layout, self.drawer_scale_now(now_ms));
         }
-        let overlay_owns = self.assist.owns_gaze();
+        let overlay_owns =
+            raw.is_some_and(|(x, y, valid)| self.assist.overlay_owns_sample(valid, x, y));
         let engaged_id = {
             let hovered = self.gaze.hovered_item_id();
             if !hovered.is_empty()
@@ -971,7 +989,7 @@ impl BoardView {
                 None
             }
         };
-        let hit_index = sample.and_then(|(x, y, valid)| {
+        let hit_index = raw.and_then(|(x, y, valid)| {
             if !valid || overlay_owns {
                 return None;
             }
@@ -1012,7 +1030,7 @@ impl BoardView {
                 self.note_activity(now_ms);
             }
         }
-        let valid = sample.map(|(_, _, valid)| valid).unwrap_or(false);
+        let valid = raw.map(|(_, _, valid)| valid).unwrap_or(false);
         if item_id != self.last_hover {
             if !self.last_hover.is_empty() {
                 self.commit_phase(&self.last_hover.clone(), phrase);
@@ -1747,6 +1765,7 @@ impl BoardView {
         viewport: egui::Rect,
         sample: Option<(f64, f64, bool)>,
         now_ms: i64,
+        pause: GazePause,
     ) {
         let (pix_w, pix_h) = inject::primary_pixels();
         self.assist.set_space(
@@ -1803,14 +1822,13 @@ impl BoardView {
             f64::from(viewport.height()),
         );
         let pointer = inject::cursor().map(|(px, py)| self.assist.px_to_view(px, py));
-        let pause_input = false;
         let dwell_ms = self.session.dwell_steps().first().copied().unwrap_or(800);
         self.assist.tick(
             now_ms,
             valid,
             x,
             y,
-            pause_input,
+            pause,
             screen,
             pointer,
             self.tracker_stream_up(),
@@ -2324,7 +2342,6 @@ fn gaze_sample(
     tracker: &Tracker,
     response: &egui::Response,
     viewport: egui::Rect,
-    gaze_offset: (f64, f64),
     had_live_eyes: bool,
 ) -> Option<(f64, f64, bool)> {
     if tracker.using_eyes() {
@@ -2337,7 +2354,7 @@ fn gaze_sample(
             f64::from(viewport.width()),
             f64::from(viewport.height()),
         );
-        return Some((x + gaze_offset.0, y + gaze_offset.1, true));
+        return Some((x, y, true));
     }
     if had_live_eyes && !tracker.mouse_only() {
         return Some((0.0, 0.0, false));
@@ -2353,7 +2370,20 @@ fn gaze_sample(
     let (origin_x, origin_y) = inject::host_origin();
     let (pix_w, pix_h) = inject::primary_pixels();
     let (x, y) = cursor_viewport_point(px - origin_x, py - origin_y, viewport, pix_w, pix_h);
-    Some((x + gaze_offset.0, y + gaze_offset.1, true))
+    Some((x, y, true))
+}
+
+fn offset_sample(
+    sample: Option<(f64, f64, bool)>,
+    offset: (f64, f64),
+    apply: bool,
+) -> Option<(f64, f64, bool)> {
+    let (x, y, valid) = sample?;
+    if apply {
+        Some((x + offset.0, y + offset.1, valid))
+    } else {
+        Some((x, y, valid))
+    }
 }
 
 pub(crate) fn cursor_viewport_point(

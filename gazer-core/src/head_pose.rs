@@ -175,6 +175,21 @@ pub struct HeadState {
     scroll_rem_h: f64,
 }
 
+impl HeadState {
+    /// Zero mouse and scroll remainders. Command latches stay.
+    pub fn clear_motion(&mut self) {
+        self.mouse_rem_x = 0.0;
+        self.mouse_rem_y = 0.0;
+        self.scroll_rem_v = 0.0;
+        self.scroll_rem_h = 0.0;
+    }
+
+    #[cfg(test)]
+    fn command_armed(&self, id: &str) -> bool {
+        armed_of(self, id)
+    }
+}
+
 impl HeadConfig {
     pub fn from_json(text: &str) -> Self {
         let Ok(value) = serde_json::from_str::<Value>(text) else {
@@ -319,6 +334,7 @@ pub fn eval_maps(
     config: &HeadConfig,
     pose: &Pose,
     dt_ms: i64,
+    paused: bool,
     state: &mut HeadState,
 ) -> HeadOutput {
     let mut out = HeadOutput {
@@ -333,10 +349,7 @@ pub fn eval_maps(
     };
     let dt = (dt_ms as f64 / 1000.0).clamp(0.0, 0.25);
     if !config.enabled {
-        state.mouse_rem_x = 0.0;
-        state.mouse_rem_y = 0.0;
-        state.scroll_rem_v = 0.0;
-        state.scroll_rem_h = 0.0;
+        state.clear_motion();
         return out;
     }
     let mut mouse_vx = 0.0;
@@ -369,11 +382,18 @@ pub fn eval_maps(
             if release {
                 armed = false;
             }
-            if beyond && !armed && !map.command.is_empty() {
+            if paused {
+                if beyond {
+                    armed = true;
+                }
+            } else if beyond && !armed && !map.command.is_empty() {
                 out.commands.push(map.command.clone());
                 armed = true;
             }
             set_armed(state, &map.id, armed);
+            continue;
+        }
+        if paused {
             continue;
         }
         match dest {
@@ -390,6 +410,10 @@ pub fn eval_maps(
             Dest::Command => {}
         }
     }
+    if paused {
+        state.clear_motion();
+        return out;
+    }
     out.mouse_dx = integrate(mouse_vx, &mut state.mouse_rem_x, dt, MAX_MOUSE_STEP);
     out.mouse_dy = integrate(mouse_vy, &mut state.mouse_rem_y, dt, MAX_MOUSE_STEP);
     out.scroll_v = integrate(
@@ -405,6 +429,28 @@ pub fn eval_maps(
         MAX_SCROLL_DELTA,
     );
     out
+}
+
+/// True when every enabled map can be evaluated without substituting zero for a
+/// missing axis. A zero stand-in would release a command latch.
+#[must_use]
+pub fn mapped_axes_ready(config: &HeadConfig, pose: &Pose) -> bool {
+    let mut any = false;
+    for map in &config.maps {
+        if !map.enabled || map.id.is_empty() {
+            continue;
+        }
+        any = true;
+        let source = axis_from(&map.source).unwrap_or(Axis::Yaw);
+        if !axis_valid(pose, source) {
+            return false;
+        }
+    }
+    if any {
+        true
+    } else {
+        pose.yaw_valid || pose.pitch_valid || pose.roll_valid || pose.position_valid
+    }
 }
 
 fn point_list(points: &[(f64, f64)]) -> Vec<Point> {
@@ -707,7 +753,7 @@ mod tests {
             ..Pose::default()
         };
         let mut state = HeadState::default();
-        let out = eval_maps(&config, &pose, 1000, &mut state);
+        let out = eval_maps(&config, &pose, 1000, false, &mut state);
         assert_eq!(out.mouse_dx, 75);
     }
 
@@ -724,6 +770,7 @@ mod tests {
                 ..Pose::default()
             },
             1000,
+            false,
             &mut state,
         );
         assert_eq!(out.mouse_dx, 0);
@@ -754,5 +801,42 @@ mod tests {
         let again = HeadConfig::from_object(&object);
         assert!((again.maps[0].speed() - 300.0).abs() < 1e-9);
         assert!((again.maps[0].deadzone() - 8.0).abs() < 1e-9);
+    }
+
+    fn command_map_json() -> &'static str {
+        r#"{"headPoseEnabled":true,"headPoseMaps":[{"id":"c","source":"yaw","dest":"command","command":"mouseLeftClick","commandAt":10,"hysteresis":2,"points":[[0,0],[1,1]]}]}"#
+    }
+
+    #[test]
+    fn pause_zeros_mouse_and_gaze() {
+        let config = HeadConfig::from_json(
+            r#"{"headPoseEnabled":true,"headPoseMaps":[{"id":"m","source":"yaw","dest":"mouseX","points":[[-25,-600],[-5,0],[5,0],[25,600]]}]}"#,
+        );
+        let pose = Pose {
+            yaw: 25.0,
+            yaw_valid: true,
+            ..Pose::default()
+        };
+        let mut state = HeadState::default();
+        let out = eval_maps(&config, &pose, 50, true, &mut state);
+        assert_eq!(out.mouse_dx, 0);
+        assert_eq!(out.gaze_x, 0.0);
+        assert_eq!(out.gaze_y, 0.0);
+    }
+
+    #[test]
+    fn a_paused_command_arms_and_does_not_fire_on_unpause() {
+        let config = HeadConfig::from_json(command_map_json());
+        let pose = Pose {
+            yaw: 12.0,
+            yaw_valid: true,
+            ..Pose::default()
+        };
+        let mut state = HeadState::default();
+        let held = eval_maps(&config, &pose, 16, true, &mut state);
+        assert!(held.commands.is_empty());
+        assert!(state.command_armed("c"));
+        let resume = eval_maps(&config, &pose, 16, false, &mut state);
+        assert!(resume.commands.is_empty());
     }
 }

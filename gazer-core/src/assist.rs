@@ -1159,6 +1159,15 @@ impl LookToScroll {
         self.pie_open
     }
 
+    /// True when the plus pie is open and gaze is on a band of it.
+    #[must_use]
+    pub fn contains_gaze(&self, x: f64, y: f64) -> bool {
+        if !self.pie_open {
+            return false;
+        }
+        hit_pie(x, y, self.origin_x, self.origin_y, &self.pie_layout).band != PieBand::None
+    }
+
     pub fn replacing(&self) -> bool {
         self.replacing
     }
@@ -1614,6 +1623,12 @@ impl LookToMaps {
         self.maps.iter().any(LookToScroll::pie_open)
     }
 
+    /// True when gaze is on any open look-to plus pie.
+    #[must_use]
+    pub fn contains_gaze(&self, valid: bool, x: f64, y: f64) -> bool {
+        valid && self.maps.iter().any(|map| map.contains_gaze(x, y))
+    }
+
     pub fn disable_all(&mut self) {
         for map in &mut self.maps {
             map.set_enabled(false);
@@ -1682,6 +1697,15 @@ impl ComboMouse {
 
     pub fn wheel_visible(&self) -> bool {
         self.wheel_visible
+    }
+
+    /// True when the wheel is showing and gaze is on a band of it.
+    #[must_use]
+    pub fn contains_gaze(&self, valid: bool, x: f64, y: f64) -> bool {
+        if !valid || !self.wheel_visible {
+            return false;
+        }
+        hit_pie(x, y, self.origin_x, self.origin_y, &self.layout).band != PieBand::None
     }
 
     pub fn drag_held(&self) -> bool {

@@ -194,6 +194,15 @@ impl PageStack {
         key
     }
 
+    /// Catalog id of the docked master page.
+    #[must_use]
+    pub fn root_id(&self) -> &str {
+        self.root
+            .as_ref()
+            .map(|page| page.doc.id.as_str())
+            .unwrap_or("")
+    }
+
     /// True when `id` is the root or an open page.
     #[must_use]
     pub fn page_open(&self, id: &str) -> bool {
