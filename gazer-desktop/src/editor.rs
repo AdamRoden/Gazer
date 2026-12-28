@@ -1,23 +1,37 @@
-//! Split layout editor: live board preview beside the page XML.
+//! Page designer: toolbox, canvas, properties, and XML.
 //!
-//! Drag-and-drop canvas editing stays deferred. Save refuses `resources/` and
-//! `%AppData%\Gazer`. Test Live hands a parsed page to the overlay board.
+//! Save of a shipped layout writes `%AppData%\Gazer\layouts` and never
+//! modifies `resources/`. Test Live hands a parsed page to the overlay board.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use eframe::egui;
-use gazer_core::page::{
-    load_page_xml, write_page_xml, ActionType, BoardScreen, NavScope, PageAction, PageDocument,
-    PageGrid, PageLeaf,
-};
+use gazer_core::page::{write_page_xml, PageDocument, PageGrid};
 
-use crate::board;
 use crate::icons::Icons;
 use crate::pages;
 
-const STARTER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+#[path = "editor_canvas.rs"]
+mod canvas;
+#[path = "editor_doc.rs"]
+mod doc;
+#[path = "editor_place.rs"]
+mod place;
+#[path = "editor_props.rs"]
+mod props;
+#[path = "editor_shell.rs"]
+mod shell;
+#[path = "editor_tree.rs"]
+mod tree;
+#[path = "editor_validate.rs"]
+mod validate;
+
+use doc::{AddKind, Selection};
+use validate::{check_xml, format_issue, save_blocked, XmlCheck};
+
+pub(super) const STARTER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <Page id="untitled" name="Untitled">
   <Grid id="board" rows="1" columns="2" anchor="Center" offset="0,0" size="480,120" gap="8">
     <Button id="hello" label="Hello" speak="Hello"/>
@@ -25,49 +39,6 @@ const STARTER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   </Grid>
 </Page>
 "#;
-
-const PREVIEW_WIDTH: f64 = 1920.0;
-const PREVIEW_HEIGHT: f64 = 1080.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Severity {
-    Error,
-    Warning,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Issue {
-    pub severity: Severity,
-    pub line: Option<usize>,
-    pub column: Option<usize>,
-    pub message: String,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct XmlCheck {
-    pub document: Option<PageDocument>,
-    pub issues: Vec<Issue>,
-}
-
-impl XmlCheck {
-    pub fn parse_ok(&self) -> bool {
-        self.document.is_some()
-    }
-
-    pub fn error_count(&self) -> usize {
-        self.issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Error)
-            .count()
-    }
-
-    pub fn warning_count(&self) -> usize {
-        self.issues
-            .iter()
-            .filter(|issue| issue.severity == Severity::Warning)
-            .count()
-    }
-}
 
 /// Last successfully parsed document, kept when later XML is invalid.
 #[derive(Debug, Clone, Default)]
@@ -104,6 +75,23 @@ pub struct PageEditor {
     status: String,
     live_page: Option<PageDocument>,
     icons: Icons,
+    pub(super) sel: Selection,
+    pub(super) extra: Vec<String>,
+    session: canvas::CanvasSession,
+    snap_guides: Vec<canvas::Guide>,
+    undo: Vec<String>,
+    redo: Vec<String>,
+    clip: Vec<doc::Clip>,
+    code_view: bool,
+    zoom: f32,
+    show_grid: bool,
+    test_mode: bool,
+    test_hover: Option<String>,
+    test_progress: f32,
+    test_started: Option<std::time::Instant>,
+    layer_filter: i32,
+    close_prompt: bool,
+    want_close: bool,
 }
 
 impl PageEditor {
@@ -130,6 +118,23 @@ impl PageEditor {
             status: String::new(),
             live_page: None,
             icons: Icons::new(),
+            sel: Selection::Page,
+            extra: Vec::new(),
+            session: canvas::CanvasSession::Idle,
+            snap_guides: Vec::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            clip: Vec::new(),
+            code_view: false,
+            zoom: 1.0,
+            show_grid: true,
+            test_mode: false,
+            test_hover: None,
+            test_progress: 0.0,
+            test_started: None,
+            layer_filter: 0,
+            close_prompt: false,
+            want_close: false,
         };
         editor.load_stem();
         editor
@@ -139,77 +144,134 @@ impl PageEditor {
         self.live_page.take()
     }
 
+    pub fn window_title(&self) -> String {
+        let name = self
+            .check
+            .document
+            .as_ref()
+            .map(|page| {
+                if page.name.trim().is_empty() {
+                    page.id.clone()
+                } else {
+                    page.name.clone()
+                }
+            })
+            .filter(|name| !name.is_empty())
+            .or_else(|| {
+                if self.stem.is_empty() {
+                    None
+                } else {
+                    Some(self.stem.clone())
+                }
+            });
+        let mut title = crate::overlay::EDITOR_WINDOW_TITLE.to_string();
+        if name.is_none() && self.current_path.is_empty() {
+            return title;
+        }
+        title.push_str(" \u{2014} ");
+        if let Some(name) = name {
+            title.push_str(&name);
+        }
+        if !self.current_path.is_empty() {
+            title.push_str(" [");
+            title.push_str(&self.current_path);
+            title.push(']');
+        }
+        if self.dirty() {
+            title.push_str(" *");
+        }
+        if !self.current_path.is_empty() {
+            if is_shipped(Path::new(&self.current_path)) {
+                title.push_str(" shipped");
+            } else {
+                title.push_str(" user");
+            }
+        }
+        title
+    }
+
+    pub fn confirm_close(&mut self) -> bool {
+        if !self.dirty() {
+            true
+        } else {
+            self.close_prompt = true;
+            false
+        }
+    }
+
+    pub fn take_close(&mut self) -> bool {
+        let close = self.want_close;
+        self.want_close = false;
+        close
+    }
+
     pub fn ui(&mut self, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-        ui.set_min_width(860.0);
-        ui.heading("Page editor");
-        ui.label("Live preview and XML. Canvas drag, toolbox, and property panels stay deferred.");
+        self.shortcuts(ui);
+        self.menu_bar(ui);
         self.toolbar(ui);
-        ui.separator();
-        let body = ui.available_height().max(360.0);
+        if self.close_prompt {
+            ui.horizontal(|ui| {
+                ui.colored_label(egui::Color32::from_rgb(230, 190, 80), "Save changes?");
+                if ui.button("Save").clicked() {
+                    self.save(false);
+                    if !self.dirty() {
+                        self.close_prompt = false;
+                        self.want_close = true;
+                    }
+                }
+                if ui.button("Discard").clicked() {
+                    self.close_prompt = false;
+                    self.want_close = true;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.close_prompt = false;
+                }
+            });
+        }
+        let body = (ui.available_height() - 28.0).max(240.0);
         ui.horizontal(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width() * 0.48, body),
+                egui::vec2(220.0, body),
                 egui::Layout::top_down(egui::Align::Min),
-                |ui| self.preview_pane(ui, theme),
+                |ui| self.toolbox(ui),
+            );
+            ui.separator();
+            ui.allocate_ui_with_layout(
+                egui::vec2((ui.available_width() - 280.0).max(240.0), body),
+                egui::Layout::top_down(egui::Align::Min),
+                |ui| {
+                    if self.code_view {
+                        self.xml_pane(ui);
+                    } else {
+                        self.preview_pane(ui, theme);
+                    }
+                },
             );
             ui.separator();
             ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), body),
                 egui::Layout::top_down(egui::Align::Min),
-                |ui| self.xml_pane(ui),
+                |ui| self.props_pane(ui),
             );
         });
-        if !self.status.is_empty() {
+        ui.separator();
+        ui.horizontal(|ui| {
             ui.label(&self.status);
-        }
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            let mut pick = self.stem.clone();
-            let picked = egui::ComboBox::from_id_salt("page-layout")
-                .selected_text(if pick.is_empty() { "(catalog)" } else { &pick })
-                .show_ui(ui, |ui| {
-                    let mut changed = false;
-                    for stem in &self.catalog {
-                        if ui.selectable_value(&mut pick, stem.clone(), stem).changed() {
-                            changed = true;
-                        }
-                    }
-                    changed
-                })
-                .inner
-                .unwrap_or(false);
-            if picked {
-                self.stem = pick;
-                self.load_stem();
-            }
-            if ui.button("New").clicked() {
-                self.load_text(STARTER_XML.to_string(), String::new());
-                self.stem.clear();
-                self.status = "New page".to_string();
-            }
-            if ui.button("Format").clicked() {
-                self.format();
-            }
-            if ui.button("Test Live").clicked() {
-                self.test_live();
-            }
-            ui.label(if self.dirty() { "Edited" } else { "Unchanged" });
-            self.badge(ui);
-        });
-        ui.horizontal(|ui| {
-            ui.label("Path");
-            ui.add(egui::TextEdit::singleline(&mut self.path).desired_width(360.0));
-            if ui.button("Open").clicked() {
-                self.open_path();
-            }
-            if ui.button("Save").clicked() {
-                self.save(false);
-            }
-            if ui.button("Save As").clicked() {
-                self.save(true);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.badge(ui);
+                ui.label(format!("{:.0}%", self.zoom * 100.0));
+                match &self.sel {
+                    Selection::Page => ui.label("Page"),
+                    Selection::Grid(id) => ui.label(format!("Grid {id}")),
+                    Selection::Cell(id) => ui.label(format!("Cell {id}")),
+                    Selection::Zone(id) => ui.label(format!("Zone {id}")),
+                    Selection::Style(id) => ui.label(format!("Style {id}")),
+                    Selection::Dwell(id) => ui.label(format!("Dwell {id}")),
+                };
+                if !self.extra.is_empty() {
+                    ui.label(format!("+{}", self.extra.len()));
+                }
+            });
         });
     }
 
@@ -224,66 +286,6 @@ impl PageEditor {
                 format!("{errors} errors, {warnings} warnings"),
             );
         }
-    }
-
-    fn preview_pane(&mut self, ui: &mut egui::Ui, theme: &crate::theme::Theme) {
-        ui.label("Preview");
-        if self.preview.stale {
-            ui.colored_label(
-                egui::Color32::from_rgb(230, 190, 80),
-                "Showing last valid preview",
-            );
-        }
-        let layers = self
-            .preview
-            .preview
-            .as_ref()
-            .map(page_layers)
-            .unwrap_or_default();
-        if layers.len() > 1 {
-            ui.horizontal(|ui| {
-                ui.label("Layers");
-                for layer in layers {
-                    let mut on = self.shown.contains(&layer);
-                    if ui.checkbox(&mut on, layer.to_string()).changed() {
-                        if on {
-                            if !self.shown.contains(&layer) {
-                                self.shown.push(layer);
-                                self.shown.sort_unstable();
-                            }
-                        } else {
-                            self.shown.retain(|shown| *shown != layer);
-                            if self.shown.is_empty() {
-                                self.shown.push(layer);
-                            }
-                        }
-                    }
-                }
-            });
-        }
-        let size = ui.available_size();
-        let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
-        painter.rect_filled(response.rect, 4.0, egui::Color32::from_rgb(18, 18, 22));
-        let Some(page) = self.preview.preview.as_ref() else {
-            painter.text(
-                response.rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "No valid page to preview",
-                egui::FontId::proportional(14.0),
-                egui::Color32::LIGHT_GRAY,
-            );
-            return;
-        };
-        board::paint_preview(
-            ui.ctx(),
-            &painter,
-            response.rect,
-            page,
-            &self.shown,
-            BoardScreen::new(PREVIEW_WIDTH, PREVIEW_HEIGHT),
-            theme,
-            &mut self.icons,
-        );
     }
 
     fn xml_pane(&mut self, ui: &mut egui::Ui) {
@@ -328,7 +330,7 @@ impl PageEditor {
         let path = crate::paths::layout_file(&self.stem);
         match fs::read_to_string(&path) {
             Ok(xml) => {
-                self.load_text(xml, String::new());
+                self.load_text(xml, path.display().to_string());
                 self.status = format!("Loaded {}", self.stem);
             }
             Err(error) => {
@@ -349,13 +351,20 @@ impl PageEditor {
         }
     }
 
-    fn load_text(&mut self, xml: String, current_path: String) {
+    pub(super) fn load_text(&mut self, xml: String, current_path: String) {
         self.xml = xml;
         self.saved_xml = self.xml.clone();
         self.current_path = current_path;
         if !self.current_path.is_empty() {
             self.path.clone_from(&self.current_path);
         }
+        self.sel = Selection::Page;
+        self.extra.clear();
+        self.session = canvas::CanvasSession::Idle;
+        self.snap_guides.clear();
+        self.undo.clear();
+        self.redo.clear();
+        self.close_prompt = false;
         self.preview = PreviewState::default();
         self.revalidate();
         if let Some(page) = &self.preview.preview {
@@ -411,218 +420,180 @@ impl PageEditor {
             return;
         }
         let dest = if save_as || self.current_path.is_empty() {
-            self.path.trim().to_string()
+            let typed = self.path.trim().to_string();
+            if typed.is_empty() {
+                self.default_save_path()
+            } else {
+                PathBuf::from(typed)
+            }
         } else {
-            self.current_path.clone()
+            PathBuf::from(&self.current_path)
         };
-        let path = PathBuf::from(dest.trim());
+        let path = redirect_shipped(&dest);
         if let Some(reason) = reject_save(&path) {
             self.status = reason;
             return;
         }
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
         match fs::write(&path, &self.xml) {
             Ok(()) => {
+                let redirected = lexical(&path) != lexical(&dest);
                 self.current_path = path.display().to_string();
                 self.path.clone_from(&self.current_path);
                 self.saved_xml = self.xml.clone();
-                self.status = format!("Saved {}", path.display());
+                self.status = if redirected {
+                    format!(
+                        "Saved user copy {} (shipped file unchanged)",
+                        path.display()
+                    )
+                } else {
+                    format!("Saved {}", path.display())
+                };
             }
+            Err(error) => self.status = error.to_string(),
+        }
+    }
+
+    fn default_save_path(&self) -> PathBuf {
+        let stem = if !self.stem.is_empty() {
+            self.stem.clone()
+        } else if let Some(page) = &self.check.document {
+            let id = page.id.trim();
+            if id.is_empty() {
+                "untitled".to_string()
+            } else {
+                id.to_string()
+            }
+        } else {
+            "untitled".to_string()
+        };
+        crate::paths::user_layouts_dir().join(format!("{stem}.xml"))
+    }
+
+    pub(super) fn mutate<F: FnOnce(&mut PageDocument)>(&mut self, f: F) {
+        let Some(mut doc) = self.check.document.clone() else {
+            self.status = "Cannot edit: the XML has parse errors.".to_string();
+            return;
+        };
+        let before = self.xml.clone();
+        f(&mut doc);
+        gazer_core::page::assign_missing_ids(&mut doc);
+        self.xml = write_page_xml(&doc);
+        if self.xml != before {
+            self.undo.push(before);
+            self.redo.clear();
+        }
+        self.revalidate();
+    }
+
+    fn add_kind(&mut self, kind: AddKind) {
+        if matches!(
+            kind,
+            AddKind::Button
+                | AddKind::Label
+                | AddKind::Toggle
+                | AddKind::Tab
+                | AddKind::Slider
+                | AddKind::Zone
+        ) {
+            self.session = canvas::CanvasSession::Place(kind);
+            self.status = format!("Click the canvas to place a {}", kind.label());
+            return;
+        }
+        let sel = self.sel.clone();
+        let mut next = Selection::Page;
+        self.mutate(|doc| {
+            next = doc::add_item(doc, kind, &sel);
+        });
+        if self.check.parse_ok() {
+            self.sel = next;
+            self.extra.clear();
+            self.status = "Added".to_string();
+        }
+    }
+
+    fn delete_sel(&mut self) {
+        let ids = self.leaf_ids();
+        if ids.is_empty() {
+            let sel = self.sel.clone();
+            if matches!(sel, Selection::Page) {
+                self.status = "Select a cell, zone, or grid first.".to_string();
+                return;
+            }
+            self.mutate(|doc| {
+                doc::delete_selected(doc, &sel);
+            });
+        } else {
+            self.mutate(|doc| {
+                for id in &ids {
+                    if doc.find_cell(id).is_some() {
+                        doc::delete_selected(doc, &Selection::Cell(id.clone()));
+                    } else {
+                        doc::delete_selected(doc, &Selection::Zone(id.clone()));
+                    }
+                }
+            });
+        }
+        self.sel = Selection::Page;
+        self.extra.clear();
+        self.status = "Deleted".to_string();
+    }
+
+    pub(super) fn drop_onto(&mut self, from: &str, onto: &str) {
+        let from = from.to_string();
+        let onto = onto.to_string();
+        self.mutate(|doc| doc::drop_cell(doc, &from, &onto));
+        self.sel = Selection::Cell(from);
+        self.extra.clear();
+        self.status = "Moved".to_string();
+    }
+
+    fn import_path(&mut self) {
+        let typed = self.path.trim().to_string();
+        if typed.is_empty() {
+            self.status = "Type a path to import.".to_string();
+            return;
+        }
+        let path = PathBuf::from(&typed);
+        match fs::read_to_string(&path) {
+            Ok(xml) => {
+                self.stem.clear();
+                self.load_text(xml, String::new());
+                self.saved_xml.clear();
+                self.status = format!("Imported {}", path.display());
+            }
+            Err(error) => self.status = format!("Cannot import {}: {error}", path.display()),
+        }
+    }
+
+    fn export_path(&mut self) {
+        if let Some(reason) = save_blocked(&self.xml) {
+            self.status = reason;
+            return;
+        }
+        let typed = self.path.trim().to_string();
+        if typed.is_empty() {
+            self.status = "Type a path to export.".to_string();
+            return;
+        }
+        let dest = PathBuf::from(typed);
+        if let Some(reason) = reject_save(&dest) {
+            self.status = reason;
+            return;
+        }
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match fs::write(&dest, &self.xml) {
+            Ok(()) => self.status = format!("Exported {}", dest.display()),
             Err(error) => self.status = error.to_string(),
         }
     }
 }
 
-pub(crate) fn check_xml(xml: &str) -> XmlCheck {
-    match load_page_xml(xml) {
-        Ok(document) => {
-            let issues = validate_page(&document);
-            XmlCheck {
-                document: Some(document),
-                issues,
-            }
-        }
-        Err(error) => XmlCheck {
-            document: None,
-            issues: vec![issue_from_parse_error(&error)],
-        },
-    }
-}
-
-pub(crate) fn save_blocked(xml: &str) -> Option<String> {
-    if load_page_xml(xml).is_err() {
-        Some("Cannot save: the XML has parse errors.".to_string())
-    } else {
-        None
-    }
-}
-
-pub(crate) fn validate_page(page: &PageDocument) -> Vec<Issue> {
-    let mut issues = Vec::new();
-    if page.id.trim().is_empty() {
-        issues.push(error("Page id is empty"));
-    }
-    if page.name.trim().is_empty() {
-        issues.push(error("Page name is empty"));
-    }
-    let mut zone_ids: BTreeMap<String, usize> = BTreeMap::new();
-    let mut grid_ids: BTreeMap<String, usize> = BTreeMap::new();
-    let mut cell_ids: BTreeMap<String, usize> = BTreeMap::new();
-    for zone in &page.zones {
-        note_explicit_id(&mut zone_ids, &zone.leaf);
-        check_leaf_actions(&zone.leaf, &mut issues);
-        if zone.leaf.label.trim().is_empty()
-            && zone.leaf.icon.trim().is_empty()
-            && zone.leaf.is_interactive()
-        {
-            issues.push(warning(format!(
-                "Zone '{}' has no label or icon",
-                zone.leaf.id
-            )));
-        }
-    }
-    for grid in &page.grids {
-        check_grid(grid, None, &mut grid_ids, &mut cell_ids, &mut issues);
-    }
-    flag_duplicates(&zone_ids, "zone", &mut issues);
-    flag_duplicates(&grid_ids, "grid", &mut issues);
-    flag_duplicates(&cell_ids, "cell", &mut issues);
-    issues
-}
-
-fn flag_duplicates(ids: &BTreeMap<String, usize>, kind: &str, issues: &mut Vec<Issue>) {
-    for (id, count) in ids {
-        if *count > 1 {
-            issues.push(error(format!("Duplicate {kind} id '{id}'")));
-        }
-    }
-}
-
-fn check_grid(
-    grid: &PageGrid,
-    parent: Option<&PageGrid>,
-    grid_ids: &mut BTreeMap<String, usize>,
-    cell_ids: &mut BTreeMap<String, usize>,
-    issues: &mut Vec<Issue>,
-) {
-    if grid.authored_id && !grid.id.is_empty() {
-        *grid_ids.entry(grid.id.clone()).or_insert(0) += 1;
-    }
-    if grid.rows <= 0 || grid.columns <= 0 {
-        issues.push(error(format!(
-            "Grid '{}' has invalid dimensions {}x{}",
-            grid_name(grid),
-            grid.rows,
-            grid.columns
-        )));
-    }
-    if let Some(parent) = parent {
-        check_slot(
-            &format!("Grid '{}'", grid_name(grid)),
-            grid.row,
-            grid.col,
-            grid.row_span,
-            grid.col_span,
-            parent.rows,
-            parent.columns,
-            issues,
-        );
-    }
-    for cell in &grid.cells {
-        note_explicit_id(cell_ids, &cell.leaf);
-        check_leaf_actions(&cell.leaf, issues);
-        check_slot(
-            &format!("Cell '{}'", leaf_name(&cell.leaf)),
-            cell.row,
-            cell.col,
-            cell.row_span,
-            cell.col_span,
-            grid.rows,
-            grid.columns,
-            issues,
-        );
-        if cell.leaf.label.trim().is_empty()
-            && cell.leaf.icon.trim().is_empty()
-            && cell.leaf.is_interactive()
-        {
-            issues.push(warning(format!(
-                "Cell '{}' has no label or icon",
-                leaf_name(&cell.leaf)
-            )));
-        }
-    }
-    for sub in &grid.sub_grids {
-        check_grid(sub, Some(grid), grid_ids, cell_ids, issues);
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn check_slot(
-    name: &str,
-    row: i32,
-    col: i32,
-    row_span: i32,
-    col_span: i32,
-    rows: i32,
-    cols: i32,
-    issues: &mut Vec<Issue>,
-) {
-    if row_span <= 0 || col_span <= 0 {
-        issues.push(error(format!("{name} has an invalid span")));
-    }
-    if row < 0
-        || col < 0
-        || (rows > 0 && row_span > 0 && row.saturating_add(row_span) > rows)
-        || (cols > 0 && col_span > 0 && col.saturating_add(col_span) > cols)
-    {
-        issues.push(error(format!("{name} is out of grid bounds")));
-    }
-}
-
-fn check_leaf_actions(leaf: &PageLeaf, issues: &mut Vec<Issue>) {
-    for action in &leaf.actions {
-        check_action(leaf, action, issues);
-    }
-    for phase in &leaf.phases {
-        for action in &phase.actions {
-            check_action(leaf, action, issues);
-        }
-    }
-}
-
-fn check_action(leaf: &PageLeaf, action: &PageAction, issues: &mut Vec<Issue>) {
-    let owner = leaf_name(leaf);
-    match action.ty {
-        ActionType::Nav
-            if action.target_scope == NavScope::Id && action.target_id.trim().is_empty() =>
-        {
-            issues.push(error(format!("'{owner}' has an empty page target")));
-        }
-        ActionType::HostPage if action.target_id.trim().is_empty() => {
-            issues.push(error(format!("'{owner}' has an empty host target")));
-        }
-        ActionType::Command if action.command.trim().is_empty() => {
-            issues.push(error(format!("'{owner}' has an empty command")));
-        }
-        ActionType::Send if action.send_key.trim().is_empty() => {
-            issues.push(error(format!("'{owner}' has an empty send key")));
-        }
-        ActionType::Run if action.run_file.trim().is_empty() => {
-            issues.push(error(format!("'{owner}' has an empty run file")));
-        }
-        ActionType::ShowLayers if action.layers.is_empty() => {
-            issues.push(error(format!("'{owner}' has an empty layer target")));
-        }
-        _ => {}
-    }
-}
-
-fn note_explicit_id(ids: &mut BTreeMap<String, usize>, leaf: &PageLeaf) {
-    if leaf.authored_id && !leaf.id.is_empty() {
-        *ids.entry(leaf.id.clone()).or_insert(0) += 1;
-    }
-}
-
-fn page_layers(page: &PageDocument) -> Vec<i32> {
+pub(super) fn page_layers(page: &PageDocument) -> Vec<i32> {
     let mut layers = HashSet::new();
     for layer in &page.show_layers {
         layers.insert(*layer);
@@ -650,131 +621,72 @@ fn collect_grid_layers(grids: &[PageGrid], layers: &mut HashSet<i32>) {
     }
 }
 
-fn issue_from_parse_error(error: &str) -> Issue {
-    let (line, column, message) = split_parse_error(error);
-    Issue {
-        severity: Severity::Error,
-        line,
-        column,
-        message,
-    }
-}
-
-fn split_parse_error(error: &str) -> (Option<usize>, Option<usize>, String) {
-    let trimmed = error.trim();
-    if let Some(rest) = trimmed.strip_prefix("error at ") {
-        if let Some((loc, message)) = rest.split_once(':') {
-            if let Some((line, column)) = parse_line_col(loc) {
-                return (Some(line), Some(column), message.trim().to_string());
-            }
-        }
-    }
-    if let Some((loc, message)) = trimmed.split_once(' ') {
-        if let Some((line, column)) = parse_line_col(loc.trim_end_matches(':')) {
-            return (Some(line), Some(column), message.trim().to_string());
-        }
-    }
-    if let Some(at) = trimmed.rfind(" at ") {
-        if let Some((line, column)) = parse_line_col(trimmed[at + 4..].trim()) {
-            return (Some(line), Some(column), trimmed[..at].trim().to_string());
-        }
-    }
-    if let Some(start) = trimmed.rfind("(line ") {
-        if let Some(end) = trimmed[start + 6..].find(')') {
-            if let Ok(line) = trimmed[start + 6..start + 6 + end].trim().parse::<usize>() {
-                let message = trimmed[..start].trim().to_string();
-                return (Some(line), None, message);
-            }
-        }
-    }
-    (None, None, trimmed.to_string())
-}
-
-fn parse_line_col(token: &str) -> Option<(usize, usize)> {
-    let (line, column) = token.split_once(':')?;
-    Some((line.parse().ok()?, column.parse().ok()?))
-}
-
-fn format_issue(issue: &Issue) -> String {
-    let kind = match issue.severity {
-        Severity::Error => "Error",
-        Severity::Warning => "Warning",
-    };
-    match (issue.line, issue.column) {
-        (Some(line), Some(column)) => format!("{kind} {line}:{column}: {}", issue.message),
-        (Some(line), None) => format!("{kind} line {line}: {}", issue.message),
-        _ => format!("{kind}: {}", issue.message),
-    }
-}
-
-fn error(message: impl Into<String>) -> Issue {
-    Issue {
-        severity: Severity::Error,
-        line: None,
-        column: None,
-        message: message.into(),
-    }
-}
-
-fn warning(message: impl Into<String>) -> Issue {
-    Issue {
-        severity: Severity::Warning,
-        line: None,
-        column: None,
-        message: message.into(),
-    }
-}
-
-fn grid_name(grid: &PageGrid) -> &str {
-    if grid.id.is_empty() {
-        "(grid)"
-    } else {
-        &grid.id
-    }
-}
-
-fn leaf_name(leaf: &PageLeaf) -> &str {
-    if leaf.id.is_empty() {
-        "(unnamed)"
-    } else {
-        &leaf.id
-    }
-}
-
 fn catalog() -> Vec<String> {
-    let dir = crate::paths::layouts_dir();
-    let mut names = Vec::new();
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("xml") {
-                continue;
-            }
-            if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-                names.push(stem.to_string());
+    let mut by_key: BTreeMap<String, String> = BTreeMap::new();
+    ingest_catalog(crate::paths::layouts_dir(), &mut by_key);
+    ingest_catalog(crate::paths::user_layouts_dir(), &mut by_key);
+    let listed: HashSet<String> = by_key.values().cloned().collect();
+    by_key
+        .into_values()
+        .filter(|stem| !is_layer_split_stem(stem, &listed))
+        .collect()
+}
+
+fn ingest_catalog(dir: PathBuf, names: &mut BTreeMap<String, String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("xml") {
+            continue;
+        }
+        if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
+            names.insert(stem.to_ascii_lowercase(), stem.to_string());
+        }
+    }
+}
+
+fn is_layer_split_stem(stem: &str, listed: &HashSet<String>) -> bool {
+    for suffix in ["_sym_shift", "_shift", "_sym"] {
+        if let Some(base) = stem.strip_suffix(suffix) {
+            if listed.contains(base) {
+                return true;
             }
         }
     }
-    names.sort();
-    names
+    false
 }
 
-/// `Some` when this path must not be written. Empty and relative paths are refused.
+/// Shipped `resources/` paths write to `%AppData%\Gazer\layouts\{stem}.xml`.
+pub(crate) fn redirect_shipped(path: &Path) -> PathBuf {
+    if is_shipped(path) {
+        let name = path
+            .file_name()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("untitled.xml"));
+        crate::paths::user_layouts_dir().join(name)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+fn is_shipped(path: &Path) -> bool {
+    let path = lexical(path);
+    let resources = lexical(&crate::paths::resource_root());
+    path.starts_with(&resources)
+}
+
+/// `Some` when this path must not be written. Empty, relative, and `resources/` are refused.
 pub(crate) fn reject_save(path: &Path) -> Option<String> {
     if path.as_os_str().is_empty() {
-        return Some("Choose a full path outside resources and AppData.".to_string());
+        return Some("Choose a full path.".to_string());
     }
     if !path.is_absolute() {
         return Some("Use a full path.".to_string());
     }
-    let path = lexical(path);
-    let resources = lexical(&crate::paths::resource_root());
-    if path.starts_with(&resources) {
+    if is_shipped(path) {
         return Some("That path is inside resources/.".to_string());
-    }
-    let gazer = lexical(&crate::paths::user_root());
-    if path.starts_with(&gazer) {
-        return Some("That path is under the Gazer user folder.".to_string());
     }
     None
 }
@@ -796,7 +708,8 @@ fn lexical(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gazer_core::page::{load_page_file, PageCell};
+    use gazer_core::page::{load_page_file, load_page_xml};
+    use validate::{validate_page, Severity};
 
     fn shipped(stem: &str) -> PathBuf {
         crate::paths::layouts_dir().join(format!("{stem}.xml"))
@@ -847,7 +760,7 @@ mod tests {
     #[test]
     fn shipped_catalog_layouts_have_no_errors() {
         for stem in catalog() {
-            let page = load_page_file(&shipped(&stem)).unwrap();
+            let page = load_page_file(&crate::paths::layout_file(&stem)).unwrap();
             let issues = validate_page(&page);
             let errors: Vec<_> = issues
                 .iter()
@@ -858,67 +771,45 @@ mod tests {
     }
 
     #[test]
-    fn validation_flags_duplicate_ids_bounds_and_zero_size() {
-        let mut page = load_page_xml(STARTER_XML).unwrap();
-        page.grids[0].cells[1].leaf.id = "hello".to_string();
-        page.grids[0].cells[1].leaf.authored_id = true;
-        let duplicate = validate_page(&page);
-        assert!(duplicate
-            .iter()
-            .any(|issue| issue.message.contains("Duplicate cell id 'hello'")));
+    fn window_title_names_the_file_and_marks_dirty() {
+        let mut editor = PageEditor::open();
+        editor.load_text(
+            STARTER_XML.to_string(),
+            r"C:\Users\Public\gazer-page.xml".to_string(),
+        );
+        let title = editor.window_title();
+        assert!(title.starts_with("Gazer Page Editor"));
+        assert!(title.contains("Untitled"));
+        assert!(title.contains("user"));
+        editor.mutate(|doc| doc.name = "Dock".to_string());
+        assert!(editor.window_title().contains('*'));
+        editor.undo_edit();
+        assert_eq!(editor.check.document.as_ref().unwrap().name, "Untitled");
+        assert!(!editor.window_title().contains('*'));
+    }
 
-        let mut page = load_page_xml(STARTER_XML).unwrap();
-        page.grids[0].cells[0].col = 4;
-        let bounds = validate_page(&page);
-        assert!(bounds
-            .iter()
-            .any(|issue| issue.message.contains("out of grid bounds")));
-
-        let mut page = load_page_xml(STARTER_XML).unwrap();
-        page.grids[0].cells[0].col_span = 0;
-        let span = validate_page(&page);
-        assert!(span
-            .iter()
-            .any(|issue| issue.message.contains("invalid span")));
-
-        let mut page = load_page_xml(STARTER_XML).unwrap();
-        page.grids[0].rows = 0;
-        page.grids[0].columns = 0;
-        let size = validate_page(&page);
-        assert!(size
-            .iter()
-            .any(|issue| issue.message.contains("invalid dimensions")));
-
-        let mut page = load_page_xml(STARTER_XML).unwrap();
-        page.name.clear();
-        let name = validate_page(&page);
-        assert!(name
-            .iter()
-            .any(|issue| issue.message.contains("Page name is empty")));
-
-        let mut page = load_page_xml(STARTER_XML).unwrap();
-        page.grids[0].cells[0].leaf.actions[0].speak_text.clear();
-        page.grids[0].cells.push(PageCell {
-            leaf: PageLeaf {
-                id: "open".to_string(),
-                authored_id: true,
-                label: "Open".to_string(),
-                actions: vec![PageAction {
-                    ty: ActionType::Nav,
-                    target_scope: NavScope::Id,
-                    ..PageAction::default()
-                }],
-                ..PageLeaf::default()
-            },
-            row: 0,
-            col: 0,
-            row_span: 1,
-            col_span: 1,
-        });
-        let target = validate_page(&page);
-        assert!(target
-            .iter()
-            .any(|issue| issue.message.contains("empty page target")));
+    #[test]
+    fn mutate_writes_authored_src_not_filled_cells() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Page id="host" name="Host">
+  <Grid id="slot" src="main" rows="1" columns="1" size="480,120"/>
+</Page>
+"#;
+        let mut editor = PageEditor::open();
+        editor.load_text(xml.to_string(), String::new());
+        let filled = editor.preview.preview.as_ref().unwrap();
+        assert!(
+            !filled.grids[0].cells.is_empty(),
+            "preview should inline the src page"
+        );
+        editor.mutate(|doc| doc.name = "Renamed".to_string());
+        let written = load_page_xml(&editor.xml).unwrap();
+        assert_eq!(written.name, "Renamed");
+        assert_eq!(written.grids[0].src, "main");
+        assert!(
+            written.grids[0].cells.is_empty(),
+            "save must not bake inlined src cells"
+        );
     }
 
     #[test]
@@ -937,7 +828,7 @@ mod tests {
     }
 
     #[test]
-    fn save_refuses_resources_and_appdata() {
+    fn save_refuses_resources_and_redirects_to_user_layouts() {
         let shipped = shipped("main");
         assert!(reject_save(&shipped).is_some());
         assert!(reject_save(Path::new("main.xml")).is_some());
@@ -945,7 +836,28 @@ mod tests {
         let nested = crate::paths::layouts_dir().join("../layouts/main.xml");
         assert!(reject_save(&nested).is_some());
         let user = crate::paths::user_layouts_dir().join("main.xml");
-        assert!(reject_save(&user).is_some());
+        assert!(reject_save(&user).is_none());
+        assert_eq!(redirect_shipped(&shipped), user);
         assert!(reject_save(&safe_user_path()).is_none());
+    }
+
+    #[test]
+    fn import_marks_dirty_and_export_keeps_the_open_path() {
+        let mut editor = PageEditor::open();
+        let dir = std::env::temp_dir();
+        let imported = dir.join("gazer-import-page.xml");
+        fs::write(&imported, STARTER_XML).unwrap();
+        editor.path = imported.display().to_string();
+        editor.import_path();
+        assert!(editor.current_path.is_empty());
+        assert!(editor.dirty());
+        assert!(editor.xml.contains("Untitled"));
+        let exported = dir.join("gazer-export-page.xml");
+        editor.path = exported.display().to_string();
+        editor.export_path();
+        assert!(editor.current_path.is_empty());
+        assert_eq!(fs::read_to_string(&exported).unwrap(), editor.xml);
+        let _ = fs::remove_file(&imported);
+        let _ = fs::remove_file(&exported);
     }
 }

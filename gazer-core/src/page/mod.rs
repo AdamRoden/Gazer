@@ -15,7 +15,10 @@ pub mod sequence;
 mod types;
 mod write;
 
-pub use dim::{anchor_delta, resolve_move_coords, MoveSpace};
+pub use dim::{
+    anchor_delta, anchor_name, dim_token, pair_token, parse_anchor, parse_dim, parse_pair,
+    parse_track_list, resolve_move_coords, track_list_token, MoveSpace,
+};
 pub use dwell::{
     activation_flash_envelope, auto_close_envelope, character_symbol, choose_rapid_steps,
     default_progress_style, drawer_finished, drawer_scale, hides_until_progress,
@@ -26,6 +29,7 @@ pub use dwell::{
     DEFAULT_INVALID_GRACE_MS, DEFAULT_SCAN_GRACE_MS, DRAWER_APPEAR_MS, DRAWER_DISMISS_MS,
     DRAWER_MIN_SCALE, HOVER_DELAY_MS, MIN_FLASH_MS, PAGE_FADE_OPACITY,
 };
+pub use edit::assign_missing_ids;
 pub use geom::{
     effects_of, gaze_covers_board, hit_board, hit_board_scene, hit_gaze, hit_gaze_scene,
     hit_gaze_scene_engaged, layout_page, layout_scene, layout_with, scrollbar_visual, BoardEffect,

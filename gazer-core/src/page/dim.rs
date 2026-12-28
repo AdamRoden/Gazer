@@ -341,7 +341,7 @@ pub(crate) fn eval_dim_expression(expr: &str, width: f64, height: f64) -> Result
     }
 }
 
-pub(crate) fn parse_dim(token: &str) -> Result<PageDim, String> {
+pub fn parse_dim(token: &str) -> Result<PageDim, String> {
     let raw = token.trim();
     if raw.is_empty() {
         return Ok(PageDim::default());
@@ -412,7 +412,7 @@ fn split_top_level(text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-pub(crate) fn parse_pair(csv: &str) -> Result<PageDimPair, String> {
+pub fn parse_pair(csv: &str) -> Result<PageDimPair, String> {
     let text = csv.trim();
     if text.is_empty() {
         return Ok(PageDimPair::default());
@@ -446,7 +446,7 @@ pub(crate) fn parse_int_list(csv: &str) -> Result<Vec<i32>, String> {
     Ok(out)
 }
 
-pub(crate) fn parse_anchor(name: &str) -> Result<PageAnchor, ()> {
+pub fn parse_anchor(name: &str) -> Result<PageAnchor, ()> {
     let key = name.trim().to_ascii_lowercase();
     let anchor = match key.as_str() {
         "" | "topleft" | "nw" | "northwest" => PageAnchor::TopLeft,
@@ -463,7 +463,7 @@ pub(crate) fn parse_anchor(name: &str) -> Result<PageAnchor, ()> {
     Ok(anchor)
 }
 
-pub(crate) fn anchor_name(anchor: PageAnchor) -> &'static str {
+pub fn anchor_name(anchor: PageAnchor) -> &'static str {
     match anchor {
         PageAnchor::TopLeft => "TopLeft",
         PageAnchor::Top => "Top",
@@ -508,7 +508,7 @@ pub(crate) fn format_g8(value: f64) -> String {
     text
 }
 
-pub(crate) fn dim_token(dim: &PageDim) -> String {
+pub fn dim_token(dim: &PageDim) -> String {
     if !dim.is_set() {
         return String::new();
     }
@@ -531,7 +531,7 @@ pub(crate) fn dim_token(dim: &PageDim) -> String {
     format_g8(dim.value)
 }
 
-pub(crate) fn pair_token(pair: &PageDimPair) -> String {
+pub fn pair_token(pair: &PageDimPair) -> String {
     if !pair.is_set() {
         return String::new();
     }
@@ -577,7 +577,7 @@ pub(crate) fn parse_track(token: &str) -> Result<PageTrackSize, String> {
     Ok(PageTrackSize::from_dim(dim))
 }
 
-pub(crate) fn parse_track_list(csv: &str) -> Result<Vec<PageTrackSize>, String> {
+pub fn parse_track_list(csv: &str) -> Result<Vec<PageTrackSize>, String> {
     let text = csv.trim();
     if text.is_empty() {
         return Ok(Vec::new());
@@ -617,12 +617,12 @@ pub(crate) fn track_token(track: &PageTrackSize) -> String {
     dim_token(&track.dim)
 }
 
-pub(crate) fn track_list_token(tracks: &[PageTrackSize]) -> String {
+pub fn track_list_token(tracks: &[PageTrackSize]) -> String {
     tracks.iter().map(track_token).collect::<Vec<_>>().join(",")
 }
 
 impl PageBox {
-    pub(crate) fn from_token(token: &str) -> Self {
+    pub fn from_token(token: &str) -> Self {
         let mut values = Vec::new();
         for part in token.split(',') {
             let part = part.trim();
@@ -639,7 +639,7 @@ impl PageBox {
         Self { values }
     }
 
-    pub(crate) fn to_token(&self) -> String {
+    pub fn to_token(&self) -> String {
         if self.values.is_empty() {
             return String::new();
         }
@@ -755,7 +755,7 @@ pub fn anchor_delta(anchor: PageAnchor, amount: i32) -> (i32, i32) {
 }
 
 impl ProgressStyle {
-    pub(crate) fn from_csv(csv: &str) -> Self {
+    pub fn from_csv(csv: &str) -> Self {
         let mut style = Self {
             radial: false,
             pie: false,
@@ -797,7 +797,7 @@ impl ProgressStyle {
         style
     }
 
-    pub(crate) fn to_csv(self) -> String {
+    pub fn to_csv(self) -> String {
         let mut parts = Vec::new();
         if self.radial {
             parts.push("radial");

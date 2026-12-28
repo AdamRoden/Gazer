@@ -38,8 +38,10 @@ pub(crate) use monitors::points_from_pixels;
 pub use monitors::set_test_monitors;
 pub use monitors::{
     cycle_monitor, host_origin_points, host_pixels, list_monitors, move_space, primary_points,
-    select_monitor, selected_monitor, virtual_desktop, work_area_points, MonitorInfo, ScreenRect,
+    select_monitor, selected_monitor, virtual_desktop, work_area_points,
 };
+#[cfg(test)]
+pub use monitors::{MonitorInfo, ScreenRect};
 
 pub(super) const WDA_NONE: u32 = 0;
 pub(super) const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
@@ -47,6 +49,10 @@ pub(super) const WDA_EXCLUDEFROMCAPTURE: u32 = 0x0000_0011;
 /// Title of the assist overlay HWND. `CreateWindowExW` stamps this the same
 /// way as the host so DirectComposition keeps alpha.
 pub const TOOL_WINDOW_TITLE: &str = "Gazer Overlay";
+
+/// Native page-editor HWND. Prefix of the window title; the file name is appended.
+/// This window is a normal overlapped frame behind the Gazer TOPMOST band.
+pub const EDITOR_WINDOW_TITLE: &str = "Gazer Page Editor";
 
 /// One painted host piece. Corner radii are in egui points: nw, ne, se, sw.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -536,6 +542,127 @@ fn restack_band() {
 #[cfg(not(windows))]
 fn restack_band() {}
 
+fn title_has_prefix(got: &[u16], prefix: &[u16]) -> bool {
+    got.len() >= prefix.len() && got[..prefix.len()] == prefix[..]
+}
+
+/// True when `title` is the page-editor window (exact or with the file suffix).
+#[cfg(test)]
+pub fn is_editor_title(title: &str) -> bool {
+    title == EDITOR_WINDOW_TITLE || title.starts_with(&format!("{EDITOR_WINDOW_TITLE} "))
+}
+
+/// Keep the page editor a normal overlapped HWND behind host and overlay.
+pub fn place_editor_behind_band() {
+    #[cfg(windows)]
+    {
+        let hwnd = editor_hwnd();
+        if hwnd.is_null() {
+            return;
+        }
+        let id = hwnd as usize;
+        let needs = EDITOR_CHROME.load(std::sync::atomic::Ordering::SeqCst) != id
+            || is_topmost(hwnd)
+            || has_owner(hwnd);
+        if needs {
+            demote_editor(hwnd);
+            restack_band();
+            EDITOR_CHROME.store(id, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+/// Drop the cached editor HWND when that window closes.
+pub fn release_editor_hwnd() {
+    #[cfg(windows)]
+    {
+        EDITOR.store(0, std::sync::atomic::Ordering::SeqCst);
+        EDITOR_CHROME.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+fn editor_hwnd() -> *mut std::ffi::c_void {
+    let stored = EDITOR.load(std::sync::atomic::Ordering::SeqCst) as *mut std::ffi::c_void;
+    if !stored.is_null() && hwnd_alive(stored as usize) {
+        return stored;
+    }
+    let found = find_hwnd_title_prefix(EDITOR_WINDOW_TITLE);
+    EDITOR.store(found as usize, std::sync::atomic::Ordering::SeqCst);
+    found
+}
+
+#[cfg(windows)]
+fn is_topmost(hwnd: *mut std::ffi::c_void) -> bool {
+    const GWL_EXSTYLE: i32 = -20;
+    const WS_EX_TOPMOST: isize = 0x0000_0008;
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST != 0 }
+}
+
+#[cfg(windows)]
+fn has_owner(hwnd: *mut std::ffi::c_void) -> bool {
+    const GWLP_HWNDPARENT: i32 = -8;
+    unsafe { GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != 0 }
+}
+
+#[cfg(windows)]
+fn demote_editor(hwnd: *mut std::ffi::c_void) {
+    const GWL_EXSTYLE: i32 = -20;
+    const GWLP_HWNDPARENT: i32 = -8;
+    const WS_EX_TOPMOST: isize = 0x0000_0008;
+    const HWND_NOTOPMOST: isize = -2;
+    unsafe {
+        if GetWindowLongPtrW(hwnd, GWLP_HWNDPARENT) != 0 {
+            SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, 0);
+        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & !WS_EX_TOPMOST;
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex);
+        SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST as *mut std::ffi::c_void,
+            0,
+            0,
+            0,
+            0,
+            0x0001 | 0x0002 | 0x0010 | 0x0020,
+        );
+    }
+}
+
+#[cfg(windows)]
+fn find_hwnd_title_prefix(prefix: &str) -> *mut std::ffi::c_void {
+    struct Search {
+        pid: u32,
+        want: Vec<u16>,
+        hwnd: *mut std::ffi::c_void,
+    }
+    unsafe extern "system" fn each(hwnd: *mut std::ffi::c_void, param: isize) -> i32 {
+        let search = unsafe { &mut *(param as *mut Search) };
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid != search.pid {
+            return 1;
+        }
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
+        if n <= 0 {
+            return 1;
+        }
+        if title_has_prefix(&buf[..n as usize], &search.want) {
+            search.hwnd = hwnd;
+            return 0;
+        }
+        1
+    }
+    let mut search = Search {
+        pid: std::process::id(),
+        want: prefix.encode_utf16().collect(),
+        hwnd: std::ptr::null_mut(),
+    };
+    unsafe { EnumWindows(Some(each), &mut search as *mut Search as isize) };
+    search.hwnd
+}
+
 #[cfg(windows)]
 fn is_click_through(hwnd: *mut std::ffi::c_void) -> bool {
     const GWL_EXSTYLE: i32 = -20;
@@ -816,13 +943,18 @@ pub(super) fn find_hwnd() -> *mut std::ffi::c_void {
     struct Search {
         pid: u32,
         skip: usize,
+        skip_editor: usize,
         skip_title: Vec<u16>,
+        skip_editor_prefix: Vec<u16>,
         hwnd: *mut std::ffi::c_void,
         area: i32,
     }
     unsafe extern "system" fn each(hwnd: *mut std::ffi::c_void, param: isize) -> i32 {
         let search = unsafe { &mut *(param as *mut Search) };
         if search.skip != 0 && hwnd as usize == search.skip {
+            return 1;
+        }
+        if search.skip_editor != 0 && hwnd as usize == search.skip_editor {
             return 1;
         }
         let mut pid = 0u32;
@@ -832,8 +964,13 @@ pub(super) fn find_hwnd() -> *mut std::ffi::c_void {
         }
         let mut buf = [0u16; 64];
         let n = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-        if n > 0 && &buf[..n as usize] == search.skip_title.as_slice() {
-            return 1;
+        if n > 0 {
+            let got = &buf[..n as usize];
+            if got == search.skip_title.as_slice()
+                || title_has_prefix(got, &search.skip_editor_prefix)
+            {
+                return 1;
+            }
         }
         let mut rect = WinRect {
             left: 0,
@@ -852,7 +989,9 @@ pub(super) fn find_hwnd() -> *mut std::ffi::c_void {
     let mut search = Search {
         pid: std::process::id(),
         skip: OVERLAY.load(std::sync::atomic::Ordering::SeqCst),
+        skip_editor: EDITOR.load(std::sync::atomic::Ordering::SeqCst),
         skip_title: TOOL_WINDOW_TITLE.encode_utf16().collect(),
+        skip_editor_prefix: EDITOR_WINDOW_TITLE.encode_utf16().collect(),
         hwnd: std::ptr::null_mut(),
         area: 0,
     };
@@ -1046,6 +1185,12 @@ static HOST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::ne
 
 #[cfg(windows)]
 static OVERLAY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(windows)]
+static EDITOR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(windows)]
+static EDITOR_CHROME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(windows)]
 static ORIG_CREATE: std::sync::atomic::AtomicPtr<()> =
@@ -1270,9 +1415,7 @@ fn import_name_is(name: *const u8, expected: &[u8]) -> bool {
         if byte == 0 {
             return index == expected.len();
         }
-        if index >= expected.len()
-            || byte.to_ascii_lowercase() != expected[index].to_ascii_lowercase()
-        {
+        if index >= expected.len() || !byte.eq_ignore_ascii_case(&expected[index]) {
             return false;
         }
         index += 1;
@@ -1610,5 +1753,15 @@ mod tests {
         super::set_live_capture(CaptureMode::Pages);
         assert_eq!(super::live_capture(), CaptureMode::Pages);
         super::set_live_capture(CaptureMode::All);
+    }
+
+    #[test]
+    fn editor_title_matches_exact_and_file_suffix() {
+        assert!(super::is_editor_title("Gazer Page Editor"));
+        assert!(super::is_editor_title(
+            "Gazer Page Editor \u{2014} main [C:\\layouts\\main.xml] * user"
+        ));
+        assert!(!super::is_editor_title("Gazer"));
+        assert!(!super::is_editor_title("Gazer Overlay"));
     }
 }

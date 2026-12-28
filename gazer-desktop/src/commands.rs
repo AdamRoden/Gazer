@@ -3,7 +3,7 @@
 //! Recognition lives in `gazer_core::commands`. This module runs the live
 //! side effects: settings, theme, compose, dwell, volume, and the editor.
 
-use gazer_core::{is_builtin, recognizes, LIVE_COLOR};
+use gazer_core::{is_builtin, recognizes};
 
 use crate::phrase::apply_chip;
 use crate::session::Session;
@@ -300,14 +300,11 @@ pub fn classify(session: &mut Session, phrase_text: &str, caret: i32, name: &str
         other if other.starts_with("history.restore.") => history_restore(session, other),
         other if other.starts_with("history.delete.") => history_delete(session, other),
         other if other.starts_with("history.save.") => {
-            let phrase = history_item(session, other)
-                .map(|item| item.phrase.clone())
+            let id = history_item(session, other)
+                .map(|item| item.id.clone())
                 .unwrap_or_default();
-            match session.compose_mut().save_history_to_board(&phrase) {
-                Ok(()) => {
-                    session.compose_mut().close_sheet();
-                    CommandOut::Note("Saved to board".to_string())
-                }
+            match session.compose_mut().begin_history_clip_export(&id) {
+                Ok(()) => CommandOut::Note("Save MP3".to_string()),
                 Err(error) => CommandOut::Note(error),
             }
         }
@@ -545,6 +542,7 @@ fn apply_monitor_command(name: &str) -> String {
 mod tests {
     use super::*;
     use gazer_core::commands_in_xml;
+    use gazer_core::LIVE_COLOR;
     use std::fs;
 
     #[test]

@@ -105,11 +105,11 @@ impl CaptureExclusionGuard {
                 super::WDA_NONE
             };
             super::apply_affinity(hwnd, super::WDA_EXCLUDEFROMCAPTURE);
-            return Self {
+            Self {
                 hwnd: hwnd as usize,
                 restore,
                 applied: true,
-            };
+            }
         }
         #[cfg(not(windows))]
         {

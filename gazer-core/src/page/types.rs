@@ -758,8 +758,16 @@ impl PageDocument {
         find_grid(&self.grids, id)
     }
 
+    pub fn find_grid_mut(&mut self, id: &str) -> Option<&mut PageGrid> {
+        find_grid_mut(&mut self.grids, id)
+    }
+
     pub fn find_cell(&self, id: &str) -> Option<&PageCell> {
         find_cell(&self.grids, id)
+    }
+
+    pub fn find_cell_mut(&mut self, id: &str) -> Option<&mut PageCell> {
+        find_cell_mut(&mut self.grids, id)
     }
 
     pub fn find_zone(&self, id: &str) -> Option<&PageZone> {
@@ -767,6 +775,27 @@ impl PageDocument {
             return None;
         }
         self.zones.iter().find(|zone| zone.leaf.id == id)
+    }
+
+    pub fn find_zone_mut(&mut self, id: &str) -> Option<&mut PageZone> {
+        if id.is_empty() {
+            return None;
+        }
+        self.zones.iter_mut().find(|zone| zone.leaf.id == id)
+    }
+
+    pub fn find_leaf(&self, id: &str) -> Option<&PageLeaf> {
+        self.find_cell(id)
+            .map(|cell| &cell.leaf)
+            .or_else(|| self.find_zone(id).map(|zone| &zone.leaf))
+    }
+
+    pub fn find_leaf_mut(&mut self, id: &str) -> Option<&mut PageLeaf> {
+        if self.find_cell(id).is_some() {
+            self.find_cell_mut(id).map(|cell| &mut cell.leaf)
+        } else {
+            self.find_zone_mut(id).map(|zone| &mut zone.leaf)
+        }
     }
 }
 
@@ -785,6 +814,21 @@ fn find_grid<'a>(nodes: &'a [PageGrid], id: &str) -> Option<&'a PageGrid> {
     None
 }
 
+fn find_grid_mut<'a>(nodes: &'a mut [PageGrid], id: &str) -> Option<&'a mut PageGrid> {
+    if id.is_empty() {
+        return None;
+    }
+    for grid in nodes {
+        if grid.id == id {
+            return Some(grid);
+        }
+        if let Some(found) = find_grid_mut(&mut grid.sub_grids, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn find_cell<'a>(nodes: &'a [PageGrid], id: &str) -> Option<&'a PageCell> {
     if id.is_empty() {
         return None;
@@ -794,6 +838,21 @@ fn find_cell<'a>(nodes: &'a [PageGrid], id: &str) -> Option<&'a PageCell> {
             return Some(cell);
         }
         if let Some(found) = find_cell(&grid.sub_grids, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_cell_mut<'a>(nodes: &'a mut [PageGrid], id: &str) -> Option<&'a mut PageCell> {
+    if id.is_empty() {
+        return None;
+    }
+    for grid in nodes {
+        if let Some(index) = grid.cells.iter().position(|cell| cell.leaf.id == id) {
+            return Some(&mut grid.cells[index]);
+        }
+        if let Some(found) = find_cell_mut(&mut grid.sub_grids, id) {
             return Some(found);
         }
     }

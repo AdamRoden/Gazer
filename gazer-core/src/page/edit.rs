@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 use super::types::{PageDocument, PageGrid};
 
-pub(crate) fn assign_missing_ids(doc: &mut PageDocument) {
+/// Fill blank zone, grid, and cell ids. Authored ids stay as written.
+pub fn assign_missing_ids(doc: &mut PageDocument) {
     let mut used = HashSet::new();
     if !doc.id.is_empty() {
         used.insert(doc.id.clone());

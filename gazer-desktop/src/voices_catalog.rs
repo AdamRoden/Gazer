@@ -197,6 +197,7 @@ pub fn take_result() -> Option<Result<(), String>> {
 }
 
 #[must_use]
+#[cfg(test)]
 pub fn loading() -> bool {
     WALK.lock().map(|walk| walk.loading).unwrap_or(false)
 }

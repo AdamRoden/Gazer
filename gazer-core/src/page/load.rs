@@ -819,6 +819,21 @@ mod tests {
     }
 
     #[test]
+    fn find_mut_updates_cell_zone_and_grid() {
+        let mut doc = load_layout("main.xml");
+        doc.find_cell_mut("open_pad").unwrap().leaf.label = "Pad".to_string();
+        assert_eq!(doc.find_cell("open_pad").unwrap().leaf.label, "Pad");
+        doc.find_zone_mut("show").unwrap().leaf.label = "Shown".to_string();
+        assert_eq!(doc.find_zone("show").unwrap().leaf.label, "Shown");
+        doc.find_grid_mut("drawer").unwrap().gap_px = 12;
+        assert_eq!(doc.find_grid("drawer").unwrap().gap_px, 12);
+        doc.find_leaf_mut("open_pad").unwrap().caption = "Go".to_string();
+        assert_eq!(doc.find_leaf("open_pad").unwrap().caption, "Go");
+        assert!(doc.find_grid_mut("").is_none());
+        assert!(doc.find_cell_mut("missing").is_none());
+    }
+
+    #[test]
     fn flow_boxes_place_children_and_round_trip() {
         let xml = r#"
 <Page id="p">

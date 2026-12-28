@@ -67,10 +67,12 @@ impl SpeechHistory {
         &self.items
     }
 
+    #[cfg(test)]
     pub fn set_max_total_bytes(&mut self, n: u64) {
         self.max_bytes = if n > 0 { n } else { MAX_TOTAL_BYTES };
     }
 
+    #[cfg(test)]
     pub fn find(&self, id: &str) -> Option<&Item> {
         self.items.iter().find(|item| item.id == id)
     }
@@ -170,6 +172,7 @@ impl SpeechHistory {
         self.save()
     }
 
+    #[cfg(test)]
     pub fn make_room(&mut self, extra_bytes: u64) {
         let extra = extra_bytes;
         while !self.items.is_empty() && self.used_bytes().saturating_add(extra) > self.max_bytes {

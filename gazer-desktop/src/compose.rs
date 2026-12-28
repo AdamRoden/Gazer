@@ -1,16 +1,18 @@
 //! Speak-page state: soundboard, edit mode, live sheets, and history.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gazer_core::page::PageDocument;
 use gazer_core::{
     files_browser_page, history_page, item_edit_page, styles_page, tags_page, voices_page,
-    HistoryChoice, ItemEditDraft, Soundboard, SoundboardButton, BUILTIN_STYLES,
-    DEFAULT_STYLE_FAVORITES, DEFAULT_TAGS, LIVE_FILES, LIVE_HISTORY, LIVE_ITEM_EDIT, LIVE_STYLES,
-    LIVE_TAGS, LIVE_VOICES,
+    HistoryChoice, ItemEditDraft, Soundboard, BUILTIN_STYLES, DEFAULT_STYLE_FAVORITES,
+    DEFAULT_TAGS, LIVE_FILES, LIVE_HISTORY, LIVE_ITEM_EDIT, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES,
 };
+
+#[cfg(test)]
+use gazer_core::SoundboardButton;
 
 use crate::paths;
 use crate::speech_history::SpeechHistory;
@@ -229,6 +231,7 @@ impl ComposeState {
         &self.board.active_topic_id
     }
 
+    #[cfg(test)]
     pub fn remember_history(&mut self, phrase: &str) {
         self.record_utterance(phrase, "sapi", "", "", &[]);
     }
@@ -245,6 +248,7 @@ impl ComposeState {
         self.sync_history();
     }
 
+    #[cfg(test)]
     pub fn open_history_at(&mut self, root: PathBuf) {
         self.store = SpeechHistory::open(root);
         if self.store.load().is_ok() {
@@ -264,6 +268,25 @@ impl ComposeState {
 
     pub fn history_clip(&self, id: &str) -> PathBuf {
         self.store.clip_path(id)
+    }
+
+    /// Open the files board in HistoryClip export so the user names an `.mp3`.
+    pub fn begin_history_clip_export(&mut self, id: &str) -> Result<(), String> {
+        let item = self
+            .history
+            .iter()
+            .find(|item| item.id == id)
+            .cloned()
+            .ok_or_else(|| "Unknown history item".to_string())?;
+        let path = self.history_clip(&item.id);
+        if path.as_os_str().is_empty() || !path.is_file() {
+            return Err("No recording to save".to_string());
+        }
+        self.history_clip_path = path.to_string_lossy().into_owned();
+        self.history_clip_name = history_clip_leaf(&item.phrase);
+        self.open_files(true, FileJob::HistoryClip);
+        self.files_name = self.history_clip_name.clone();
+        Ok(())
     }
 
     fn sync_history(&mut self) {
@@ -448,6 +471,7 @@ impl ComposeState {
         self.sheet_dirty = true;
     }
 
+    #[cfg(test)]
     pub fn save_history_to_board(&mut self, phrase: &str) -> Result<(), String> {
         let text = phrase.trim();
         if text.is_empty() {
@@ -595,6 +619,90 @@ fn speech_model(settings: &serde_json::Value) -> &str {
         .unwrap_or("sapi")
 }
 
+/// Phrase turned into an MP3 leaf. Empty or reserved stems use `gazer-clip-<time>`.
+pub(crate) fn history_clip_leaf(phrase: &str) -> String {
+    format!("{}.mp3", export_stem(phrase, "gazer-clip"))
+}
+
+/// Typed export name with `suffix` appended when it is missing.
+/// Empty, trailing `.`, reserved stems, and illegal `\/:*?"<>|` fail with
+/// "Type a file name", matching Qt `exportLeafName`.
+pub(crate) fn export_leaf_name(typed: &str, suffix: &str) -> Result<String, String> {
+    const MSG: &str = "Type a file name";
+    let name = typed.trim();
+    if name.is_empty() || name.ends_with('.') {
+        return Err(MSG.to_string());
+    }
+    let ext = if suffix.starts_with('.') {
+        suffix.to_string()
+    } else {
+        format!(".{suffix}")
+    };
+    let leaf = if name
+        .to_ascii_lowercase()
+        .ends_with(&ext.to_ascii_lowercase())
+    {
+        name.to_string()
+    } else {
+        format!("{name}{ext}")
+    };
+    let stem = Path::new(&leaf)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    if reserved_windows_stem(stem) || leaf.chars().any(|c| !file_name_char_ok(c)) {
+        return Err(MSG.to_string());
+    }
+    Ok(leaf)
+}
+
+fn file_name_char_ok(c: char) -> bool {
+    (c as u32) >= 32 && !matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+}
+
+fn export_stem(phrase: &str, fallback_prefix: &str) -> String {
+    let mut stem = String::new();
+    let mut gap = false;
+    for ch in phrase.trim().chars() {
+        if ch.is_alphanumeric() {
+            if gap && !stem.is_empty() {
+                stem.push('-');
+            }
+            gap = false;
+            stem.push(ch);
+            if stem.len() >= 48 {
+                break;
+            }
+        } else if !stem.is_empty() {
+            gap = true;
+        }
+    }
+    while stem.ends_with('-') {
+        stem.pop();
+    }
+    if stem.is_empty() || reserved_windows_stem(&stem) {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("{fallback_prefix}-{stamp}")
+    } else {
+        stem
+    }
+}
+
+fn reserved_windows_stem(stem: &str) -> bool {
+    let s = stem.to_ascii_uppercase();
+    if matches!(s.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    if let Some(rest) = s.strip_prefix("COM").or_else(|| s.strip_prefix("LPT")) {
+        !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit())
+    } else {
+        false
+    }
+}
+
 fn current_voice(settings: &serde_json::Value) -> &str {
     if speech_model(settings) == "sapi" {
         settings
@@ -612,7 +720,7 @@ fn current_voice(settings: &serde_json::Value) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gazer_core::{LIVE_HISTORY, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES};
+    use gazer_core::{LIVE_FILES, LIVE_HISTORY, LIVE_STYLES, LIVE_TAGS, LIVE_VOICES};
 
     #[test]
     fn live_voice_sheet_lists_windows_voices() {
@@ -693,6 +801,56 @@ mod tests {
             .buttons
             .iter()
             .any(|button| button.utterance_text == "Clinic"));
+    }
+
+    #[test]
+    fn history_clip_leaf_uses_letters_and_mp3() {
+        assert_eq!(history_clip_leaf("Hello there"), "Hello-there.mp3");
+        assert_eq!(history_clip_leaf("Clinic"), "Clinic.mp3");
+        assert_eq!(export_leaf_name("clip", ".mp3").unwrap(), "clip.mp3");
+        assert_eq!(export_leaf_name("clip.MP3", ".mp3").unwrap(), "clip.MP3");
+        assert_eq!(
+            export_leaf_name("", ".mp3").unwrap_err(),
+            "Type a file name"
+        );
+        assert_eq!(
+            export_leaf_name("clip.", ".mp3").unwrap_err(),
+            "Type a file name"
+        );
+        assert_eq!(
+            export_leaf_name("CON.mp3", ".mp3").unwrap_err(),
+            "Type a file name"
+        );
+        assert_eq!(
+            export_leaf_name("a/b.mp3", ".mp3").unwrap_err(),
+            "Type a file name"
+        );
+        let reserved = history_clip_leaf("CON");
+        assert!(reserved.starts_with("gazer-clip-"));
+        assert!(reserved.ends_with(".mp3"));
+    }
+
+    #[test]
+    fn history_save_opens_the_mp3_export_board() {
+        let root = std::env::temp_dir().join(format!("gazer-hist-clip-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let mut state = ComposeState::default();
+        state.open_history_at(root.clone());
+        state.record_utterance("Hello there", "sapi", "", "", &[1, 2, 3, 4]);
+        let id = state.history[0].id.clone();
+        let clip = state.history_clip(&id);
+        if !clip.is_file() {
+            let _ = fs::create_dir_all(clip.parent().unwrap());
+            fs::write(&clip, b"RIFF").unwrap();
+        }
+        state.begin_history_clip_export(&id).unwrap();
+        assert_eq!(state.files_job, FileJob::HistoryClip);
+        assert_eq!(state.open_sheet.as_deref(), Some(LIVE_FILES));
+        assert_eq!(state.files_name, "Hello-there.mp3");
+        assert_eq!(state.history_clip_name, "Hello-there.mp3");
+        assert!(state.begin_history_clip_export("missing").is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

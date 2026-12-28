@@ -442,6 +442,7 @@ enum Command {
         gen: u64,
         text: String,
         record: bool,
+        voice: Option<String>,
     },
     Cancel {
         gen: u64,
@@ -547,15 +548,42 @@ impl ElevenLatch {
 static ELEVEN_LATCH: Mutex<ElevenLatch> = Mutex::new(ElevenLatch::new());
 
 pub fn speak(text: &str) {
-    enqueue_speak(text, true);
+    enqueue_speak(text, true, None);
 }
 
 /// Preview, history replay, and canned XML Speak skip `history.json`.
 pub fn speak_without_history(text: &str) {
-    enqueue_speak(text, false);
+    enqueue_speak(text, false, None);
 }
 
-fn enqueue_speak(text: &str, record: bool) {
+/// Speak a preview with `voice_id` as the row's Eleven or SAPI id.
+/// Empty id uses the standing voice. Does not write `history.json` or CONFIG.
+pub fn speak_preview_voice(text: &str, voice_id: &str) {
+    let voice = voice_id.trim();
+    enqueue_speak(
+        text,
+        false,
+        if voice.is_empty() { None } else { Some(voice) },
+    );
+}
+
+/// Standing config with a one-shot voice override. Eleven models swap
+/// `eleven_voice_id`; SAPI swaps `sapi_voice_token`.
+pub fn preview_config(base: &SpeechConfig, voice_id: &str) -> SpeechConfig {
+    let mut out = base.clone();
+    let id = voice_id.trim();
+    if id.is_empty() {
+        return out;
+    }
+    if is_eleven_model(&out.model) {
+        out.eleven_voice_id = id.to_string();
+    } else {
+        out.sapi_voice_token = id.to_string();
+    }
+    out
+}
+
+fn enqueue_speak(text: &str, record: bool, voice: Option<&str>) {
     let text = text.trim();
     if text.is_empty() {
         return;
@@ -567,6 +595,10 @@ fn enqueue_speak(text: &str, record: bool) {
         gen,
         text: text.to_string(),
         record,
+        voice: voice
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_string),
     });
 }
 
@@ -679,11 +711,16 @@ fn worker(rx: Receiver<Command>) {
                     stop_playback();
                 }
             }
-            Command::Speak { gen, text, record } => {
+            Command::Speak {
+                gen,
+                text,
+                record,
+                voice,
+            } => {
                 if gen != host().gen.load(Ordering::SeqCst) {
                     continue;
                 }
-                speak_now(&text, &config, gen, record);
+                speak_now(&text, &config, gen, record, voice.as_deref());
                 if gen == host().gen.load(Ordering::SeqCst) {
                     SPEAKING.store(0, Ordering::SeqCst);
                 }
@@ -692,12 +729,20 @@ fn worker(rx: Receiver<Command>) {
     }
 }
 
-fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64, record: bool) {
+fn speak_now(phrase: &str, config: &SpeechConfig, gen: u64, record: bool, voice: Option<&str>) {
     if !has_non_tag_speech_content(phrase) {
         return;
     }
     let live = current_config();
-    let config = if live.model.is_empty() { config } else { &live };
+    let mut owned = if live.model.is_empty() {
+        config.clone()
+    } else {
+        live
+    };
+    if let Some(id) = voice {
+        owned = preview_config(&owned, id);
+    }
+    let config = &owned;
     let prepared = prepare_speak(phrase, &config.model, config.speed, config.pitch);
     let plan = speak_plan(
         phrase,
@@ -1301,5 +1346,33 @@ mod tests {
         assert!(latch.latched);
         latch.sync("v4\nvoice-b\nkey".to_string());
         assert!(!latch.latched);
+    }
+
+    #[test]
+    fn preview_config_swaps_eleven_or_sapi_without_touching_the_other() {
+        let eleven = SpeechConfig {
+            model: MODEL_V4.to_string(),
+            eleven_voice_id: "standing".to_string(),
+            sapi_voice_token: "sapi-standing".to_string(),
+            ..SpeechConfig::default()
+        };
+        let preview = preview_config(&eleven, " row-voice ");
+        assert_eq!(preview.eleven_voice_id, "row-voice");
+        assert_eq!(preview.sapi_voice_token, "sapi-standing");
+        assert_eq!(eleven.eleven_voice_id, "standing");
+
+        let sapi = SpeechConfig {
+            model: MODEL_SAPI.to_string(),
+            eleven_voice_id: "eleven-standing".to_string(),
+            sapi_voice_token: "sapi-standing".to_string(),
+            ..SpeechConfig::default()
+        };
+        let preview = preview_config(&sapi, "HKEY_sapi");
+        assert_eq!(preview.sapi_voice_token, "HKEY_sapi");
+        assert_eq!(preview.eleven_voice_id, "eleven-standing");
+        assert_eq!(
+            preview_config(&sapi, "  ").sapi_voice_token,
+            "sapi-standing"
+        );
     }
 }

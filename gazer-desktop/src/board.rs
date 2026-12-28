@@ -3620,6 +3620,7 @@ fn paint_checker(painter: &egui::Painter, rect: egui::Rect, tile: f32) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_pie_preview(
     ctx: &egui::Context,
     painter: &egui::Painter,
@@ -3633,8 +3634,10 @@ fn paint_pie_preview(
     let Some(spec) = look_to_pie_preview_from_caption(caption) else {
         return;
     };
-    let mut pie = LookToPie::default();
-    pie.count = spec.icons.len().clamp(LOOK_TO_PIE_MIN, LOOK_TO_PIE_MAX);
+    let pie = LookToPie {
+        count: spec.icons.len().clamp(LOOK_TO_PIE_MIN, LOOK_TO_PIE_MAX),
+        ..LookToPie::default()
+    };
     let cell = AssistRect {
         x: 0.0,
         y: 0.0,

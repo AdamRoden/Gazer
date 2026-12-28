@@ -227,11 +227,11 @@ impl ComposeState {
             return Err("No audio to save".to_string());
         }
         self.history_clip_path = src;
-        self.history_clip_name = if self.draft.phrase.trim().is_empty() {
-            "phrase.mp3".to_string()
+        self.history_clip_name = super::history_clip_leaf(if self.draft.phrase.trim().is_empty() {
+            "phrase"
         } else {
-            format!("{}.mp3", self.draft.phrase.trim().replace(' ', "-"))
-        };
+            self.draft.phrase.trim()
+        });
         self.open_files(true, FileJob::HistoryClip);
         self.files_name = self.history_clip_name.clone();
         Ok(())

@@ -29,6 +29,7 @@ mod inject;
 mod instance;
 mod key_glyphs;
 mod lexicon;
+mod mp3;
 mod overlay;
 mod overlays;
 mod pages;
@@ -133,7 +134,6 @@ fn main() -> eframe::Result {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Surface {
     Speak,
-    Editor,
     Settings,
 }
 
@@ -142,6 +142,7 @@ struct SpeakApp {
     board: board::BoardView,
     surface: Surface,
     editor: editor::PageEditor,
+    editor_open: bool,
     overlay: overlay::Overlay,
     tools_open: bool,
     tray: tray::Tray,
@@ -171,6 +172,7 @@ impl SpeakApp {
             board,
             surface: Surface::Speak,
             editor: editor::PageEditor::open(),
+            editor_open: false,
             overlay,
             tools_open: false,
             tray: tray::Tray::start(),
@@ -192,8 +194,7 @@ impl SpeakApp {
                 self.surface = Surface::Speak;
             }
             Command::Editor => {
-                self.tools_open = true;
-                self.surface = Surface::Editor;
+                self.editor_open = true;
             }
             Command::Settings => {
                 self.tools_open = true;
@@ -213,8 +214,7 @@ impl SpeakApp {
                 }
             }
             TrayEvent::OpenEditor => {
-                self.tools_open = true;
-                self.surface = Surface::Editor;
+                self.editor_open = true;
             }
             TrayEvent::OpenSettings => {
                 self.tools_open = true;
@@ -277,6 +277,54 @@ impl SpeakApp {
         )));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(width, height)));
     }
+
+    fn show_page_editor(&mut self, ctx: &egui::Context) {
+        if !self.editor_open {
+            overlay::release_editor_hwnd();
+            return;
+        }
+        let theme = self.board.theme();
+        let builder = egui::ViewportBuilder::default()
+            .with_title(self.editor.window_title())
+            .with_inner_size([1280.0, 800.0])
+            .with_min_inner_size([960.0, 600.0])
+            .with_decorations(true)
+            .with_transparent(false)
+            .with_taskbar(true)
+            .with_close_button(true)
+            .with_window_level(egui::viewport::WindowLevel::Normal);
+        let mut close = false;
+        ctx.show_viewport_immediate(
+            egui::ViewportId::from_hash_of("gazer-page-editor"),
+            builder,
+            |ui, _class| {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::WindowLevel(
+                        egui::viewport::WindowLevel::Normal,
+                    ));
+                overlay::place_editor_behind_band();
+                if ui.input(|input| input.viewport().close_requested()) {
+                    if self.editor.confirm_close() {
+                        close = true;
+                    } else {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                    }
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    self.editor.ui(ui, &theme);
+                });
+                if self.editor.take_close() {
+                    close = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            },
+        );
+        if close {
+            self.editor_open = false;
+            overlay::release_editor_hwnd();
+        }
+    }
 }
 
 impl Drop for SpeakApp {
@@ -298,55 +346,46 @@ impl eframe::App for SpeakApp {
         }
         let mut tools_rect = None;
         if self.tools_open {
-            let editor = self.surface == Surface::Editor;
-            let mut tools_window = egui::Window::new("Gazer")
+            let tools = egui::Window::new("Gazer")
                 .default_pos([16.0, 16.0])
-                .default_width(if editor { 980.0 } else { 440.0 })
-                .resizable(true);
-            if editor {
-                tools_window = tools_window.min_width(860.0).min_height(560.0);
-            }
-            let tools = tools_window.show(ui.ctx(), |ui| {
-                ui.horizontal(|ui| {
-                    if ui
-                        .selectable_label(self.surface == Surface::Speak, "Speak")
-                        .clicked()
-                    {
-                        self.surface = Surface::Speak;
-                    }
-                    if ui
-                        .selectable_label(self.surface == Surface::Editor, "Editor")
-                        .clicked()
-                    {
-                        self.surface = Surface::Editor;
-                    }
-                    if ui
-                        .selectable_label(self.surface == Surface::Settings, "Settings")
-                        .clicked()
-                    {
-                        self.surface = Surface::Settings;
-                    }
-                    if ui.button("Close").clicked() {
-                        self.tools_open = false;
+                .default_width(440.0)
+                .resizable(true)
+                .show(ui.ctx(), |ui| {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_label(self.surface == Surface::Speak, "Speak")
+                            .clicked()
+                        {
+                            self.surface = Surface::Speak;
+                        }
+                        if ui
+                            .selectable_label(self.surface == Surface::Settings, "Settings")
+                            .clicked()
+                        {
+                            self.surface = Surface::Settings;
+                        }
+                        if ui.button("Page editor").clicked() {
+                            self.editor_open = true;
+                        }
+                        if ui.button("Close").clicked() {
+                            self.tools_open = false;
+                        }
+                    });
+                    match self.surface {
+                        Surface::Speak => self.speak.ui(ui),
+                        Surface::Settings => self.speak.settings_ui(ui),
                     }
                 });
-                match self.surface {
-                    Surface::Speak => self.speak.ui(ui),
-                    Surface::Editor => self.editor.ui(ui, &self.board.theme()),
-                    Surface::Settings => self.speak.settings_ui(ui),
-                }
-            });
             if let Some(tools) = tools {
                 tools_rect = Some(tools.response.rect.expand(8.0));
             }
         }
+        if self.board.take_open_editor() {
+            self.editor_open = true;
+        }
+        self.show_page_editor(ui.ctx());
         if let Some(page) = self.editor.take_live_page() {
             self.board.load_live_page(page);
-            self.tools_open = false;
-        }
-        if self.board.take_open_editor() {
-            self.tools_open = true;
-            self.surface = Surface::Editor;
         }
         if self.board.take_open_settings() {
             self.tools_open = true;

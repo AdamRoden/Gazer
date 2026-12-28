@@ -267,7 +267,11 @@ pub(crate) fn apply(session: &mut Session, name: &str) -> CommandOut {
             if other.starts_with("compose.previewVoice.")
                 || other.starts_with("speech.voicePreview.") =>
         {
-            crate::tts::speak_without_history("This is a preview.");
+            let id = other
+                .trim_start_matches("compose.previewVoice.")
+                .trim_start_matches("speech.voicePreview.");
+            let id = crate::compose::decode_choice(id);
+            crate::tts::speak_preview_voice("This is a preview.", &id);
             return CommandOut::Note("Preview".to_string());
         }
         other
@@ -473,20 +477,24 @@ fn nudge_speech(session: &mut Session, key: &str, delta: f64, min: f64, max: f64
 fn export_history_clip(session: &mut Session) -> CommandOut {
     let src = session.compose().history_clip_path.clone();
     if src.is_empty() || !std::path::Path::new(&src).is_file() {
-        return CommandOut::Note("No audio to save".to_string());
+        return CommandOut::Note("No recording to save".to_string());
     }
     let name = if session.compose().files_name.trim().is_empty() {
         session.compose().history_clip_name.clone()
     } else {
         session.compose().files_name.clone()
     };
+    let name = match crate::compose::export_leaf_name(&name, ".mp3") {
+        Ok(name) => name,
+        Err(error) => return CommandOut::Note(error),
+    };
     let path = session.compose().files_dir.join(name);
-    match std::fs::copy(&src, &path) {
-        Ok(_) => {
+    match crate::mp3::write_mp3_file(std::path::Path::new(&src), &path) {
+        Ok(()) => {
             session.compose_mut().close_sheet();
             CommandOut::Note(format!("Saved {}", path.display()))
         }
-        Err(error) => CommandOut::Note(error.to_string()),
+        Err(error) => CommandOut::Note(error),
     }
 }
 

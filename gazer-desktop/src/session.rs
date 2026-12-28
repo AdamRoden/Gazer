@@ -1156,6 +1156,7 @@ impl Session {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn remember_spoken(&mut self, text: &str) {
         self.compose.remember_history(text);
     }
